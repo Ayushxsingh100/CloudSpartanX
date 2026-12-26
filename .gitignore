@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Local / secrets / state
+.local/
+.env
+.env.*
+.terraform/
+*.tfstate
+*.tfstate.*
+.cloudspartanx/
+
+# Do NOT ignore .terraform.lock.hcl: engine test data needs it.
+
+# JS / build output
+node_modules/
+dist/
+build/
