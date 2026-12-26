@@ -1,0 +1,3 @@
+# Engine files are kept byte for byte: the engine hashes its own test data.
+engine/** -text
+*.pdf binary
