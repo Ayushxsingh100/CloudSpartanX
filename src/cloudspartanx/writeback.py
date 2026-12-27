@@ -19,6 +19,7 @@ from core.terraform_model.hcl.errors import HclLimitError, HclSyntaxError
 from core.terraform_model.hcl.parser import parse_file
 
 from cloudspartanx.expand import ExpandedFolder, _walk_ast
+from cloudspartanx.source_copy import copy_source, source_dirs
 
 
 class WritebackRefusedError(Exception):
@@ -154,7 +155,7 @@ def apply_patch_to_source(
     dst = Path(dst_dir)
     if dst.exists():
         shutil.rmtree(dst)
-    shutil.copytree(src, dst)
+    copy_source(src, dst, code_subdir, source_dirs(src, code_root))
 
     blocks = _extract_patch_blocks(patch_text)
     edits_by_file: dict[str, list[tuple[str, str, str]]] = {}

@@ -19,6 +19,7 @@ from typing import Final
 
 from cloudspartanx.checker import PASS, CheckReport, check_folders
 from cloudspartanx.fixer import FixResult, check_ssh_extra_guard
+from cloudspartanx.source_copy import copy_source, source_dirs, source_files
 
 DEMO_TARGET_BRANCH: Final = "demo-live"
 
@@ -37,17 +38,9 @@ class ProposalResult:
     branch_name: str = ""
 
 
-def _unified_diff(old_dir: Path, new_dir: Path) -> str:
-    old_files = {
-        p.relative_to(old_dir).as_posix(): p
-        for p in sorted(old_dir.rglob("*"))
-        if p.is_file() and ".terraform" not in p.parts
-    }
-    new_files = {
-        p.relative_to(new_dir).as_posix(): p
-        for p in sorted(new_dir.rglob("*"))
-        if p.is_file() and ".terraform" not in p.parts
-    }
+def _unified_diff(old_dir: Path, new_dir: Path, dirs: tuple[str, ...]) -> str:
+    old_files = source_files(old_dir, dirs)
+    new_files = source_files(new_dir, dirs)
     chunks: list[str] = []
     for rel in sorted(set(old_files) | set(new_files)):
         old_lines = (
@@ -113,20 +106,10 @@ def _format_pr_body(
     )
 
 
-def _normalized_folder_hash(folder: Path) -> str:
+def _normalized_folder_hash(folder: Path, dirs: tuple[str, ...]) -> str:
     """Line-ending-insensitive SHA-256 so Windows Git autocrlf does not cause false mismatches."""
     h = hashlib.sha256()
-    root = Path(folder)
-    files = sorted(
-        (
-            p
-            for p in root.rglob("*")
-            if p.is_file() and ".terraform" not in p.parts and ".git" not in p.parts
-        ),
-        key=lambda p: p.relative_to(root).as_posix(),
-    )
-    for path in files:
-        rel = path.relative_to(root).as_posix()
+    for rel, path in source_files(folder, dirs).items():
         data = path.read_bytes().replace(b"\r\n", b"\n")
         h.update(rel.encode("utf-8"))
         h.update(b"\0")
@@ -135,17 +118,17 @@ def _normalized_folder_hash(folder: Path) -> str:
     return h.hexdigest()
 
 
-def _changed_tf_files(old_dir: Path, new_dir: Path) -> tuple[list[str], list[str]]:
+def _changed_tf_files(
+    old_dir: Path, new_dir: Path, dirs: tuple[str, ...]
+) -> tuple[list[str], list[str]]:
     """Return (added_or_modified_rel_paths, deleted_rel_paths) including local module folders."""
 
     def _collect(root: Path) -> dict[str, bytes]:
-        files: dict[str, bytes] = {}
-        for p in sorted(root.rglob("*")):
-            if not p.is_file() or ".terraform" in p.parts:
-                continue
-            if p.name.endswith(".tf") or p.name == ".terraform.lock.hcl":
-                files[p.relative_to(root).as_posix()] = p.read_bytes()
-        return files
+        return {
+            rel: p.read_bytes()
+            for rel, p in source_files(root, dirs).items()
+            if p.name.endswith(".tf") or p.name == ".terraform.lock.hcl"
+        }
 
     old_files = _collect(old_dir)
     new_files = _collect(new_dir)
@@ -190,7 +173,8 @@ def propose_fix(
             "SSH extra guard failed on re-check: " + "; ".join(guard_violations)
         )
 
-    diff_text = _unified_diff(old_path, new_path)
+    dirs = source_dirs(old_path, old_check_dir)
+    diff_text = _unified_diff(old_path, new_path, dirs)
     title = f"Fix open SSH on {fix_result.target_sg_address}"
     body = _format_pr_body(
         problem_summary=problem_summary,
@@ -235,14 +219,14 @@ def propose_fix(
                     raise ProposalRefusedError(
                         f"target folder {target_subdir} does not exist on origin/{base}"
                     )
-                if _normalized_folder_hash(dest) != _normalized_folder_hash(old_path):
+                if _normalized_folder_hash(dest, dirs) != _normalized_folder_hash(old_path, dirs):
                     raise ProposalRefusedError(
                         f"{target_subdir} on origin/{base} is not identical "
                         "to the checked old folder"
                     )
-                shutil.copytree(dest, base_snap)
+                copy_source(dest, base_snap, code_subdir, dirs)
 
-                modified, deleted = _changed_tf_files(old_path, new_path)
+                modified, deleted = _changed_tf_files(old_path, new_path, dirs)
                 if not modified and not deleted:
                     raise ProposalRefusedError("fix contains no changed Terraform files")
                 for name in modified:

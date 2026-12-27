@@ -103,6 +103,14 @@ def _cmd_fix(args: argparse.Namespace) -> int:
         return 3
 
 
+def _strip_code_subdir(path: Path, code_subdir: str) -> Path:
+    """Return the folder above ``code_subdir``, for example ``infra`` for ``infra/envs/prod``."""
+    parts = Path(code_subdir).parts
+    if path.parts[-len(parts) :] != parts:
+        raise ValueError(f"{path} must end with the fixed code folder {code_subdir}")
+    return Path(*path.parts[: -len(parts)])
+
+
 def _cmd_propose(args: argparse.Namespace) -> int:
     try:
         from cloudspartanx.fixer import PASS, FixResult, load_fix_artifact
@@ -131,6 +139,14 @@ def _cmd_propose(args: argparse.Namespace) -> int:
 
         out_dir = Path(args.output) if args.output else Path(".cloudspartanx") / "proposal"
         dl_mods = old_dir / ".terraform" / "modules"
+        # --old and --target-subdir name the code folder; the fix may also hold modules above it.
+        target_subdir = args.target_subdir
+        if fix_result.code_subdir != ".":
+            old_dir = _strip_code_subdir(old_dir.resolve(), fix_result.code_subdir)
+            if target_subdir is not None:
+                target_subdir = _strip_code_subdir(
+                    Path(target_subdir), fix_result.code_subdir
+                ).as_posix()
         proposal = propose_fix(
             old_dir,
             new_dir,
@@ -139,7 +155,7 @@ def _cmd_propose(args: argparse.Namespace) -> int:
             output_dir=out_dir,
             github=bool(args.github),
             repo_root=Path(args.repo_root) if args.repo_root else Path.cwd(),
-            target_subdir=args.target_subdir,
+            target_subdir=target_subdir,
             is_demo=not args.non_demo,
             dl_modules_dir=dl_mods if dl_mods.is_dir() else None,
             code_subdir=fix_result.code_subdir,

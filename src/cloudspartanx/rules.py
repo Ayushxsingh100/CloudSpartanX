@@ -162,6 +162,7 @@ def _policy_doc_to_hcl(block: Block, raw: bytes) -> str | None:
         has_effect = any(isinstance(a, Attribute) and a.name == "effect" for a in item.body.items)
         kv = [] if has_effect else ['Effect = "Allow"']
         principals: list[str] = []
+        conditions: list[str] = []
         for sub in item.body.items:
             if isinstance(sub, Attribute):
                 key = {
@@ -176,7 +177,12 @@ def _policy_doc_to_hcl(block: Block, raw: bytes) -> str | None:
                     return None
                 kv.append(f"{key} = {tx(sub.expr)}")
             elif isinstance(sub, Block) and sub.type == "condition":
-                kv.append("Condition = { present = true }")
+                fields = {a.name: tx(a.expr) for a in sub.body.items if isinstance(a, Attribute)}
+                if set(fields) != {"test", "variable", "values"}:
+                    return None
+                conditions.append(
+                    "{" + ", ".join(f"{k} = {fields[k]}" for k in sorted(fields)) + "}"
+                )
             elif isinstance(sub, Block) and sub.type == "principals":
                 pmap = {a.name: tx(a.expr) for a in sub.body.items if isinstance(a, Attribute)}
                 if "type" not in pmap or "identifiers" not in pmap:
@@ -184,6 +190,8 @@ def _policy_doc_to_hcl(block: Block, raw: bytes) -> str | None:
                 principals.append(f"({pmap['type']}) = {pmap['identifiers']}")
             else:
                 return None
+        if conditions:
+            kv.append("Condition = [" + ", ".join(conditions) + "]")
         if principals:
             kv.append("Principal = {" + ", ".join(principals) + "}")
         stmts.append("{" + ", ".join(kv) + "}")

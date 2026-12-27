@@ -47,6 +47,7 @@ from llm.validation.patch import PatchValidator, TerraformCheck
 
 from cloudspartanx.checker import BLOCK, NOT_CHECKED, PASS, CheckReport, check_folders
 from cloudspartanx.gemini_provider import GEMINI_FREE_TIER_WARNING, GeminiProvider
+from cloudspartanx.source_copy import ignore_private
 from cloudspartanx.terraform_validate import RunnerError, TerraformValidateRunner
 
 MAX_TRIES: Final = 3
@@ -973,7 +974,7 @@ def save_fix_artifact(
     fixed_hash = ""
     if result.winning_dir is not None and result.winning_dir.is_dir():
         fixed_dst = out_dir / "fixed"
-        shutil.copytree(result.winning_dir, fixed_dst)
+        shutil.copytree(result.winning_dir, fixed_dst, ignore=ignore_private)
         fixed_hash = folder_hash(fixed_dst)
 
     payload = {

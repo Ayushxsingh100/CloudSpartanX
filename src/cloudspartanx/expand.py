@@ -156,11 +156,15 @@ def _format_instance_segment(name: str, key: Any) -> str:
     return f'{name}["{key}"]'
 
 
+# Written at the top of our own copies, which have no .git folder.
+SOURCE_ROOT_MARKER: Final = ".cloudspartanx-root"
+
+
 def _find_boundary_root(code_dir: Path) -> Path:
     """Return the enclosing git repository root, or code_dir.parent if not in a git repo."""
     resolved = code_dir.resolve()
     for candidate in (resolved, *resolved.parents):
-        if (candidate / ".git").exists():
+        if (candidate / ".git").exists() or (candidate / SOURCE_ROOT_MARKER).is_file():
             return candidate
     return resolved.parent
 
