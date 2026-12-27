@@ -223,7 +223,19 @@ export function validateRunDocument(value: unknown): {
     }
   }
 
+  // "Trusted" needs its proof in the same file: a passed check and a second scan that agrees.
+  const proven = c.outcome === "PASS" && isObject(value.second_scan) && value.second_scan.trusted;
+  if ((value.status === "trusted") !== Boolean(proven)) {
+    return { ok: false, error: "The status does not match the proof in the file." };
+  }
+
   return { ok: true, run: value as unknown as RunDocument };
+}
+
+/** The status to show in a list. A run that is not valid is never shown as safe. */
+export function safeStatus(run: unknown): unknown {
+  const checked = validateRunDocument(run);
+  return checked.ok ? checked.run.status : undefined;
 }
 
 export function safeFindingSummary(run: unknown): string {

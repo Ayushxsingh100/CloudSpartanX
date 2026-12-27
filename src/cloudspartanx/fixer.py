@@ -648,7 +648,8 @@ def run_fix_loop(
         )
     else:
         provider_name = provider.name
-        model_name = model_spec
+        # "ollama:phi4-mini:3.8b" is our spelling; the server knows the model as "phi4-mini:3.8b".
+        model_name = model_spec.removeprefix(f"{provider_name}:")
         notice = SCRIPTED_NOTICE if model_spec == "scripted" else ""
 
     rag_provider = RagProvider(provider) if rag else None

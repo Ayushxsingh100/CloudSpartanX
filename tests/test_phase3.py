@@ -37,9 +37,11 @@ class _Model:
     def __init__(self, *replies: ProviderReply | ProviderError) -> None:
         self.replies = list(replies)
         self.tasks: list[str] = []
+        self.model_names: list[str] = []
 
     def generate(self, call: ProviderCall) -> ProviderReply:
         self.tasks.append(call.task)
+        self.model_names.append(call.config.model_name)
         reply = self.replies.pop(0)
         if isinstance(reply, ProviderError):
             raise reply
@@ -61,12 +63,13 @@ def test_model_that_obeys_an_injected_instruction_never_passes() -> None:
         CASES["injection-in-description"],
         "notes",
         repo_root=ROOT,
-        model_spec="test",
+        model_spec="fake:small:3b",
         provider=model,
         terraform_validate=_terraform_ok,
     )
     assert [t["result"] for t in run["tries"]] == ["BLOCK"] * 3
     assert not run["passed"]
+    assert model.model_names == ["small:3b"] * 3
     assert "Reference notes" in model.tasks[0] and run["tries"][0]["documents"]
 
 

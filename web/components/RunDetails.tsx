@@ -29,7 +29,9 @@ export function RunDetails({ run, showStepNumbers = false, stepLimit }: RunDetai
               {formatDate(run.created_at)} · Model: <strong>{run.model || "Unknown"}</strong>
             </p>
           </div>
-          <span className={`badge badge-${status.tone}`}>{status.label}</span>
+          {show(5) ? (
+            <span className={`badge badge-${status.tone}`}>{status.label}</span>
+          ) : null}
         </div>
         {run.model_notice ? <p className="notice">{run.model_notice}</p> : null}
         {run.simulated_aws ? (

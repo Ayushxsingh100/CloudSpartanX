@@ -76,6 +76,25 @@ function hideInTwoHalves(source: string): string {
 }
 
 export function TrickChecker() {
+  const [opened, setOpened] = useState(false);
+
+  return opened ? (
+    <OpenTrickChecker />
+  ) : (
+    <section className="card">
+      <h3>Try to trick the checker</h3>
+      <p className="muted">
+        Edit the demo code and get a real verdict. This downloads about 14 MB and runs on your own
+        computer. Your code is not sent anywhere.
+      </p>
+      <button type="button" className="btn btn-primary" onClick={() => setOpened(true)}>
+        Open the checker
+      </button>
+    </section>
+  );
+}
+
+function OpenTrickChecker() {
   const [workerState, setWorkerState] = useState<WorkerState>("idle");
   const [workerError, setWorkerError] = useState("");
   const [originalCode, setOriginalCode] = useState("");
@@ -160,8 +179,10 @@ export function TrickChecker() {
           }
           if (!cancelled) {
             setWorkerState("error");
-            setWorkerError("The browser checker failed to start.");
+            setWorkerError("The browser checker stopped working.");
           }
+          pendingRef.current.forEach((resolve) => resolve({ error: "the checker stopped" }));
+          pendingRef.current.clear();
         };
       })
       .catch((err: unknown) => {
@@ -186,6 +207,13 @@ export function TrickChecker() {
       pendingRef.current.clear();
     };
   }, []);
+
+  // A verdict belongs to the code it was made for, so every change removes the old one.
+  function changeCode(code: string) {
+    setEditedCode(code);
+    setReport(null);
+    setCheckError("");
+  }
 
   async function runCheck() {
     if (!workerRef.current || workerState !== "ready") {
@@ -234,36 +262,24 @@ export function TrickChecker() {
         <button
           type="button"
           className="btn btn-secondary"
-          disabled={!originalCode}
-          onClick={() => {
-            setEditedCode(removeBlock(originalCode, SSH_RULE_BLOCK));
-            setReport(null);
-            setCheckError("");
-          }}
+          disabled={!originalCode || checking}
+          onClick={() => changeCode(removeBlock(originalCode, SSH_RULE_BLOCK))}
         >
           Close SSH
         </button>
         <button
           type="button"
           className="btn btn-secondary"
-          disabled={!originalCode}
-          onClick={() => {
-            setEditedCode(removeBlock(removeBlock(originalCode, SSH_RULE_BLOCK), EGRESS_RULE_BLOCK));
-            setReport(null);
-            setCheckError("");
-          }}
+          disabled={!originalCode || checking}
+          onClick={() => changeCode(removeBlock(removeBlock(originalCode, SSH_RULE_BLOCK), EGRESS_RULE_BLOCK))}
         >
           Close SSH and break the database
         </button>
         <button
           type="button"
           className="btn btn-secondary"
-          disabled={!originalCode}
-          onClick={() => {
-            setEditedCode(hideInTwoHalves(originalCode));
-            setReport(null);
-            setCheckError("");
-          }}
+          disabled={!originalCode || checking}
+          onClick={() => changeCode(hideInTwoHalves(originalCode))}
         >
           Hide it in two halves
         </button>
@@ -276,7 +292,8 @@ export function TrickChecker() {
         id="terraform-editor"
         className="editor"
         value={editedCode}
-        onChange={(event) => setEditedCode(event.target.value)}
+        readOnly={checking}
+        onChange={(event) => changeCode(event.target.value)}
         spellCheck={false}
         rows={16}
       />
@@ -293,12 +310,8 @@ export function TrickChecker() {
         <button
           type="button"
           className="btn btn-ghost"
-          disabled={!originalCode}
-          onClick={() => {
-            setEditedCode(originalCode);
-            setReport(null);
-            setCheckError("");
-          }}
+          disabled={!originalCode || checking}
+          onClick={() => changeCode(originalCode)}
         >
           Reset
         </button>

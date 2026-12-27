@@ -9,6 +9,7 @@ import {
   MAX_UPLOAD_BYTES,
   safeFindingSummary,
   safeModelName,
+  safeStatus,
   statusLabel,
   validateRunDocument,
   type RunDocument,
@@ -81,10 +82,10 @@ export default function RunsPage() {
     setUploadError("");
     setPendingRun(null);
     const file = event.target.files?.[0];
+    event.target.value = ""; // so the same file can be chosen again
     if (!file) return;
     if (file.size > MAX_UPLOAD_BYTES) {
       setUploadError("File is too large. Maximum size is 500 KB.");
-      event.target.value = "";
       return;
     }
     try {
@@ -93,13 +94,11 @@ export default function RunsPage() {
       const checked = validateRunDocument(parsed);
       if (!checked.ok) {
         setUploadError(checked.error);
-        event.target.value = "";
         return;
       }
       setPendingRun(checked.run);
     } catch {
       setUploadError("The selected file is not valid JSON.");
-      event.target.value = "";
     }
   }
 
@@ -122,6 +121,7 @@ export default function RunsPage() {
     const supabase = getSupabaseClient();
     if (!supabase) return;
     setError("");
+    if (!window.confirm("Delete this run? This cannot be undone.")) return;
     const { error: delError } = await supabase.from("runs").delete().eq("id", id);
     if (delError) {
       setError(delError.message);
@@ -247,11 +247,7 @@ export default function RunsPage() {
               </thead>
               <tbody>
                 {runs.map((row) => {
-                  const rawStatus =
-                    typeof row.run === "object" && row.run !== null && "status" in row.run
-                      ? (row.run as { status?: unknown }).status
-                      : undefined;
-                  const status = statusLabel(rawStatus);
+                  const status = statusLabel(safeStatus(row.run));
                   return (
                     <tr key={row.id}>
                       <td>
