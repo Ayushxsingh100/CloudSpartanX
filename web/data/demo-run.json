@@ -1,0 +1,83 @@
+{
+  "schema": "cloudspartanx-run-1",
+  "created_at": "2026-12-27T12:22:51+00:00",
+  "simulated_aws": true,
+  "status": "trusted",
+  "model": "scripted",
+  "model_notice": "scripted model, not a real AI",
+  "finding": {
+    "address": "module.sec.aws_security_group_rule.app_ssh_public",
+    "group": "module.sec.aws_security_group.app",
+    "type": "SSH_OPEN_TO_INTERNET",
+    "severity": "High",
+    "file": "modules/sec/main.tf",
+    "line": 20,
+    "description": "SSH (TCP/22) open to 0.0.0.0/0 in sg-982c8bf77b9dea9d2 on a server that can reach a database"
+  },
+  "tries": [
+    {
+      "number": 1,
+      "result": "BLOCK",
+      "reason": "INV-FUNC-001: app-to-database connection lost (aws_instance.app -> aws_db_instance.database; path.missing)",
+      "documents": []
+    },
+    {
+      "number": 2,
+      "result": "PASS",
+      "reason": "all rules passed and SSH extra guard passed",
+      "documents": []
+    }
+  ],
+  "check": {
+    "outcome": "PASS",
+    "rules": [
+      {
+        "rule": "INV-FUNC-001",
+        "outcome": "PASS",
+        "pair": "aws_instance.app -> aws_db_instance.database",
+        "reason": "INV-FUNC-001 returned PASS"
+      },
+      {
+        "rule": "INV-SEC-001",
+        "outcome": "PASS",
+        "pair": "aws_instance.app -> aws_db_instance.database",
+        "reason": "INV-SEC-001 returned PASS"
+      },
+      {
+        "rule": "INV-SEC-002",
+        "outcome": "PASS",
+        "pair": "aws_instance.app -> aws_db_instance.database",
+        "reason": "INV-SEC-002 returned PASS"
+      },
+      {
+        "rule": "INV-SEC-003",
+        "outcome": "PASS",
+        "pair": "aws_instance.app -> aws_db_instance.database",
+        "reason": "INV-SEC-003 returned PASS"
+      },
+      {
+        "rule": "CONSISTENCY",
+        "outcome": "PASS",
+        "pair": "aws_instance.app -> aws_db_instance.database",
+        "reason": "CONSISTENCY returned PASS"
+      },
+      {
+        "rule": "STRUCTURAL",
+        "outcome": "PASS",
+        "pair": "aws_instance.app -> aws_db_instance.database",
+        "reason": "STRUCTURAL returned PASS"
+      }
+    ],
+    "not_checked": [],
+    "existing_problems": []
+  },
+  "diff": "--- a/modules/sec/main.tf\n+++ b/modules/sec/main.tf\n@@ -8,6 +8,7 @@\n   name        = \"app\"\n   description = \"Application security group\"\n   vpc_id      = var.vpc_id\n+  ingress     = []\n }\n \n resource \"aws_security_group\" \"db\" {\n@@ -17,14 +18,7 @@\n   egress      = []\n }\n \n-resource \"aws_security_group_rule\" \"app_ssh_public\" {\n-  type              = \"ingress\"\n-  protocol          = \"tcp\"\n-  from_port         = 22\n-  to_port           = 22\n-  cidr_blocks       = [\"0.0.0.0/0\"]\n-  security_group_id = aws_security_group.app.id\n-}\n+\n \n resource \"aws_security_group_rule\" \"app_egress_all\" {\n   type              = \"egress\"\n",
+  "second_scan": {
+    "trusted": true,
+    "reasons": [
+      "second scan completed",
+      "original SSH_OPEN_TO_INTERNET finding is gone",
+      "security group passes the SSH private-range extra guard in AWS"
+    ]
+  }
+}

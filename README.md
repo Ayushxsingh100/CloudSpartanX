@@ -22,15 +22,34 @@ CloudSpartanX finds security problems in AWS infrastructure, proposes a fix in t
 | **Block** | At least one rule failed | The reason goes back to the AI or author |
 | **Not checked** | The change touches something the engine cannot judge | A person reviews the list of what was not checked |
 
-## What works today (Phase 2)
+## What works today (Phase 3)
 
 - `cloudspartanx check --old <folder> --new <folder> [--json <file>]` — Pass (0), Block (1), or Not checked (2). Expands local modules, downloaded modules (`.terraform/modules/modules.json`), and newer security group rule types (`aws_vpc_security_group_ingress_rule` / `egress_rule`). Judges S3, IAM, RDS `storage_encrypted`, and wide public sensitive ingress ports (22, 1433, 1521, 3306, 3389, 5432, 6379, 27017).
 - `cloudspartanx scan --code <folder> --fake [--state <file>]` — simulated deploy, read-only scan, ID-only matching to Terraform file and line for `SSH_OPEN_TO_INTERNET`, `S3_PUBLIC_ACCESS_NOT_BLOCKED`, and `IAM_FULL_ADMIN`.
-- `cloudspartanx fix --code <folder> --address <addr> --fake [--model scripted|ollama:<model>|gemini:<model>] [--mirror <folder>]` — up to 3 tries reusing the engine's `llm` package, all-group widening guard, and module writeback for local modules.
+- `cloudspartanx fix --code <folder> --address <addr> --fake [--model scripted|ollama:<model>|gemini:<model>] [--notes] [--mirror <folder>]` — up to 3 tries reusing the engine's `llm` package, all-group widening guard, and module writeback for local modules. `--notes` adds up to 3 matching AWS/Terraform notes per try.
+- `cloudspartanx eval --model <model> --mirror <folder>` — measures whether the notes help across the 13 cases in `evals/cases.json` and writes results to `evals/results/`.
+- `cloudspartanx export --fix <path> [--out <file>]` — exports one finished run as a redacted `cloudspartanx-run-1` JSON file for the dashboard.
 - `cloudspartanx propose --old <folder> (--fix <path> | --new <folder> --sg <addr>) [--dry-run|--github]` — re-verifies the exact files (including local module folders) in an isolated git worktree before opening a PR.
 - `cloudspartanx verify --code <folder> --sg <addr> --fake` — second scan confirming the problem is gone and the group exists before marking the fix **trusted**.
-- `cloudspartanx demo` and `cloudspartanx demo --modules` — run the entire loop on a temporary copy of `demo/terraform/` or `demo/terraform-modules/`.
+- `cloudspartanx demo [--modules] [--export <file>]` — runs the entire loop on a temporary copy of `demo/terraform/` or `demo/terraform-modules/` and optionally exports a dashboard JSON file.
 - Append-only, hash-chained history log (`.cloudspartanx/history.jsonl`).
+- **Website (`web/`):** static Next.js site with a one-click demo at `/` (recorded run walkthrough plus an in-browser checker powered by Pyodide), GitHub sign-in at `/login`, and a personal run dashboard at `/runs` and `/runs/view`.
+
+## Notes evaluation (Step 8)
+
+- Model: `ollama:phi4-mini:3.8b` (complete run, 13 cases × 3 arms, saved in `evals/results/ollama-phi4-mini-3.8b.json`).
+- Without notes (`no_notes`): 0 of 13 passed, 0 valid first patch, 3 removed wanted access.
+- With notes (`notes`): 0 of 13 passed, 0 valid first patch, 3 removed wanted access.
+- Without block reasons (`no_reason`): 0 of 13 passed, 0 valid first patch, 3 removed wanted access.
+- Decision: `notes_against_no_notes.helps` is `false`, so `RAG_DEFAULT` in `src/cloudspartanx/rag.py` stays `False`. Pass `--notes` to opt in.
+- 13 cases with one run each are a small sample.
+
+## Design decisions (Phase 3)
+
+- **The notes live in the code, not in Supabase.** The set is small, needs no server, and every change to it is reviewed.
+- **The explanations are built from the recorded facts, not written by an AI,** so they cannot claim something that did not happen.
+- **The website is static.** There is no server code, and the demo works without any account.
+- **The AI still fixes only open SSH.** S3 and IAM findings go to a person, as in Phase 2.
 
 ## How to install, run the demo, and test
 
@@ -41,13 +60,18 @@ python3.12 -m pip install -e ".[fake]"
 
 # Run the demos (requires Terraform 1.15.8 and a hashicorp/aws 6.53.0 mirror)
 cloudspartanx demo --mirror <path-to-tf-mirror>
-cloudspartanx demo --modules --mirror <path-to-tf-mirror>
+cloudspartanx demo --modules --mirror <path-to-tf-mirror> --export web/data/demo-run.json
 
 # Run the product tests
 pytest tests
+
+# Build the static website
+cd web
+npm ci
+npm run build
 ```
 
-## Current limits (Phase 2)
+## Current limits (Phase 3)
 
 - **Simulated AWS only** (`moto` simulated deploy); real AWS accounts are refused.
 - **No automatic fix for S3 and IAM:** findings are handed to a person, who can verify their fix with `cloudspartanx check`.
@@ -58,6 +82,7 @@ pytest tests
 ## Scope and documentation
 
 - Final scope: [`docs/SCOPE.md`](docs/SCOPE.md) (authoritative over all archived documents in `docs/archive/`).
+- Go-live steps for the website: [`docs/GO_LIVE.md`](docs/GO_LIVE.md).
 - Verification engine: adapted from [DAIL](https://github.com/Ayushxsingh100/DAIL) (`dail-v1.0`), the Dependency-Aware Invariant Ledger research engine. See [`engine/ORIGIN.md`](engine/ORIGIN.md).
 
 ## License

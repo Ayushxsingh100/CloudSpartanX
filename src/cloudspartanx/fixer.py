@@ -47,10 +47,13 @@ from llm.validation.patch import PatchValidator, TerraformCheck
 
 from cloudspartanx.checker import BLOCK, NOT_CHECKED, PASS, CheckReport, check_folders
 from cloudspartanx.gemini_provider import GEMINI_FREE_TIER_WARNING, GeminiProvider
+from cloudspartanx.rag import RAG_DEFAULT, RagProvider, build_query
 from cloudspartanx.source_copy import ignore_private
 from cloudspartanx.terraform_validate import RunnerError, TerraformValidateRunner
 
 MAX_TRIES: Final = 3
+LOCAL_CONTEXT_TOKENS: Final = 16384
+LOCAL_TIMEOUT_SECONDS: Final = 600.0
 SCRIPTED_NOTICE: Final = "scripted model, not a real AI"
 _NOW: Final = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
 _NS: Final = uuid.UUID("c7e1a2b3-4d5e-6f70-8a9b-0c1d2e3f4a5b")
@@ -75,6 +78,7 @@ class TryRecord:
     result: str  # "PASS" | "BLOCK" | "NOT_CHECKED" | "REFUSED"
     reason: str
     candidate_dir: str = ""
+    documents: tuple[str, ...] = ()
 
 
 @dataclass
@@ -532,8 +536,14 @@ def run_fix_loop(
     mirror_dir: Path | None = None,
     work_root: Path | None = None,
     max_tries: int = MAX_TRIES,
+    rag: bool = RAG_DEFAULT,
+    tell_reason: bool = True,
 ) -> FixResult:
-    """Run at most max_tries (default 3) propose -> validate -> check -> extra guard attempts."""
+    """Run at most max_tries (default 3) propose -> validate -> check -> extra guard attempts.
+
+    ``rag`` shows matching documentation notes to the model. ``tell_reason=False`` hides why a
+    try failed; only the AI tests use it, to measure whether the reason helps.
+    """
     code_path = Path(code_dir)
     from cloudspartanx.expand import expand_folder
 
@@ -638,8 +648,13 @@ def run_fix_loop(
         )
     else:
         provider_name = provider.name
-        model_name = model_spec
+        # "ollama:phi4-mini:3.8b" is our spelling; the server knows the model as "phi4-mini:3.8b".
+        model_name = model_spec.removeprefix(f"{provider_name}:")
         notice = SCRIPTED_NOTICE if model_spec == "scripted" else ""
+
+    rag_provider = RagProvider(provider) if rag else None
+    if rag_provider is not None:
+        provider = rag_provider
 
     statuses = {ref.invariant_id: ref.status.value for ref in trusted.invariant_refs}
     repair_targets = tuple(
@@ -662,7 +677,9 @@ def run_fix_loop(
         top_p=1.0,
         seed=0,
         max_output_tokens=2048,
-        timeout_seconds=60.0,
+        timeout_seconds=LOCAL_TIMEOUT_SECONDS if provider_name == "ollama" else 120.0,
+        # Without this, Ollama may cut the prompt to a small default window without saying so.
+        num_ctx=LOCAL_CONTEXT_TOKENS if provider_name == "ollama" else None,
         retry_policy_id="cloudspartanx-single",
         prompt_version=PROMPT_VERSION,
         response_schema_version=RESPONSE_SCHEMA_VERSION,
@@ -675,7 +692,7 @@ def run_fix_loop(
         prompt_adjustment_policy="none",
     )
     budget = BudgetConfig(
-        max_context_tokens=16000,
+        max_context_tokens=14000 if rag else 16000,
         reserved_output_tokens=2048,
         safety_margin=512,
     )
@@ -722,9 +739,17 @@ def run_fix_loop(
                 repair_targets=repair_targets,
                 scope=scope,
                 focus=tuple(sorted(scope.resource_addresses)),
-                history=tuple(history),
+                history=(
+                    tuple(history)
+                    if tell_reason
+                    else tuple(f"Try {n} was not accepted." for n in range(1, attempt_num))
+                ),
             )
         )
+        if rag_provider is not None:
+            rag_provider.query = build_query(
+                resources, tuple(scope.resource_addresses), history if tell_reason else ()
+            )
 
         gen_result = gen.generate(ctx)
         patch_text = gen_result.patch or ""
@@ -752,6 +777,7 @@ def run_fix_loop(
                     attempt=attempt_num,
                     model=model_name,
                     prompt_version=PROMPT_VERSION,
+                    documents=rag_provider.used if rag_provider is not None else (),
                     patch=_display_patch(patch_text),
                     result="REFUSED",
                     reason=reason,
@@ -769,6 +795,7 @@ def run_fix_loop(
                     attempt=attempt_num,
                     model=model_name,
                     prompt_version=PROMPT_VERSION,
+                    documents=rag_provider.used if rag_provider is not None else (),
                     patch=_display_patch(patch_text),
                     result="REFUSED",
                     reason=reason,
@@ -812,6 +839,7 @@ def run_fix_loop(
                         attempt=attempt_num,
                         model=model_name,
                         prompt_version=PROMPT_VERSION,
+                        documents=rag_provider.used if rag_provider is not None else (),
                         patch=_display_patch(patch_text),
                         result="REFUSED",
                         reason=reason,
@@ -841,6 +869,7 @@ def run_fix_loop(
                     attempt=attempt_num,
                     model=model_name,
                     prompt_version=PROMPT_VERSION,
+                    documents=rag_provider.used if rag_provider is not None else (),
                     patch=_display_patch(patch_text),
                     result=BLOCK,
                     reason=reason,
@@ -860,6 +889,7 @@ def run_fix_loop(
                     attempt=attempt_num,
                     model=model_name,
                     prompt_version=PROMPT_VERSION,
+                    documents=rag_provider.used if rag_provider is not None else (),
                     patch=_display_patch(patch_text),
                     result=NOT_CHECKED,
                     reason=reason,
@@ -884,6 +914,7 @@ def run_fix_loop(
                     attempt=attempt_num,
                     model=model_name,
                     prompt_version=PROMPT_VERSION,
+                    documents=rag_provider.used if rag_provider is not None else (),
                     patch=_display_patch(patch_text),
                     result=BLOCK,
                     reason=reason,
@@ -909,6 +940,7 @@ def run_fix_loop(
                         attempt=attempt_num,
                         model=model_name,
                         prompt_version=PROMPT_VERSION,
+                        documents=rag_provider.used if rag_provider is not None else (),
                         patch=_display_patch(patch_text),
                         result="REFUSED",
                         reason=reason,
@@ -924,6 +956,7 @@ def run_fix_loop(
                 attempt=attempt_num,
                 model=model_name,
                 prompt_version=PROMPT_VERSION,
+                documents=rag_provider.used if rag_provider is not None else (),
                 patch=_display_patch(patch_text),
                 result=PASS,
                 reason="all rules passed and SSH extra guard passed",
@@ -987,6 +1020,28 @@ def save_fix_artifact(
         "fixed_hash": fixed_hash,
     }
     (out_dir / "result.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+    # What the dashboard needs, saved now because the old code changes once the fix is merged.
+    from cloudspartanx.export import build_export, write_export
+    from cloudspartanx.propose import _unified_diff
+    from cloudspartanx.source_copy import source_dirs
+
+    diff_text = ""
+    if fixed_hash:
+        old_root = Path(result.source_root or old_dir).resolve()
+        dirs = source_dirs(old_root, old_root / result.code_subdir)
+        diff_text = _unified_diff(old_root, out_dir / "fixed", dirs)
+    write_export(
+        build_export(
+            fix_result=result,
+            address=address,
+            report=result.winning_report,
+            diff_text=diff_text,
+            second_scan=None,
+            created_at=datetime.now(UTC).isoformat(timespec="seconds"),
+        ),
+        out_dir / "run.json",
+    )
     return out_dir
 
 
@@ -1003,6 +1058,7 @@ def load_fix_artifact(fix_dir: Path) -> tuple[FixResult, Path, str, str]:
             result=str(t["result"]),
             reason=str(t["reason"]),
             candidate_dir=str(t.get("candidate_dir", "")),
+            documents=tuple(t.get("documents", ())),
         )
         for t in doc.get("tries", [])
     ]
