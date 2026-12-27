@@ -608,6 +608,25 @@ def run_fix_loop(
             continue
 
         cand_dir = Path(build.candidate_dir)
+        # Extra guard (Part B): run before returning NOT_CHECKED so Block always wins.
+        guard_ok, guard_violations = check_ssh_extra_guard(cand_dir, sg_address, old_dir=code_path)
+        if not guard_ok:
+            reason = "SSH extra guard blocked candidate: " + "; ".join(guard_violations)
+            tries.append(
+                TryRecord(
+                    attempt=attempt_num,
+                    model=model_name,
+                    prompt_version=PROMPT_VERSION,
+                    patch=patch_text,
+                    result=BLOCK,
+                    reason=reason,
+                    candidate_dir=str(cand_dir),
+                )
+            )
+            history.append(f"Try {attempt_num} was blocked: {reason}")
+            reasons.append(reason)
+            continue
+
         check_report = check_folders(code_path, cand_dir)
 
         if check_report.outcome == NOT_CHECKED:
@@ -648,25 +667,6 @@ def run_fix_loop(
                 )
             )
             history.append(f"Try {attempt_num} was blocked by the engine: {reason}")
-            reasons.append(reason)
-            continue
-
-        # Extra guard (Part B): compare all security groups; only allow removing or narrowing
-        guard_ok, guard_violations = check_ssh_extra_guard(cand_dir, sg_address, old_dir=code_path)
-        if not guard_ok:
-            reason = "SSH extra guard blocked candidate: " + "; ".join(guard_violations)
-            tries.append(
-                TryRecord(
-                    attempt=attempt_num,
-                    model=model_name,
-                    prompt_version=PROMPT_VERSION,
-                    patch=patch_text,
-                    result=BLOCK,
-                    reason=reason,
-                    candidate_dir=str(cand_dir),
-                )
-            )
-            history.append(f"Try {attempt_num} was blocked: {reason}")
             reasons.append(reason)
             continue
 

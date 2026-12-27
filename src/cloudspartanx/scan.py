@@ -330,8 +330,7 @@ def _aws_rule_matches_inline(
     if tf_rule.protocol != norm_proto:
         return False
     if norm_proto != "ALL" and (
-        aws_rule.get("FromPort") != tf_rule.from_port
-        or aws_rule.get("ToPort") != tf_rule.to_port
+        aws_rule.get("FromPort") != tf_rule.from_port or aws_rule.get("ToPort") != tf_rule.to_port
     ):
         return False
     cidr_v4 = aws_rule.get("CidrIpv4")
