@@ -8,6 +8,11 @@ dependencies = [
     "boto3",
 ]
 
+[project.optional-dependencies]
+fake = [
+    "moto[ec2,rds]==5.2.7",
+]
+
 [project.scripts]
 cloudspartanx = "cloudspartanx.cli:main"
 

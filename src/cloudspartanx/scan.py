@@ -319,14 +319,21 @@ def _aws_rule_matches_inline(
     if not tf_rule.determinate or tf_rule.unsupported:
         return False
     aws_proto = str(aws_rule.get("IpProtocol", "")).lower()
-    norm_proto = {"-1": "ALL", "all": "ALL", "6": "TCP", "tcp": "TCP", "17": "UDP", "udp": "UDP"}.get(
-        aws_proto, aws_proto.upper()
-    )
+    norm_proto = {
+        "-1": "ALL",
+        "all": "ALL",
+        "6": "TCP",
+        "tcp": "TCP",
+        "17": "UDP",
+        "udp": "UDP",
+    }.get(aws_proto, aws_proto.upper())
     if tf_rule.protocol != norm_proto:
         return False
-    if norm_proto != "ALL":
-        if aws_rule.get("FromPort") != tf_rule.from_port or aws_rule.get("ToPort") != tf_rule.to_port:
-            return False
+    if norm_proto != "ALL" and (
+        aws_rule.get("FromPort") != tf_rule.from_port
+        or aws_rule.get("ToPort") != tf_rule.to_port
+    ):
+        return False
     cidr_v4 = aws_rule.get("CidrIpv4")
     cidr_v6 = aws_rule.get("CidrIpv6")
     ref_sg = (aws_rule.get("ReferencedGroupInfo") or {}).get("GroupId")
@@ -443,7 +450,9 @@ def match_findings(
             aws_rule = aws_rules_by_id.get(finding.rule_id)
             if grp is not None and aws_rule is not None and entry.address in locations:
                 inline_ingress = [r for r in grp.ingress if r.origin == ORIGIN_INLINE]
-                if any(_aws_rule_matches_inline(aws_rule, tf_r, state_map) for tf_r in inline_ingress):
+                if any(
+                    _aws_rule_matches_inline(aws_rule, tf_r, state_map) for tf_r in inline_ingress
+                ):
                     file_name, line = locations[entry.address]
                     matched.append(
                         MatchedFinding(

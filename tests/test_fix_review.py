@@ -72,9 +72,7 @@ def _make_fixed_copy(dst: Path) -> Path:
         ),
     ],
 )
-def test_guard_blocks_widening_on_any_group(
-    tmp_path: Path, rule_name: str, rule_hcl: str
-) -> None:
+def test_guard_blocks_widening_on_any_group(tmp_path: Path, rule_name: str, rule_hcl: str) -> None:
     cand = _make_fixed_copy(tmp_path / "cand")
     main_tf = cand / "main.tf"
     text = main_tf.read_text(encoding="utf-8")

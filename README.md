@@ -32,9 +32,13 @@ CloudSpartanX finds security problems in AWS infrastructure, proposes a fix in t
 - `cloudspartanx demo` — runs the entire loop on a temporary copy of `demo/terraform/`.
 - Append-only, hash-chained history log (`.cloudspartanx/history.jsonl`).
 
-## How to run the demo and tests
+## How to install, run the demo, and test
 
 ```bash
+# Install engine and product (add .[fake] for simulated AWS commands)
+python3.12 -m pip install --no-deps -e ./engine
+python3.12 -m pip install -e ".[fake]"
+
 # Run the full Phase 1 demo (requires Terraform 1.15.8 and a hashicorp/aws 6.53.0 mirror)
 cloudspartanx demo --mirror <path-to-tf-mirror>
 

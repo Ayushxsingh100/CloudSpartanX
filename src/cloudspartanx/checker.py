@@ -459,9 +459,7 @@ def _diff_unjudged(old_dir: Path, new_dir: Path) -> tuple[list[str], bool]:
     if old_errs or new_errs:
         return not_checked, touched_network
 
-    changed_vars_locals = {
-        k for k in (set(old_vl) | set(new_vl)) if old_vl.get(k) != new_vl.get(k)
-    }
+    changed_vars_locals = {k for k in (set(old_vl) | set(new_vl)) if old_vl.get(k) != new_vl.get(k)}
 
     # 3. Check changed non-(resource/variable/locals/output) blocks
     for key in sorted(set(old_blocks) | set(new_blocks)):
@@ -472,9 +470,7 @@ def _diff_unjudged(old_dir: Path, new_dir: Path) -> tuple[list[str], bool]:
             if blk_type in _SENSITIVE_BLOCK_TYPES and _VAR_OR_LOCAL_RE.search(
                 new_blocks.get(key, "")
             ):
-                not_checked.append(
-                    f"block uses variable/local while variable/local changed: {key}"
-                )
+                not_checked.append(f"block uses variable/local while variable/local changed: {key}")
 
     # 4. Check source-level resources and their attributes
     seen: set[str] = set()

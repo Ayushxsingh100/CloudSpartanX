@@ -1,4 +1,8 @@
-"""Command-line entry point for CloudSpartanX."""
+"""Command-line entry point for CloudSpartanX.
+
+``moto`` is imported lazily only in commands that use the simulated AWS (``scan``,
+``fix``, ``verify``, ``demo``) so ``cloudspartanx check`` works without ``moto``.
+"""
 
 from __future__ import annotations
 
@@ -8,17 +12,8 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from moto import mock_aws
-
 from cloudspartanx.checker import check_folders, write_report_json
-from cloudspartanx.demo import run_demo
-from cloudspartanx.fake_aws import simulated_deploy
-from cloudspartanx.fixer import PASS, run_fix_loop
-from cloudspartanx.history import DEFAULT_HISTORY_PATH
-from cloudspartanx.propose import propose_fix
-from cloudspartanx.scan import format_scan_plain, match_findings, scan_aws
-from cloudspartanx.state_map import load_state_map
-from cloudspartanx.verify import verify_fix
+from cloudspartanx.history import DEFAULT_HISTORY_PATH, append_event
 
 
 def _cmd_check(args: argparse.Namespace) -> int:
@@ -38,15 +33,19 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         print("Error: real AWS is not supported yet", file=sys.stderr)
         return 3
     try:
+        from moto import mock_aws
+
+        from cloudspartanx.fake_aws import simulated_deploy
+        from cloudspartanx.scan import format_scan_plain, match_findings, scan_aws
+        from cloudspartanx.state_map import load_state_map
+
         code_dir = Path(args.code)
         with mock_aws():
             deployed = simulated_deploy(code_dir)
             scan = scan_aws(deployed.session)
             state_path = Path(args.state) if args.state else deployed.state_path
             smap = load_state_map(state_path)
-            matched, warnings = match_findings(
-                scan, smap, code_dir, inline_rule_groups=deployed.inline_rule_groups
-            )
+            matched, warnings = match_findings(scan, smap, code_dir)
         if args.json:
             Path(args.json).write_text(
                 json.dumps(
@@ -68,18 +67,36 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
 
 def _cmd_fix(args: argparse.Namespace) -> int:
-    if args.fake is False:
+    if not args.fake:
         print("Error: real AWS is not supported yet", file=sys.stderr)
         return 3
     try:
+        from cloudspartanx.fixer import PASS, run_fix_loop, save_fix_artifact
+
+        code_dir = Path(args.code)
         mirror = Path(args.mirror) if args.mirror else None
         result = run_fix_loop(
-            Path(args.code),
+            code_dir,
             args.address,
             model_spec=args.model,
             mirror_dir=mirror,
         )
+        for t in result.tries:
+            append_event(
+                "fix_attempt",
+                {
+                    "address": args.address,
+                    "attempt": t.attempt,
+                    "model": t.model,
+                    "prompt_version": t.prompt_version,
+                    "result": t.result,
+                    "reason": t.reason,
+                },
+                path=DEFAULT_HISTORY_PATH,
+            )
+        artifact_dir = save_fix_artifact(result, code_dir, address=args.address)
         print(result.format_plain())
+        print(f"Fix artifact saved to: {artifact_dir}")
         return 0 if result.outcome == PASS else 1
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -88,24 +105,36 @@ def _cmd_fix(args: argparse.Namespace) -> int:
 
 def _cmd_propose(args: argparse.Namespace) -> int:
     try:
-        old_dir = Path(args.old)
-        new_dir = Path(args.new)
-        from cloudspartanx.fixer import FixResult
+        from cloudspartanx.fixer import PASS, FixResult, load_fix_artifact
+        from cloudspartanx.propose import propose_fix
 
-        # Re-verify directly via propose_fix; FixResult carries the target SG and metadata.
-        dummy_fix = FixResult(
-            outcome=PASS,
-            model=args.model,
-            model_notice="scripted model, not a real AI" if args.model == "scripted" else "",
-            target_sg_address=args.sg,
-            allowed_scope=(args.sg,),
-        )
+        old_dir = Path(args.old)
+        if args.fix:
+            fix_result, new_dir, found_addr, _ = load_fix_artifact(Path(args.fix))
+            sg = args.sg or fix_result.target_sg_address
+            summary = args.summary or f"Open SSH finding on {found_addr or sg}"
+        else:
+            if not args.new:
+                raise ValueError("either --fix <path> or --new <folder> is required")
+            new_dir = Path(args.new)
+            sg = args.sg
+            if not sg:
+                raise ValueError("--sg is required when --fix is not provided")
+            fix_result = FixResult(
+                outcome=PASS,
+                model=args.model,
+                model_notice="scripted model, not a real AI" if args.model == "scripted" else "",
+                target_sg_address=sg,
+                allowed_scope=(sg,),
+            )
+            summary = args.summary or f"Open SSH finding on {sg}"
+
         out_dir = Path(args.output) if args.output else Path(".cloudspartanx") / "proposal"
         proposal = propose_fix(
             old_dir,
             new_dir,
-            dummy_fix,
-            problem_summary=args.summary or f"Open SSH finding on {args.sg}",
+            fix_result,
+            problem_summary=summary,
             output_dir=out_dir,
             github=bool(args.github),
             repo_root=Path(args.repo_root) if args.repo_root else Path.cwd(),
@@ -128,11 +157,26 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         print("Error: real AWS is not supported yet", file=sys.stderr)
         return 3
     try:
+        from moto import mock_aws
+
+        from cloudspartanx.fake_aws import simulated_deploy
+        from cloudspartanx.verify import verify_fix
+
         code_dir = Path(args.code)
         with mock_aws():
             deployed = simulated_deploy(code_dir)
             state_path = Path(args.state) if args.state else deployed.state_path
             result = verify_fix(deployed.session, state_path, args.sg)
+        append_event(
+            "second_scan",
+            {
+                "trusted": result.trusted,
+                "target_sg_address": result.target_sg_address,
+                "group_id": result.group_id,
+                "reasons": result.reasons,
+            },
+            path=DEFAULT_HISTORY_PATH,
+        )
         print(result.format_plain())
         return 0 if result.trusted else 1
     except Exception as exc:
@@ -142,6 +186,8 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 
 def _cmd_demo(args: argparse.Namespace) -> int:
     try:
+        from cloudspartanx.demo import run_demo
+
         mirror = Path(args.mirror) if args.mirror else None
         hist = Path(args.history) if args.history else DEFAULT_HISTORY_PATH
         result = run_demo(mirror_dir=mirror, history_path=hist)
@@ -182,13 +228,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--model", default="scripted", help="scripted, ollama:<model>, or gemini:<model>"
     )
     p_fix.add_argument("--mirror", help="Path to hashicorp/aws 6.53.0 provider mirror")
-    p_fix.add_argument("--fake", action="store_true", default=True, help="Simulated mode (Phase 1)")
+    p_fix.add_argument("--fake", action="store_true", help="Use simulated mode (Phase 1)")
     p_fix.set_defaults(func=_cmd_fix)
 
     p_prop = sub.add_parser("propose", help="Re-verify a fix and prepare a pull request")
     p_prop.add_argument("--old", required=True, help="Original Terraform folder")
-    p_prop.add_argument("--new", required=True, help="Fixed Terraform folder")
-    p_prop.add_argument("--sg", required=True, help="Target aws_security_group address")
+    p_prop.add_argument(
+        "--fix", help="Path to a fix artifact directory (.cloudspartanx/fixes/<id>)"
+    )
+    p_prop.add_argument("--new", help="Fixed Terraform folder (when --fix is not used)")
+    p_prop.add_argument("--sg", help="Target aws_security_group address")
     p_prop.add_argument("--model", default="scripted", help="Model name recorded in PR text")
     p_prop.add_argument("--summary", help="Plain-word summary of what was wrong")
     p_prop.add_argument("--output", help="Directory for --dry-run diff and PR text")

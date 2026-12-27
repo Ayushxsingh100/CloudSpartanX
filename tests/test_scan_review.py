@@ -9,7 +9,7 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from cloudspartanx.fake_aws import simulated_deploy
+from cloudspartanx.fake_aws import FakeAwsError, simulated_deploy
 from cloudspartanx.scan import RealAwsRefusedError, match_findings, scan_aws
 from cloudspartanx.state_map import load_state_map
 from cloudspartanx.verify import verify_fix
@@ -26,7 +26,7 @@ def test_scan_and_simulated_deploy_refuse_outside_mock_aws(tmp_path: Path) -> No
     )
     with pytest.raises(RealAwsRefusedError):
         scan_aws(session)
-    with pytest.raises(Exception):
+    with pytest.raises(FakeAwsError):
         simulated_deploy(DEMO_TF, session=session, state_dir=tmp_path)
 
 

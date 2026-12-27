@@ -213,12 +213,8 @@ def check_ssh_extra_guard(
     if old_norm.resources is None:
         return False, ["cannot parse old Terraform folder for extra guard"]
 
-    old_sgs = {
-        r.address for r in old_norm.resources if r.resource_type == "aws_security_group"
-    }
-    new_sgs = {
-        r.address for r in norm.resources if r.resource_type == "aws_security_group"
-    }
+    old_sgs = {r.address for r in old_norm.resources if r.resource_type == "aws_security_group"}
+    new_sgs = {r.address for r in norm.resources if r.resource_type == "aws_security_group"}
     for created_sg in sorted(new_sgs - old_sgs):
         violations.append(f"new security group created: {created_sg}")
 
@@ -258,9 +254,7 @@ def check_ssh_extra_guard(
         for rule in grp.egress:
             if _rule_sig(rule) in old_egress:
                 continue
-            violations.append(
-                f"{rule.source_address}: adds or widens egress rule on {target_sg}"
-            )
+            violations.append(f"{rule.source_address}: adds or widens egress rule on {target_sg}")
 
     return not violations, violations
 
@@ -658,9 +652,7 @@ def run_fix_loop(
             continue
 
         # Extra guard (Part B): compare all security groups; only allow removing or narrowing
-        guard_ok, guard_violations = check_ssh_extra_guard(
-            cand_dir, sg_address, old_dir=code_path
-        )
+        guard_ok, guard_violations = check_ssh_extra_guard(cand_dir, sg_address, old_dir=code_path)
         if not guard_ok:
             reason = "SSH extra guard blocked candidate: " + "; ".join(guard_violations)
             tries.append(
@@ -711,3 +703,64 @@ def run_fix_loop(
         tries=tries,
         reasons=reasons,
     )
+
+
+def save_fix_artifact(
+    result: FixResult,
+    old_dir: Path,
+    *,
+    address: str,
+    base_dir: Path = Path(".cloudspartanx") / "fixes",
+) -> Path:
+    """D1: save fixed folder and result.json to .cloudspartanx/fixes/<id>/."""
+    from cloudspartanx.checker import folder_hash
+
+    fix_id = uuid.uuid4().hex[:12]
+    out_dir = Path(base_dir) / fix_id
+    out_dir.mkdir(parents=True, exist_ok=True)
+    fixed_hash = ""
+    if result.winning_dir is not None and result.winning_dir.is_dir():
+        fixed_dst = out_dir / "fixed"
+        shutil.copytree(result.winning_dir, fixed_dst)
+        fixed_hash = folder_hash(fixed_dst)
+
+    payload = {
+        **result.to_dict(),
+        "fix_id": fix_id,
+        "finding_address": address,
+        "prompt_version": PROMPT_VERSION,
+        "old_dir": str(Path(old_dir)),
+        "old_hash": folder_hash(old_dir),
+        "fixed_hash": fixed_hash,
+    }
+    (out_dir / "result.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return out_dir
+
+
+def load_fix_artifact(fix_dir: Path) -> tuple[FixResult, Path, str, str]:
+    """D1: load (FixResult, fixed_dir, finding_address, old_hash) from a saved fix artifact."""
+    root = Path(fix_dir)
+    doc = json.loads((root / "result.json").read_text(encoding="utf-8"))
+    tries = [
+        TryRecord(
+            attempt=int(t["attempt"]),
+            model=str(t["model"]),
+            prompt_version=str(t["prompt_version"]),
+            patch=str(t.get("patch", "")),
+            result=str(t["result"]),
+            reason=str(t["reason"]),
+            candidate_dir=str(t.get("candidate_dir", "")),
+        )
+        for t in doc.get("tries", [])
+    ]
+    result = FixResult(
+        outcome=str(doc["outcome"]),
+        model=str(doc["model"]),
+        model_notice=str(doc.get("model_notice", "")),
+        target_sg_address=str(doc["target_sg_address"]),
+        allowed_scope=tuple(doc.get("allowed_scope", [])),
+        tries=tries,
+        winning_patch=str(doc.get("winning_patch", "")),
+        reasons=list(doc.get("reasons", [])),
+    )
+    return result, root / "fixed", str(doc.get("finding_address", "")), str(doc.get("old_hash", ""))
