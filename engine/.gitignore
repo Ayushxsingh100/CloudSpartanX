@@ -1,0 +1,26 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+*.db
+*.sqlite
+*.sqlite3
+.env
+.env.*
+!.env.example
+.DS_Store
+
+# Local runtime data (scripts/dev.py bootstrap), Terraform working files, build output.
+# .terraform.lock.hcl and requirements/dev.lock are committed and must NOT be ignored.
+.local/
+.terraform/
+*.tfstate
+*.tfstate.*
+dist/
+build/

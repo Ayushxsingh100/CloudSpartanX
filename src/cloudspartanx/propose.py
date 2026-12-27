@@ -1,0 +1,305 @@
+"""Pull request proposal generator for a passed fix.
+
+Re-runs the Step 2 check and the all-group extra guard on the exact files to be committed
+before writing anything. With --github, works inside a temporary git worktree created from
+origin/<base> so the user's working folder and branch are never touched.
+"""
+
+from __future__ import annotations
+
+import difflib
+import hashlib
+import shutil
+import subprocess
+import tempfile
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
+
+from cloudspartanx.checker import PASS, CheckReport, check_folders
+from cloudspartanx.fixer import FixResult, check_ssh_extra_guard
+
+DEMO_TARGET_BRANCH: Final = "demo-live"
+
+
+class ProposalRefusedError(Exception):
+    """Raised when the exact files to commit do not pass re-verification."""
+
+
+@dataclass(frozen=True)
+class ProposalResult:
+    title: str
+    body: str
+    diff: str
+    output_dir: Path | None
+    pr_url: str = ""
+    branch_name: str = ""
+
+
+def _unified_diff(old_dir: Path, new_dir: Path) -> str:
+    old_files = {
+        p.relative_to(old_dir).as_posix(): p
+        for p in sorted(old_dir.rglob("*"))
+        if p.is_file() and ".terraform" not in p.parts
+    }
+    new_files = {
+        p.relative_to(new_dir).as_posix(): p
+        for p in sorted(new_dir.rglob("*"))
+        if p.is_file() and ".terraform" not in p.parts
+    }
+    chunks: list[str] = []
+    for rel in sorted(set(old_files) | set(new_files)):
+        old_lines = (
+            old_files[rel].read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+            if rel in old_files
+            else []
+        )
+        new_lines = (
+            new_files[rel].read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+            if rel in new_files
+            else []
+        )
+        if old_lines == new_lines:
+            continue
+        diff = difflib.unified_diff(
+            old_lines,
+            new_lines,
+            fromfile=f"a/{rel}",
+            tofile=f"b/{rel}",
+        )
+        chunks.extend(diff)
+    return "".join(chunks)
+
+
+def _format_pr_body(
+    *,
+    problem_summary: str,
+    fix_result: FixResult,
+    recheck: CheckReport,
+    diff_text: str,
+) -> str:
+    tries_count = len(fix_result.tries)
+    proven_lines = [
+        f"- `{r.invariant_id}`: {r.outcome}" + (f" ({r.pair})" if r.pair else "")
+        for r in recheck.rules
+    ]
+    proven_block = "\n".join(proven_lines) if proven_lines else "- (no rules recorded)"
+    not_checked_block = (
+        "\n".join(f"- {item}" for item in recheck.not_checked)
+        if recheck.not_checked
+        else "- Nothing was left unjudged."
+    )
+    model_line = fix_result.model
+    if fix_result.model_notice:
+        model_line += f" ({fix_result.model_notice})"
+
+    try_history = "\n".join(
+        f"- Try {t.attempt}: **{t.result}** — {t.reason}" for t in fix_result.tries
+    )
+    return (
+        f"## What was wrong\n\n{problem_summary}\n\n"
+        f"## What changes\n\n```diff\n{diff_text.strip()}\n```\n\n"
+        f"## What was proven\n\n"
+        f"Engine result: **{recheck.outcome}** (plus SSH extra guard: **PASS**)\n\n"
+        f"{proven_block}\n\n"
+        f"## What was not checked\n\n{not_checked_block}\n\n"
+        f"## How this fix was produced\n\n"
+        f"- Model: {model_line}\n"
+        f"- Tries: {tries_count}\n"
+        f"{try_history}\n\n"
+        f"> A person must review, merge, and deploy this pull request. "
+        f"The fix becomes **trusted** only after a second AWS scan confirms the problem is gone.\n"
+    )
+
+
+def _normalized_folder_hash(folder: Path) -> str:
+    """Line-ending-insensitive SHA-256 so Windows Git autocrlf does not cause false mismatches."""
+    h = hashlib.sha256()
+    root = Path(folder)
+    files = sorted(
+        (p for p in root.rglob("*") if p.is_file() and ".terraform" not in p.parts),
+        key=lambda p: p.relative_to(root).as_posix(),
+    )
+    for path in files:
+        rel = path.relative_to(root).as_posix()
+        data = path.read_bytes().replace(b"\r\n", b"\n")
+        h.update(rel.encode("utf-8"))
+        h.update(b"\0")
+        h.update(data)
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def _changed_tf_files(old_dir: Path, new_dir: Path) -> tuple[list[str], list[str]]:
+    """Return (added_or_modified_rel_paths, deleted_rel_paths) for top-level config files."""
+    old_files = {
+        p.name: p.read_bytes()
+        for p in sorted(old_dir.iterdir())
+        if p.is_file() and (p.name.endswith(".tf") or p.name == ".terraform.lock.hcl")
+    }
+    new_files = {
+        p.name: p.read_bytes()
+        for p in sorted(new_dir.iterdir())
+        if p.is_file() and (p.name.endswith(".tf") or p.name == ".terraform.lock.hcl")
+    }
+    modified = [name for name in sorted(new_files) if old_files.get(name) != new_files[name]]
+    deleted = [name for name in sorted(old_files) if name not in new_files]
+    return modified, deleted
+
+
+def propose_fix(
+    old_dir: Path,
+    new_dir: Path,
+    fix_result: FixResult,
+    *,
+    problem_summary: str,
+    output_dir: Path | None = None,
+    github: bool = False,
+    repo_root: Path | None = None,
+    target_subdir: str | None = None,
+    branch_name: str = "cloudspartanx/fix-ssh",
+    base_branch: str | None = None,
+    is_demo: bool = True,
+) -> ProposalResult:
+    """Re-verify the exact files and either write a dry-run folder or open a GitHub PR."""
+    old_path = Path(old_dir)
+    new_path = Path(new_dir)
+
+    recheck = check_folders(old_path, new_path)
+    if recheck.outcome != PASS:
+        raise ProposalRefusedError(
+            f"re-check did not pass ({recheck.outcome}): {'; '.join(recheck.reasons)}"
+        )
+
+    guard_ok, guard_violations = check_ssh_extra_guard(
+        new_path, fix_result.target_sg_address, old_dir=old_path
+    )
+    if not guard_ok:
+        raise ProposalRefusedError(
+            "SSH extra guard failed on re-check: " + "; ".join(guard_violations)
+        )
+
+    diff_text = _unified_diff(old_path, new_path)
+    title = f"Fix open SSH on {fix_result.target_sg_address}"
+    body = _format_pr_body(
+        problem_summary=problem_summary,
+        fix_result=fix_result,
+        recheck=recheck,
+        diff_text=diff_text,
+    )
+
+    if output_dir is not None:
+        out = Path(output_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "patch.diff").write_text(diff_text, encoding="utf-8")
+        (out / "pr_body.md").write_text(body, encoding="utf-8")
+
+    pr_url = ""
+    created_branch = ""
+    if github:
+        gh = shutil.which("gh")
+        if not gh:
+            raise ProposalRefusedError("gh CLI not found on PATH")
+        base = base_branch or (DEMO_TARGET_BRANCH if is_demo else "main")
+        if is_demo and base == "main":
+            raise ProposalRefusedError("demo pull requests must target demo-live, never main")
+        if repo_root is None or target_subdir is None:
+            raise ProposalRefusedError("repo_root and target_subdir are required for --github")
+        root = Path(repo_root)
+        short_id = uuid.uuid4().hex[:8]
+        created_branch = f"{branch_name}-{short_id}"
+
+        subprocess.run(["git", "fetch", "origin", base], cwd=root, check=True)
+        with tempfile.TemporaryDirectory(prefix="cloudspartanx-wt-") as wt_tmp:
+            wt_dir = Path(wt_tmp) / "worktree"
+            base_snap = Path(wt_tmp) / "base_snapshot"
+            subprocess.run(
+                ["git", "worktree", "add", "-b", created_branch, str(wt_dir), f"origin/{base}"],
+                cwd=root,
+                check=True,
+            )
+            try:
+                dest = wt_dir / target_subdir
+                if not dest.is_dir():
+                    raise ProposalRefusedError(
+                        f"target folder {target_subdir} does not exist on origin/{base}"
+                    )
+                if _normalized_folder_hash(dest) != _normalized_folder_hash(old_path):
+                    raise ProposalRefusedError(
+                        f"{target_subdir} on origin/{base} is not identical "
+                        "to the checked old folder"
+                    )
+                shutil.copytree(dest, base_snap)
+
+                modified, deleted = _changed_tf_files(old_path, new_path)
+                if not modified and not deleted:
+                    raise ProposalRefusedError("fix contains no changed Terraform files")
+                for name in modified:
+                    shutil.copyfile(new_path / name, dest / name)
+                for name in deleted:
+                    target_file = dest / name
+                    if target_file.exists():
+                        target_file.unlink()
+
+                # Re-verify the exact files inside the worktree against origin/<base>
+                wt_check = check_folders(base_snap, dest)
+                if wt_check.outcome != PASS:
+                    raise ProposalRefusedError(
+                        f"worktree re-check did not pass ({wt_check.outcome}): "
+                        f"{'; '.join(wt_check.reasons)}"
+                    )
+                wt_guard_ok, wt_guard_violations = check_ssh_extra_guard(
+                    dest, fix_result.target_sg_address, old_dir=base_snap
+                )
+                if not wt_guard_ok:
+                    raise ProposalRefusedError(
+                        "worktree extra guard failed: " + "; ".join(wt_guard_violations)
+                    )
+
+                if modified:
+                    rel_mod = [f"{target_subdir}/{name}" for name in modified]
+                    subprocess.run(["git", "add", "--", *rel_mod], cwd=wt_dir, check=True)
+                if deleted:
+                    rel_del = [f"{target_subdir}/{name}" for name in deleted]
+                    subprocess.run(["git", "rm", "--", *rel_del], cwd=wt_dir, check=True)
+
+                subprocess.run(["git", "commit", "-m", title], cwd=wt_dir, check=True)
+                subprocess.run(
+                    ["git", "push", "-u", "origin", created_branch], cwd=wt_dir, check=True
+                )
+                proc = subprocess.run(
+                    [
+                        gh,
+                        "pr",
+                        "create",
+                        "--base",
+                        base,
+                        "--head",
+                        created_branch,
+                        "--title",
+                        title,
+                        "--body",
+                        body,
+                    ],
+                    cwd=wt_dir,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                pr_url = proc.stdout.strip()
+            finally:
+                subprocess.run(
+                    ["git", "worktree", "remove", "--force", str(wt_dir)],
+                    cwd=root,
+                    check=False,
+                )
+
+    return ProposalResult(
+        title=title,
+        body=body,
+        diff=diff_text,
+        output_dir=Path(output_dir) if output_dir else None,
+        pr_url=pr_url,
+        branch_name=created_branch,
+    )

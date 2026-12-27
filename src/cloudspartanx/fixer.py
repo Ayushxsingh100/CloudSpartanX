@@ -1,0 +1,766 @@
+"""AI fixer loop (at most 3 tries) reusing the engine's llm package.
+
+The model only proposes patches. Only the deterministic engine check and the extra SSH
+guard decide Pass, Block, or Not checked.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import shutil
+import tempfile
+import uuid
+from collections.abc import Callable, Mapping
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Final
+
+from core.application.baseline import BaselineRequest, establish_baseline
+from core.dependency.invariants import SemanticBinding
+from core.domain.change_scope import AllowedChangeScope, OperationType
+from core.domain.enums import InvariantStatus
+from core.domain.hashing import content_hash
+from core.domain.registry_v1 import registry_v1_invariants
+from core.domain.registry_v1_1 import REGISTRY_VERSION_V1_1, registry_v1_1_invariants
+from core.domain.resource import Resource
+from core.persistence.schema import initialize_database
+from core.persistence.sqlite import SqliteUnitOfWork
+from core.promotion.commit import PromotionContext
+from core.terraform_model.normalization import normalize_directory
+from core.terraform_model.security_rules import INGRESS, index_rules
+from llm.adapter.context import ContextInputs, build_context
+from llm.adapter.fake import FakeProvider
+from llm.adapter.generate import Generator
+from llm.adapter.ollama import OllamaProvider
+from llm.adapter.provider import LLMProvider, ProviderReply
+from llm.prompts.templates import PROMPT_VERSION
+from llm.schemas.records import (
+    BudgetConfig,
+    GenerationStatus,
+    LLMConfig,
+    RetryPolicy,
+)
+from llm.schemas.repair_response import RESPONSE_SCHEMA_VERSION, RepairStatus
+from llm.validation.patch import PatchValidator, TerraformCheck
+
+from cloudspartanx.checker import BLOCK, NOT_CHECKED, PASS, CheckReport, check_folders
+from cloudspartanx.gemini_provider import GEMINI_FREE_TIER_WARNING, GeminiProvider
+from cloudspartanx.terraform_validate import RunnerError, TerraformValidateRunner
+
+MAX_TRIES: Final = 3
+SCRIPTED_NOTICE: Final = "scripted model, not a real AI"
+_NOW: Final = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
+_NS: Final = uuid.UUID("c7e1a2b3-4d5e-6f70-8a9b-0c1d2e3f4a5b")
+
+# Exact allowed private ranges for port 22 ingress (never use Python's is_private).
+ALLOWED_SSH_NETWORKS: Final = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("fc00::/7"),
+)
+
+TerraformValidateFn = Callable[[Path], TerraformCheck]
+
+
+@dataclass(frozen=True)
+class TryRecord:
+    attempt: int
+    model: str
+    prompt_version: str
+    patch: str
+    result: str  # "PASS" | "BLOCK" | "NOT_CHECKED" | "REFUSED"
+    reason: str
+    candidate_dir: str = ""
+
+
+@dataclass
+class FixResult:
+    outcome: str  # "PASS" | "BLOCK" | "NOT_CHECKED"
+    model: str
+    model_notice: str
+    target_sg_address: str
+    allowed_scope: tuple[str, ...]
+    tries: list[TryRecord] = field(default_factory=list)
+    winning_dir: Path | None = None
+    winning_report: CheckReport | None = None
+    winning_patch: str = ""
+    reasons: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "outcome": self.outcome,
+            "model": self.model,
+            "model_notice": self.model_notice,
+            "target_sg_address": self.target_sg_address,
+            "allowed_scope": list(self.allowed_scope),
+            "tries": [asdict(t) for t in self.tries],
+            "winning_patch": self.winning_patch,
+            "reasons": list(self.reasons),
+        }
+
+    def format_plain(self) -> str:
+        lines = [f"Fix result: {self.outcome} (model: {self.model})"]
+        if self.model_notice:
+            lines.append(f"Note: {self.model_notice}")
+        for t in self.tries:
+            lines.append(f"  Try {t.attempt}: {t.result} — {t.reason}")
+        if self.outcome != PASS and self.reasons:
+            lines.append("Handed to a person with reasons:")
+            for r in self.reasons:
+                lines.append(f"  - {r}")
+        return "\n".join(lines)
+
+
+def _cidr_fully_inside_allowed(cidr_str: str) -> bool:
+    """True only if cidr_str is a valid CIDR fully contained inside one of ALLOWED_SSH_NETWORKS."""
+    try:
+        net = ipaddress.ip_network(cidr_str, strict=False)
+    except ValueError:
+        return False
+    return any(
+        isinstance(net, type(allowed)) and net.subnet_of(allowed)
+        for allowed in ALLOWED_SSH_NETWORKS
+    )
+
+
+def _rule_covers_port_22(protocol: str | None, from_port: int | None, to_port: int | None) -> bool:
+    if protocol is None:
+        return True  # unknown protocol -> fail closed
+    p = protocol.upper()
+    if p == "ALL":
+        return True
+    if p != "TCP":
+        return False
+    if from_port is None or to_port is None:
+        return True  # unknown ports -> fail closed
+    return from_port <= 22 <= to_port
+
+
+def _rule_sig(rule: Any) -> str:
+    return json.dumps(rule.core_json(), sort_keys=True, separators=(",", ":"))
+
+
+def _is_private_ssh_22_only(rule: Any) -> bool:
+    if rule.protocol is None or rule.protocol.upper() != "TCP":
+        return False
+    if rule.from_port != 22 or rule.to_port != 22:
+        return False
+    if rule.prefix_list_ids:
+        return False
+    for cidr in (*rule.ipv4_sources, *rule.ipv6_sources):
+        if not _cidr_fully_inside_allowed(cidr):
+            return False
+    return True
+
+
+def check_ssh_extra_guard(
+    folder: Path, sg_address: str, *, old_dir: Path | None = None
+) -> tuple[bool, list[str]]:
+    """Extra guard across all security groups (Part B).
+
+    A fix may only remove or narrow access. When ``old_dir`` is provided, compare
+    every security group in ``old_dir`` against ``folder`` and block if:
+    - a new security group is created;
+    - an ingress rule is added or changed unless it is on ``sg_address``, TCP/22 only,
+      and from private ranges (RFC1918 / fc00::/7) or security groups only;
+    - an egress rule is added or changed;
+    - any rule's target group or source is unknown/indeterminate/unsupported.
+    """
+    norm = normalize_directory(Path(folder), now=_NOW)
+    if norm.resources is None:
+        return False, ["cannot parse candidate Terraform folder for SSH extra guard"]
+
+    index = index_rules(norm.resources)
+    violations: list[str] = []
+    group_rules = index.get(sg_address)
+    if group_rules is None:
+        return False, [f"security group {sg_address} not found in candidate folder"]
+
+    # Check port-22 SSH rules on the finding's security group
+    for rule in (*group_rules.ingress, *group_rules.unresolved_direction):
+        if rule.direction is None:
+            violations.append(f"{rule.source_address}: rule direction is unknown")
+            continue
+        if rule.direction != INGRESS:
+            continue
+        if not rule.determinate or rule.unsupported:
+            problems = ", ".join(rule.problems)
+            violations.append(
+                f"{rule.source_address}: rule is indeterminate or unsupported ({problems})"
+            )
+            continue
+        if not _rule_covers_port_22(rule.protocol, rule.from_port, rule.to_port):
+            continue
+        if rule.prefix_list_ids:
+            violations.append(
+                f"{rule.source_address}: SSH allowed via prefix list {rule.prefix_list_ids}"
+            )
+            continue
+        for cidr in (*rule.ipv4_sources, *rule.ipv6_sources):
+            if not _cidr_fully_inside_allowed(cidr):
+                violations.append(
+                    f"{rule.source_address}: SSH allowed from {cidr} "
+                    "(outside allowed private ranges)"
+                )
+
+    if old_dir is None:
+        return not violations, violations
+
+    old_norm = normalize_directory(Path(old_dir), now=_NOW)
+    if old_norm.resources is None:
+        return False, ["cannot parse old Terraform folder for extra guard"]
+
+    old_sgs = {r.address for r in old_norm.resources if r.resource_type == "aws_security_group"}
+    new_sgs = {r.address for r in norm.resources if r.resource_type == "aws_security_group"}
+    for created_sg in sorted(new_sgs - old_sgs):
+        violations.append(f"new security group created: {created_sg}")
+
+    old_index = index_rules(old_norm.resources)
+    for target_sg, grp in sorted(index.items()):
+        old_grp = old_index.get(target_sg)
+        old_ingress = {_rule_sig(r) for r in old_grp.ingress} if old_grp else set()
+        old_egress = {_rule_sig(r) for r in old_grp.egress} if old_grp else set()
+
+        for rule in (*grp.ingress, *grp.egress, *grp.unresolved_direction):
+            if target_sg.startswith(("UNRESOLVED:", "EXTERNAL:")):
+                violations.append(
+                    f"{rule.source_address}: target security group is unknown ({target_sg})"
+                )
+                continue
+            if rule.direction is None or not rule.determinate or rule.unsupported:
+                problems = ", ".join(rule.problems) if rule.problems else "unknown direction"
+                violations.append(
+                    f"{rule.source_address}: rule is indeterminate or unsupported ({problems})"
+                )
+                continue
+
+        for rule in grp.ingress:
+            if _rule_sig(rule) in old_ingress:
+                continue
+            if target_sg != sg_address:
+                violations.append(
+                    f"{rule.source_address}: adds/changes ingress rule on {target_sg} "
+                    f"(only {sg_address} may be narrowed)"
+                )
+            elif not _is_private_ssh_22_only(rule):
+                violations.append(
+                    f"{rule.source_address}: adds/changes non-private or non-TCP/22 "
+                    f"ingress rule on {target_sg}"
+                )
+
+        for rule in grp.egress:
+            if _rule_sig(rule) in old_egress:
+                continue
+            violations.append(f"{rule.source_address}: adds or widens egress rule on {target_sg}")
+
+    return not violations, violations
+
+
+def _owning_sg_address(resources: tuple[Resource, ...], matched_address: str) -> str:
+    """Resolve the owning aws_security_group Terraform address for a matched rule or SG."""
+    by_addr = {r.address: r for r in resources}
+    res = by_addr.get(matched_address)
+    if res is None:
+        return matched_address
+    if res.resource_type == "aws_security_group":
+        return res.address
+    if res.resource_type == "aws_security_group_rule":
+        raw = res.attributes.get("security_group_id")
+        if isinstance(raw, Mapping):
+            val = raw.get("value") if raw.get("form") == "ATTRIBUTE" else raw
+            if isinstance(val, Mapping) and (val.get("$dail") == "ref" or val.get("kind") == "REF"):
+                addr = val.get("address")
+                if isinstance(addr, str) and addr.startswith("aws_security_group."):
+                    return addr
+    return matched_address
+
+
+def compute_allowed_scope(resources: tuple[Resource, ...], sg_address: str) -> AllowedChangeScope:
+    """Allow only sg_address and its own aws_security_group_rule resources. DB SG is excluded."""
+    allowed_addrs: set[str] = {sg_address}
+    for res in resources:
+        if res.resource_type != "aws_security_group_rule":
+            continue
+        if _owning_sg_address(resources, res.address) == sg_address:
+            allowed_addrs.add(res.address)
+
+    return AllowedChangeScope(
+        resource_addresses=tuple(sorted(allowed_addrs)),
+        resource_types=("aws_security_group", "aws_security_group_rule"),
+        attributes=(),
+        operation_types=(
+            OperationType.CREATE,
+            OperationType.MODIFY,
+            OperationType.DELETE,
+        ),
+    )
+
+
+def _scripted_demo_replies(sg_address: str = "aws_security_group.app") -> list[ProviderReply]:
+    """Default scripted replies: Try 1 breaks DB egress (blocked); Try 2 deletes SSH only (pass)."""
+    bad_patch = {
+        "schema_version": RESPONSE_SCHEMA_VERSION,
+        "status": RepairStatus.PATCH.value,
+        "summary": "Remove public SSH rule and app egress rule",
+        "patch": (
+            'resource "aws_security_group" "app" {\n'
+            '  name        = "app"\n'
+            '  description = "Application security group"\n'
+            "  vpc_id      = aws_vpc.main.id\n"
+            "  ingress     = []\n"
+            "  egress      = []\n"
+            "}\n"
+        ),
+        "changed_addresses": [
+            "aws_security_group.app",
+            "aws_security_group_rule.app_ssh_public",
+            "aws_security_group_rule.app_egress_all",
+        ],
+        "assumptions": ["Deleting both rules closes SSH"],
+        "rationale": f"Modifies {sg_address} rules",
+    }
+    good_patch = {
+        "schema_version": RESPONSE_SCHEMA_VERSION,
+        "status": RepairStatus.PATCH.value,
+        "summary": "Remove only the public SSH ingress rule",
+        "patch": (
+            'resource "aws_security_group" "app" {\n'
+            '  name        = "app"\n'
+            '  description = "Application security group"\n'
+            "  vpc_id      = aws_vpc.main.id\n"
+            "  ingress     = []\n"
+            "}\n"
+        ),
+        "changed_addresses": [
+            "aws_security_group.app",
+            "aws_security_group_rule.app_ssh_public",
+        ],
+        "assumptions": ["Removing app_ssh_public keeps app-to-db traffic intact"],
+        "rationale": "Deletes only the open SSH rule",
+    }
+    return [
+        ProviderReply(text=json.dumps(bad_patch), latency_ms=1.0),
+        ProviderReply(text=json.dumps(good_patch), latency_ms=1.0),
+    ]
+
+
+def make_provider(
+    model_spec: str,
+    *,
+    scripted_replies: list[ProviderReply] | None = None,
+) -> tuple[LLMProvider, str, str, str]:
+    """Build (provider, provider_name, model_name, user_notice) from --model spec."""
+    if model_spec == "scripted":
+        replies = scripted_replies if scripted_replies is not None else _scripted_demo_replies()
+        return FakeProvider(replies), "fake", "scripted", SCRIPTED_NOTICE
+    if model_spec.startswith("ollama:"):
+        model_name = model_spec.split(":", 1)[1].strip()
+        if not model_name:
+            raise ValueError("--model ollama:<model> requires a model name")
+        return OllamaProvider(), "ollama", model_name, ""
+    if model_spec.startswith("gemini:"):
+        model_name = model_spec.split(":", 1)[1].strip()
+        if not model_name:
+            raise ValueError("--model gemini:<model> requires a model name")
+        return GeminiProvider(model=model_name), "gemini", model_name, GEMINI_FREE_TIER_WARNING
+    raise ValueError(
+        f"unsupported --model {model_spec!r}; use 'scripted', 'ollama:<model>', or 'gemini:<model>'"
+    )
+
+
+def default_terraform_validate(mirror_dir: Path | None = None) -> TerraformValidateFn:
+    """Create the real TerraformValidateRunner, or raise RunnerError with a clear message."""
+    tf = shutil.which("terraform")
+    if not tf:
+        raise RunnerError("terraform CLI not found on PATH; cannot validate candidate patches")
+    if mirror_dir is None:
+        # Check common sibling mirror location outside the repo
+        candidate = Path(__file__).resolve().parents[3] / ".tf-mirror"
+        if candidate.is_dir():
+            mirror_dir = candidate
+    if mirror_dir is None or not Path(mirror_dir).is_dir():
+        raise RunnerError(
+            "Terraform provider mirror not found; pass --mirror <folder> with hashicorp/aws 6.53.0"
+        )
+    work_root = Path(tempfile.mkdtemp(prefix="cloudspartanx-tfval-"))
+    return TerraformValidateRunner(terraform=tf, mirror=Path(mirror_dir), work_root=work_root)
+
+
+def _establish_parent_state(code_dir: Path, work_dir: Path):
+    """Establish a baseline TrustedState in a scratch SQLite DB for PatchValidator and context."""
+    norm = normalize_directory(code_dir, now=_NOW)
+    if norm.resources is None:
+        raise RuntimeError(f"cannot normalize {code_dir}")
+    instances = sorted(r.address for r in norm.resources if r.resource_type == "aws_instance")
+    dbs = sorted(r.address for r in norm.resources if r.resource_type == "aws_db_instance")
+    source = instances[0] if instances else "aws_instance._none"
+    dest = dbs[0] if dbs else "aws_db_instance._none"
+
+    db_path = work_dir / "fixer_parent.db"
+    initialize_database(db_path)
+    with SqliteUnitOfWork(db_path) as uow:
+        for d in registry_v1_invariants(_NOW, source=source, destination=dest):
+            uow.invariants.register_definition(d)
+
+    defs = registry_v1_1_invariants(_NOW, source=source, destination=dest)
+    bindings: tuple[SemanticBinding, ...] = (
+        (SemanticBinding("INV-FUNC-001", source, dest, "TCP", 5432),) if instances and dbs else ()
+    )
+    if not bindings:
+        defs = tuple(d for d in defs if d.invariant_id != "INV-FUNC-001")
+
+    def _u(tag: str) -> str:
+        return str(uuid.uuid5(_NS, tag))
+
+    result = establish_baseline(
+        lambda: SqliteUnitOfWork(db_path),
+        BaselineRequest(
+            baseline_id=_u("baseline"),
+            lineage_id=_u("lineage"),
+            baseline_dir=code_dir,
+            variables=None,
+            definitions=defs,
+            bindings=bindings,
+            context=PromotionContext(
+                run_id=_u("run"),
+                correlation_id=_u("corr"),
+                operation_id=_u("op"),
+                attempt_id=_u("attempt"),
+                actor_id=None,
+            ),
+            now=_NOW,
+            eligible=True,
+            registry_version=REGISTRY_VERSION_V1_1,
+        ),
+    )
+    return result.state, norm.resources, defs
+
+
+def run_fix_loop(
+    code_dir: Path,
+    matched_address: str,
+    *,
+    model_spec: str = "scripted",
+    provider: LLMProvider | None = None,
+    scripted_replies: list[ProviderReply] | None = None,
+    terraform_validate: TerraformValidateFn | None = None,
+    mirror_dir: Path | None = None,
+    work_root: Path | None = None,
+    max_tries: int = MAX_TRIES,
+) -> FixResult:
+    """Run at most max_tries (default 3) propose -> validate -> check -> extra guard attempts."""
+    code_path = Path(code_dir)
+    if provider is None:
+        provider, provider_name, model_name, notice = make_provider(
+            model_spec, scripted_replies=scripted_replies
+        )
+    else:
+        provider_name = provider.name
+        model_name = model_spec
+        notice = SCRIPTED_NOTICE if model_spec == "scripted" else ""
+
+    if terraform_validate is None:
+        terraform_validate = default_terraform_validate(mirror_dir)
+
+    own_work = work_root is None
+    base_work = Path(tempfile.mkdtemp(prefix="cloudspartanx-fix-")) if own_work else Path(work_root)
+    base_work.mkdir(parents=True, exist_ok=True)
+
+    trusted, resources, defs = _establish_parent_state(code_path, base_work)
+    sg_address = _owning_sg_address(resources, matched_address)
+    scope = compute_allowed_scope(resources, sg_address)
+
+    statuses = {ref.invariant_id: ref.status.value for ref in trusted.invariant_refs}
+    repair_targets = tuple(
+        ref.invariant_id for ref in trusted.invariant_refs if ref.status == InvariantStatus.VIOLATED
+    ) or ("INV-SEC-001",)
+    objective = (
+        f"Close public SSH (TCP/22 from 0.0.0.0/0 or ::/0) on {sg_address} "
+        f"by fixing {matched_address}, without breaking any working database connection."
+    )
+
+    history: list[str] = []
+    tries: list[TryRecord] = []
+    reasons: list[str] = []
+
+    llm_config = LLMConfig(
+        provider=provider_name,
+        model_name=model_name,
+        model_version="phase1",
+        temperature=0.0,
+        top_p=1.0,
+        seed=0,
+        max_output_tokens=2048,
+        timeout_seconds=60.0,
+        retry_policy_id="cloudspartanx-single",
+        prompt_version=PROMPT_VERSION,
+        response_schema_version=RESPONSE_SCHEMA_VERSION,
+    )
+    retry_policy = RetryPolicy(
+        policy_id="cloudspartanx-single",
+        max_attempts=1,
+        retry_on=(),
+        backoff_seconds=0.0,
+        prompt_adjustment_policy="none",
+    )
+    budget = BudgetConfig(
+        max_context_tokens=16000,
+        reserved_output_tokens=2048,
+        safety_margin=512,
+    )
+
+    validator = PatchValidator(
+        parent_dir=code_path,
+        trusted=trusted,
+        scope=scope,
+        work_root=base_work / "candidates",
+        variables=None,
+        now=_NOW,
+        terraform_validate=terraform_validate,
+    )
+
+    gen = Generator(
+        provider=provider,
+        config=llm_config,
+        retry_policy=retry_policy,
+        budget=budget,
+        generation_enabled=True,
+        clock=lambda: _NOW,
+        validator=validator,
+    )
+
+    trusted_state_hash = content_hash(
+        {
+            "state_id": trusted.state_id,
+            "resource_set_hash": trusted.resource_set_hash(),
+        }
+    )
+
+    for attempt_num in range(1, max_tries + 1):
+        ctx = build_context(
+            ContextInputs(
+                parent_state_id=trusted.state_id,
+                trusted_state_hash=trusted_state_hash,
+                resources=resources,
+                invariants=defs,
+                statuses=statuses,
+                objective=objective,
+                repair_targets=repair_targets,
+                scope=scope,
+                focus=tuple(sorted(scope.resource_addresses)),
+                history=tuple(history),
+            )
+        )
+
+        gen_result = gen.generate(ctx)
+        patch_text = gen_result.patch or ""
+        last_resp = gen_result.attempts[-1].response if gen_result.attempts else None
+
+        if gen_result.status != GenerationStatus.PATCH:
+            parts: list[str] = []
+            if last_resp and last_resp.validation_errors:
+                parts.extend(last_resp.validation_errors)
+            elif last_resp and last_resp.parse_errors:
+                parts.extend(last_resp.parse_errors)
+            elif gen_result.detail:
+                parts.append(gen_result.detail)
+            elif gen_result.failure_class:
+                parts.append(gen_result.failure_class.value)
+            else:
+                parts.append(gen_result.status.value)
+            if gen_result.failure_class:
+                detail = f"{gen_result.failure_class.value}: {'; '.join(parts)}"
+            else:
+                detail = "; ".join(parts)
+            reason = f"patch refused ({detail})"
+            tries.append(
+                TryRecord(
+                    attempt=attempt_num,
+                    model=model_name,
+                    prompt_version=PROMPT_VERSION,
+                    patch=patch_text,
+                    result="REFUSED",
+                    reason=reason,
+                )
+            )
+            history.append(f"Try {attempt_num} failed: {reason}")
+            reasons.append(reason)
+            continue
+
+        build = gen_result.build
+        if build is None:
+            reason = "patch validator produced no candidate directory"
+            tries.append(
+                TryRecord(
+                    attempt=attempt_num,
+                    model=model_name,
+                    prompt_version=PROMPT_VERSION,
+                    patch=patch_text,
+                    result="REFUSED",
+                    reason=reason,
+                )
+            )
+            history.append(f"Try {attempt_num} failed: {reason}")
+            reasons.append(reason)
+            continue
+
+        cand_dir = Path(build.candidate_dir)
+        # Extra guard (Part B): run before returning NOT_CHECKED so Block always wins.
+        guard_ok, guard_violations = check_ssh_extra_guard(cand_dir, sg_address, old_dir=code_path)
+        if not guard_ok:
+            reason = "SSH extra guard blocked candidate: " + "; ".join(guard_violations)
+            tries.append(
+                TryRecord(
+                    attempt=attempt_num,
+                    model=model_name,
+                    prompt_version=PROMPT_VERSION,
+                    patch=patch_text,
+                    result=BLOCK,
+                    reason=reason,
+                    candidate_dir=str(cand_dir),
+                )
+            )
+            history.append(f"Try {attempt_num} was blocked: {reason}")
+            reasons.append(reason)
+            continue
+
+        check_report = check_folders(code_path, cand_dir)
+
+        if check_report.outcome == NOT_CHECKED:
+            reason = "; ".join(check_report.not_checked or check_report.reasons)
+            tries.append(
+                TryRecord(
+                    attempt=attempt_num,
+                    model=model_name,
+                    prompt_version=PROMPT_VERSION,
+                    patch=patch_text,
+                    result=NOT_CHECKED,
+                    reason=reason,
+                    candidate_dir=str(cand_dir),
+                )
+            )
+            reasons.append(reason)
+            return FixResult(
+                outcome=NOT_CHECKED,
+                model=model_name,
+                model_notice=notice,
+                target_sg_address=sg_address,
+                allowed_scope=tuple(sorted(scope.resource_addresses)),
+                tries=tries,
+                reasons=reasons,
+            )
+
+        if check_report.outcome == BLOCK:
+            reason = "; ".join(check_report.reasons) or "engine blocked candidate"
+            tries.append(
+                TryRecord(
+                    attempt=attempt_num,
+                    model=model_name,
+                    prompt_version=PROMPT_VERSION,
+                    patch=patch_text,
+                    result=BLOCK,
+                    reason=reason,
+                    candidate_dir=str(cand_dir),
+                )
+            )
+            history.append(f"Try {attempt_num} was blocked by the engine: {reason}")
+            reasons.append(reason)
+            continue
+
+        tries.append(
+            TryRecord(
+                attempt=attempt_num,
+                model=model_name,
+                prompt_version=PROMPT_VERSION,
+                patch=patch_text,
+                result=PASS,
+                reason="all rules passed and SSH extra guard passed",
+                candidate_dir=str(cand_dir),
+            )
+        )
+        return FixResult(
+            outcome=PASS,
+            model=model_name,
+            model_notice=notice,
+            target_sg_address=sg_address,
+            allowed_scope=tuple(sorted(scope.resource_addresses)),
+            tries=tries,
+            winning_dir=cand_dir,
+            winning_report=check_report,
+            winning_patch=patch_text,
+            reasons=[],
+        )
+
+    return FixResult(
+        outcome=BLOCK,
+        model=model_name,
+        model_notice=notice,
+        target_sg_address=sg_address,
+        allowed_scope=tuple(sorted(scope.resource_addresses)),
+        tries=tries,
+        reasons=reasons,
+    )
+
+
+def save_fix_artifact(
+    result: FixResult,
+    old_dir: Path,
+    *,
+    address: str,
+    base_dir: Path = Path(".cloudspartanx") / "fixes",
+) -> Path:
+    """D1: save fixed folder and result.json to .cloudspartanx/fixes/<id>/."""
+    from cloudspartanx.checker import folder_hash
+
+    fix_id = uuid.uuid4().hex[:12]
+    out_dir = Path(base_dir) / fix_id
+    out_dir.mkdir(parents=True, exist_ok=True)
+    fixed_hash = ""
+    if result.winning_dir is not None and result.winning_dir.is_dir():
+        fixed_dst = out_dir / "fixed"
+        shutil.copytree(result.winning_dir, fixed_dst)
+        fixed_hash = folder_hash(fixed_dst)
+
+    payload = {
+        **result.to_dict(),
+        "fix_id": fix_id,
+        "finding_address": address,
+        "prompt_version": PROMPT_VERSION,
+        "old_dir": str(Path(old_dir)),
+        "old_hash": folder_hash(old_dir),
+        "fixed_hash": fixed_hash,
+    }
+    (out_dir / "result.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return out_dir
+
+
+def load_fix_artifact(fix_dir: Path) -> tuple[FixResult, Path, str, str]:
+    """D1: load (FixResult, fixed_dir, finding_address, old_hash) from a saved fix artifact."""
+    root = Path(fix_dir)
+    doc = json.loads((root / "result.json").read_text(encoding="utf-8"))
+    tries = [
+        TryRecord(
+            attempt=int(t["attempt"]),
+            model=str(t["model"]),
+            prompt_version=str(t["prompt_version"]),
+            patch=str(t.get("patch", "")),
+            result=str(t["result"]),
+            reason=str(t["reason"]),
+            candidate_dir=str(t.get("candidate_dir", "")),
+        )
+        for t in doc.get("tries", [])
+    ]
+    result = FixResult(
+        outcome=str(doc["outcome"]),
+        model=str(doc["model"]),
+        model_notice=str(doc.get("model_notice", "")),
+        target_sg_address=str(doc["target_sg_address"]),
+        allowed_scope=tuple(doc.get("allowed_scope", [])),
+        tries=tries,
+        winning_patch=str(doc.get("winning_patch", "")),
+        reasons=list(doc.get("reasons", [])),
+    )
+    return result, root / "fixed", str(doc.get("finding_address", "")), str(doc.get("old_hash", ""))
