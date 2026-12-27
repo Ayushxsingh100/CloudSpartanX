@@ -59,3 +59,18 @@ jobs:
       - name: Build static site
         working-directory: web
         run: npm run build
+
+  action:
+    name: action
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Run CloudSpartanX action on a safe example
+        uses: ./
+        with:
+          code: engine/fixtures/canonical_regression/patch_safe
+          not-checked: fail
+          base-ref: HEAD
+          head-ref: HEAD
