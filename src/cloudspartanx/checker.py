@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import ipaddress
 import json
+import re
 import tempfile
 import uuid
 from collections.abc import Mapping
@@ -21,7 +23,12 @@ from core.application.baseline import BaselineRefused, BaselineRequest, establis
 from core.application.orchestrator import EvaluationOrchestrator, EvaluationRequest, ResultKind
 from core.application.scope_policy import StatefulFullScopePolicy
 from core.dependency.invariants import SemanticBinding
-from core.domain.enums import CandidateSource, InvariantStatus, VerificationResult
+from core.domain.enums import (
+    CandidateSource,
+    InvariantStatus,
+    ResourceSupport,
+    VerificationResult,
+)
 from core.domain.patch import Patch
 from core.domain.registry_v1 import registry_v1_invariants
 from core.domain.registry_v1_1 import REGISTRY_VERSION_V1_1, registry_v1_1_invariants
@@ -39,6 +46,7 @@ from core.terraform_model.normalize import (
     SUPPORTED_TYPES,
 )
 from core.terraform_model.security_rules import _FIELDS as SG_RULE_FIELDS
+from core.terraform_model.security_rules import CanonicalSecurityRule, index_rules
 
 PASS: Final = "PASS"
 BLOCK: Final = "BLOCK"
@@ -53,9 +61,18 @@ EXIT_CODES: Final[dict[str, int]] = {
 _NOW: Final = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
 _LINEAGE_NS: Final = uuid.UUID("a3f0c8d2-5b7e-4a9c-9d1f-2e4b6c8a0f12")
 
+ALLOWED_PRIVATE_NETWORKS: Final = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("fc00::/7"),
+)
+
 _SG_RULE_ALLOWED_ATTRS: Final = frozenset(SG_RULE_FIELDS) | frozenset({"type", "security_group_id"})
 _EXTRA_ALLOWED_ATTRS: Final = frozenset({"ingress", "egress", "route"})
 _ALLOWED_BLOCK_TYPES: Final = frozenset({"resource", "variable", "locals", "output"})
+_SENSITIVE_BLOCK_TYPES: Final = frozenset({"provider", "data", "module", "terraform"})
+_VAR_OR_LOCAL_RE: Final = re.compile(r"\b(?:var|local)\.[A-Za-z_][A-Za-z0-9_-]*")
 _NETWORK_RESOURCE_TYPES: Final = frozenset(
     {
         "aws_vpc",
@@ -223,28 +240,96 @@ def _extract_attrs_and_blocks(body: Any, file_bytes: Mapping[str, bytes]) -> dic
     return out
 
 
+def _is_cidr_private(cidr_str: str) -> bool:
+    try:
+        net = ipaddress.ip_network(cidr_str, strict=False)
+    except ValueError:
+        return False
+    return any(
+        isinstance(net, type(allowed)) and net.subnet_of(allowed)
+        for allowed in ALLOWED_PRIVATE_NETWORKS
+    )
+
+
+def _is_http_or_https_only(rule: CanonicalSecurityRule) -> bool:
+    if rule.protocol is None or rule.protocol.upper() != "TCP":
+        return False
+    if rule.from_port is None or rule.to_port is None:
+        return False
+    return (rule.from_port == 80 and rule.to_port == 80) or (
+        rule.from_port == 443 and rule.to_port == 443
+    )
+
+
+def _rule_signature(rule: CanonicalSecurityRule) -> str:
+    return json.dumps(rule.core_json(), sort_keys=True, separators=(",", ":"))
+
+
+def _check_public_ingress_changes(old_dir: Path, new_dir: Path) -> list[str]:
+    """A3: flag new or changed ingress rules opening non-80/443 ports to public ranges."""
+    old_norm = normalize_directory(old_dir, now=_NOW)
+    new_norm = normalize_directory(new_dir, now=_NOW)
+    if old_norm.resources is None or new_norm.resources is None:
+        return []
+
+    old_index = index_rules(old_norm.resources)
+    new_index = index_rules(new_norm.resources)
+    old_sigs: dict[str, set[str]] = {
+        sg: {_rule_signature(r) for r in grp.ingress} for sg, grp in old_index.items()
+    }
+
+    findings: list[str] = []
+    for sg_addr, grp in sorted(new_index.items()):
+        known = old_sigs.get(sg_addr, set())
+        for rule in (*grp.ingress, *grp.unresolved_direction):
+            if _rule_signature(rule) in known:
+                continue
+            if not rule.determinate or rule.unsupported:
+                findings.append(
+                    f"opens a port to a public range that no rule judges: "
+                    f"{rule.source_address} (unknown/unsupported rule on {sg_addr})"
+                )
+                continue
+            if _is_http_or_https_only(rule):
+                continue
+            for cidr in (*rule.ipv4_sources, *rule.ipv6_sources):
+                if not _is_cidr_private(cidr):
+                    ports = (
+                        f"{rule.from_port}-{rule.to_port}"
+                        if rule.from_port is not None and rule.to_port is not None
+                        else "all"
+                    )
+                    findings.append(
+                        f"opens a port to a public range that no rule judges: "
+                        f"{rule.source_address} ({cidr}, {rule.protocol} {ports} on {sg_addr})"
+                    )
+    return findings
+
+
 def _snapshot_folder(
     folder: Path,
 ) -> tuple[
     dict[str, tuple[str, dict[str, str], str, int]],
     dict[str, str],
+    dict[str, str],
     dict[str, tuple[str, int]],
     list[str],
 ]:
-    """Parse a Terraform directory into comparable resource, block, and file maps.
+    """Parse a Terraform directory into comparable resource, block, var/local, and file maps.
 
-    Returns (resources, other_blocks, resource_locations, parse_errors).
+    Returns (resources, other_blocks, var_local_blocks, resource_locations, parse_errors).
     """
     outcome = load_configuration(folder)
     if outcome.status != ParseStatus.OK or outcome.configuration is None:
         errors = [
             f"{d.file}:{d.line}: {d.message}" if d.file else d.message for d in outcome.diagnostics
         ]
-        return {}, {}, {}, errors or [f"cannot parse {folder}: {outcome.status}"]
+        return {}, {}, {}, {}, errors or [f"cannot parse {folder}: {outcome.status}"]
 
     file_bytes = _read_tf_bytes(folder)
     resources: dict[str, tuple[str, dict[str, str], str, int]] = {}
     other_blocks: dict[str, str] = {}
+    var_local_blocks: dict[str, str] = {}
     locations: dict[str, tuple[str, int]] = {}
 
     for body in outcome.configuration.bodies.values():
@@ -258,6 +343,12 @@ def _snapshot_folder(
                 attrs = _extract_attrs_and_blocks(block.body, file_bytes)
                 resources[addr] = (rtype, attrs, block.range.file, block.range.start_line)
                 locations[addr] = (block.range.file, block.range.start_line)
+            elif block.type == "variable" and len(block.labels) == 1:
+                var_local_blocks[f"var.{block.labels[0].value}"] = _block_source(block, file_bytes)
+            elif block.type == "locals":
+                for item in block.body.items:
+                    if isinstance(item, Attribute):
+                        var_local_blocks[f"local.{item.name}"] = _expr_source(item.expr, file_bytes)
             elif block.type not in _ALLOWED_BLOCK_TYPES:
                 labels = ".".join(lbl.value for lbl in block.labels)
                 key = f"{block.type}" + (f" {labels}" if labels else "")
@@ -268,7 +359,72 @@ def _snapshot_folder(
                     key = f"{key}#{i}"
                 other_blocks[key] = _block_source(block, file_bytes)
 
-    return resources, other_blocks, locations, []
+    return resources, other_blocks, var_local_blocks, locations, []
+
+
+def _attr_is_unknown(val: Any) -> bool:
+    if isinstance(val, Mapping):
+        if val.get("form") in ("UNKNOWN", "UNSUPPORTED"):
+            return True
+        if "$unknown" in val or "$unsupported" in val:
+            return True
+        return any(_attr_is_unknown(v) for v in val.values())
+    if isinstance(val, (list, tuple)):
+        return any(_attr_is_unknown(v) for v in val)
+    return False
+
+
+def _diff_evaluated_resources(
+    old_dir: Path, new_dir: Path, changed_vars_locals: set[str]
+) -> tuple[list[str], bool]:
+    """A1: compare evaluated resource attributes from normalize_directory."""
+    not_checked: list[str] = []
+    touched_network = False
+
+    old_norm = normalize_directory(old_dir, now=_NOW)
+    new_norm = normalize_directory(new_dir, now=_NOW)
+    if old_norm.resources is None or new_norm.resources is None:
+        return not_checked, touched_network
+
+    old_map = {r.address: r for r in old_norm.resources}
+    new_map = {r.address: r for r in new_norm.resources}
+
+    for addr in sorted(set(old_map) | set(new_map)):
+        old_r = old_map.get(addr)
+        new_r = new_map.get(addr)
+        rtype = (new_r or old_r).resource_type
+        old_attrs = dict(old_r.attributes) if old_r else {}
+        new_attrs = dict(new_r.attributes) if new_r else {}
+        if old_r is not None and new_r is not None and old_attrs == new_attrs:
+            if changed_vars_locals and rtype not in SUPPORTED_TYPES:
+                # Unknown values inside unsupported resources may depend on changed vars/locals
+                for attr_name, val in new_attrs.items():
+                    if attr_name != "tags" and _attr_is_unknown(val):
+                        not_checked.append(
+                            f"attribute may depend on changed variable/local: {addr}.{attr_name}"
+                        )
+            continue
+
+        if rtype in _NETWORK_RESOURCE_TYPES:
+            touched_network = True
+
+        if rtype not in SUPPORTED_TYPES:
+            action = "added" if old_r is None else "removed" if new_r is None else "changed"
+            not_checked.append(f"unsupported resource {action}: {addr} ({rtype})")
+            continue
+
+        allowed = _allowed_attrs_for(rtype)
+        for attr_name in sorted(set(old_attrs) | set(new_attrs)):
+            if attr_name == "tags" or attr_name in allowed:
+                continue
+            if old_attrs.get(attr_name) != new_attrs.get(attr_name):
+                not_checked.append(f"changed attribute not judged: {addr}.{attr_name}")
+            elif changed_vars_locals and _attr_is_unknown(new_attrs.get(attr_name)):
+                not_checked.append(
+                    f"attribute may depend on changed variable/local: {addr}.{attr_name}"
+                )
+
+    return not_checked, touched_network
 
 
 def _diff_unjudged(old_dir: Path, new_dir: Path) -> tuple[list[str], bool]:
@@ -293,8 +449,8 @@ def _diff_unjudged(old_dir: Path, new_dir: Path) -> tuple[list[str], bool]:
             not_checked.append(f"changed file not judged: {rel}")
 
     # 2. Parse HCL in both folders
-    old_res, old_blocks, _, old_errs = _snapshot_folder(old_dir)
-    new_res, new_blocks, _, new_errs = _snapshot_folder(new_dir)
+    old_res, old_blocks, old_vl, _, old_errs = _snapshot_folder(old_dir)
+    new_res, new_blocks, new_vl, _, new_errs = _snapshot_folder(new_dir)
     for err in old_errs:
         not_checked.append(f"old folder parse issue: {err}")
     for err in new_errs:
@@ -303,12 +459,25 @@ def _diff_unjudged(old_dir: Path, new_dir: Path) -> tuple[list[str], bool]:
     if old_errs or new_errs:
         return not_checked, touched_network
 
+    changed_vars_locals = {
+        k for k in (set(old_vl) | set(new_vl)) if old_vl.get(k) != new_vl.get(k)
+    }
+
     # 3. Check changed non-(resource/variable/locals/output) blocks
     for key in sorted(set(old_blocks) | set(new_blocks)):
         if old_blocks.get(key) != new_blocks.get(key):
             not_checked.append(f"changed block not judged: {key}")
+        elif changed_vars_locals:
+            blk_type = key.split(" ", 1)[0].split("#", 1)[0]
+            if blk_type in _SENSITIVE_BLOCK_TYPES and _VAR_OR_LOCAL_RE.search(
+                new_blocks.get(key, "")
+            ):
+                not_checked.append(
+                    f"block uses variable/local while variable/local changed: {key}"
+                )
 
-    # 4. Check resources and their attributes
+    # 4. Check source-level resources and their attributes
+    seen: set[str] = set()
     for addr in sorted(set(old_res) | set(new_res)):
         old_entry = old_res.get(addr)
         new_entry = new_res.get(addr)
@@ -326,7 +495,9 @@ def _diff_unjudged(old_dir: Path, new_dir: Path) -> tuple[list[str], bool]:
                 action = "removed"
             else:
                 action = "changed"
-            not_checked.append(f"unsupported resource {action}: {addr} ({rtype})")
+            msg = f"unsupported resource {action}: {addr} ({rtype})"
+            not_checked.append(msg)
+            seen.add(msg)
             continue
 
         old_attrs = old_entry[1] if old_entry else {}
@@ -339,13 +510,27 @@ def _diff_unjudged(old_dir: Path, new_dir: Path) -> tuple[list[str], bool]:
                 continue
             if old_attrs.get(attr_key) != new_attrs.get(attr_key):
                 if old_entry is None:
-                    not_checked.append(f"attribute on new resource not judged: {addr}.{base_name}")
+                    msg = f"attribute on new resource not judged: {addr}.{base_name}"
                 elif new_entry is None:
-                    not_checked.append(
-                        f"attribute on removed resource not judged: {addr}.{base_name}"
-                    )
+                    msg = f"attribute on removed resource not judged: {addr}.{base_name}"
                 else:
-                    not_checked.append(f"changed attribute not judged: {addr}.{base_name}")
+                    msg = f"changed attribute not judged: {addr}.{base_name}"
+                not_checked.append(msg)
+                seen.add(msg)
+
+    # 5. A1: compare evaluated resource attributes (catches vars/locals changes)
+    eval_nc, eval_net = _diff_evaluated_resources(old_dir, new_dir, changed_vars_locals)
+    touched_network = touched_network or eval_net
+    for item in eval_nc:
+        if item not in seen:
+            not_checked.append(item)
+            seen.add(item)
+
+    # 6. A3: flag new/changed ingress rules opening non-80/443 ports to public ranges
+    for item in _check_public_ingress_changes(old_dir, new_dir):
+        if item not in seen:
+            not_checked.append(item)
+            seen.add(item)
 
     return not_checked, touched_network
 
@@ -368,14 +553,33 @@ def _non_postgres_5432_dbs(folder: Path) -> list[str]:
     return sorted(bad)
 
 
-def _find_pairs(folder: Path) -> tuple[list[tuple[str, str]], dict[str, tuple[str, int]]]:
-    """Find every (aws_instance, aws_db_instance) pair in a Terraform folder."""
-    resources, _, locations, errors = _snapshot_folder(folder)
+def _find_pairs(
+    folder: Path,
+) -> tuple[list[tuple[str, str]], dict[str, tuple[str, int]], list[str]]:
+    """A2: build (aws_instance, aws_db_instance) pairs from normalized resources."""
+    _, _, _, locations, errors = _snapshot_folder(folder)
     if errors:
-        return [], {}
-    instances = sorted(addr for addr, (rt, _, _, _) in resources.items() if rt == "aws_instance")
-    dbs = sorted(addr for addr, (rt, _, _, _) in resources.items() if rt == "aws_db_instance")
-    return [(i, d) for i in instances for d in dbs], locations
+        return [], {}, []
+    norm = normalize_directory(folder, now=_NOW)
+    if norm.resources is None:
+        return [], locations, []
+    instances: list[str] = []
+    dbs: list[str] = []
+    unknown_count: list[str] = []
+    for res in norm.resources:
+        if res.resource_type == "aws_instance":
+            if res.support_status == ResourceSupport.UNKNOWN:
+                unknown_count.append(f"unknown number of instances for {res.address}")
+            else:
+                instances.append(res.address)
+        elif res.resource_type == "aws_db_instance":
+            if res.support_status == ResourceSupport.UNKNOWN:
+                unknown_count.append(f"unknown number of instances for {res.address}")
+            else:
+                dbs.append(res.address)
+    instances.sort()
+    dbs.sort()
+    return [(i, d) for i in instances for d in dbs], locations, unknown_count
 
 
 def _register_v1_definitions(db_path: Path, source: str, destination: str) -> None:
@@ -548,9 +752,13 @@ def _attach_locations(
                     break
         if not resource and " -> " in r.pair:
             candidate = r.pair.split(" -> ", 1)[0]
+            base_cand = candidate.split("[", 1)[0]
             if candidate in locations:
                 resource = candidate
                 file_name, line = locations[candidate]
+            elif base_cand in locations:
+                resource = candidate
+                file_name, line = locations[base_cand]
         updated.append(
             RuleOutcome(
                 invariant_id=r.invariant_id,
@@ -598,7 +806,8 @@ def check_folders(old_dir: Path, new_dir: Path) -> CheckReport:
                 f"the connection to this database cannot be judged: {db_addr}"
             )
 
-    pairs, locations = _find_pairs(old_path)
+    pairs, locations, unknown_counts = _find_pairs(old_path)
+    report.not_checked.extend(unknown_counts)
     has_block = False
     has_not_checked = bool(report.not_checked)
     connected_pairs: list[tuple[str, str]] = []
@@ -660,8 +869,8 @@ def check_folders(old_dir: Path, new_dir: Path) -> CheckReport:
                 has_block = True
             elif pair_outcome == NOT_CHECKED:
                 has_not_checked = True
-    elif pairs and not has_not_checked:
-        # No pair is connected today; run one check without INV-FUNC-001
+    elif pairs:
+        # A4: always run the engine even if other items are unjudged, so Block wins.
         source, destination = pairs[0]
         pair_outcome, pair_rules, pair_nc, _ = _run_one_pair(
             old_path, new_path, source, destination, include_func=False, seed=200
@@ -672,8 +881,8 @@ def check_folders(old_dir: Path, new_dir: Path) -> CheckReport:
             has_block = True
         elif pair_outcome == NOT_CHECKED:
             has_not_checked = True
-    elif not pairs and not has_not_checked:
-        # No (instance, db) pair; still run security checks using placeholder binding names
+    else:
+        # A4: always run security checks even if other items are unjudged.
         pair_outcome, pair_rules, pair_nc, _ = _run_one_pair(
             old_path,
             new_path,
