@@ -594,8 +594,7 @@ def evaluate_product_rules(old_flat: Path, new_flat: Path) -> ProductRulesReport
             if (
                 old_r is not None
                 and new_r is not None
-                and _attr_val(old_r, "storage_encrypted")
-                == _attr_val(new_r, "storage_encrypted")
+                and _attr_val(old_r, "storage_encrypted") == _attr_val(new_r, "storage_encrypted")
             ):
                 continue
             if new_r is not None and enc_key in new_eval:
