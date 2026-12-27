@@ -49,6 +49,11 @@ from core.terraform_model.security_rules import _FIELDS as SG_RULE_FIELDS
 from core.terraform_model.security_rules import CanonicalSecurityRule, index_rules
 
 from cloudspartanx.expand import ExpandedFolder, expand_folder
+from cloudspartanx.rules import (
+    allowed_attrs_for_product_type,
+    evaluate_product_rules,
+    is_product_managed_type,
+)
 
 PASS: Final = "PASS"
 BLOCK: Final = "BLOCK"
@@ -123,6 +128,9 @@ def _allowed_attrs_for(resource_type: str) -> frozenset[str]:
     allowed.update(SECURITY_FIELDS.get(resource_type, ()))
     if resource_type == "aws_security_group_rule":
         allowed.update(_SG_RULE_ALLOWED_ATTRS)
+    if resource_type == "aws_db_instance":
+        allowed.add("storage_encrypted")
+    allowed.update(allowed_attrs_for_product_type(resource_type))
     return frozenset(allowed)
 
 
@@ -164,6 +172,7 @@ class CheckReport:
     new_hash: str
     rules: list[RuleOutcome] = field(default_factory=list)
     not_checked: list[str] = field(default_factory=list)
+    existing_problems: list[str] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
 
     @property
@@ -180,6 +189,7 @@ class CheckReport:
             "new_hash": self.new_hash,
             "rules": [asdict(r) for r in self.rules],
             "not_checked": list(self.not_checked),
+            "existing_problems": list(self.existing_problems),
             "reasons": list(self.reasons),
         }
 
@@ -187,6 +197,10 @@ class CheckReport:
         lines = [f"Result: {self.outcome}"]
         for reason in self.reasons:
             lines.append(f"Reason: {reason}")
+        if self.existing_problems:
+            lines.append("Existing problems:")
+            for ep in self.existing_problems:
+                lines.append(f"  - {ep}")
         if self.rules:
             lines.append("Rules:")
             for r in self.rules:
@@ -399,10 +413,16 @@ def _diff_evaluated_resources(
         new_attrs = dict(new_r.attributes) if new_r else {}
         if old_r is not None and new_r is not None and old_attrs == new_attrs:
             if changed_vars_locals:
-                judged = _allowed_attrs_for(rtype) if rtype in SUPPORTED_TYPES else frozenset()
+                judged = (
+                    _allowed_attrs_for(rtype)
+                    if rtype in SUPPORTED_TYPES or is_product_managed_type(rtype)
+                    else frozenset()
+                )
                 # Unknown values in unjudged attributes may depend on changed vars/locals
                 for attr_name, val in new_attrs.items():
-                    if attr_name == "tags" or attr_name in judged:
+                    if attr_name == "tags":
+                        continue
+                    if attr_name in judged and attr_name != "storage_encrypted":
                         continue
                     if _attr_is_unknown(val):
                         not_checked.append(
@@ -413,7 +433,7 @@ def _diff_evaluated_resources(
         if rtype in _NETWORK_RESOURCE_TYPES:
             touched_network = True
 
-        if rtype not in SUPPORTED_TYPES:
+        if rtype not in SUPPORTED_TYPES and not is_product_managed_type(rtype):
             action = "added" if old_r is None else "removed" if new_r is None else "changed"
             not_checked.append(f"unsupported resource {action}: {addr} ({rtype})")
             continue
@@ -489,7 +509,7 @@ def _diff_unjudged(old_dir: Path, new_dir: Path) -> tuple[list[str], bool]:
         if rtype in _NETWORK_RESOURCE_TYPES:
             touched_network = True
 
-        if rtype not in SUPPORTED_TYPES:
+        if rtype not in SUPPORTED_TYPES and not is_product_managed_type(rtype):
             if old_entry is None:
                 action = "added"
             elif new_entry is None:
@@ -842,6 +862,7 @@ def _translate_report(
         )
     report.rules = translated_rules
     report.not_checked = [tr_text(item) for item in report.not_checked]
+    report.existing_problems = [tr_text(item) for item in report.existing_problems]
     report.reasons = [tr_text(item) for item in report.reasons]
 
 
@@ -886,6 +907,32 @@ def _check_effective_folders(old_path: Path, new_path: Path, report: CheckReport
     unjudged, touched_network = _diff_unjudged(old_path, new_path)
     report.not_checked.extend(unjudged)
 
+    # Step 7b: product rules for S3, IAM, RDS storage_encrypted, and wide sensitive ingress ports
+    product_report = evaluate_product_rules(old_path, new_path)
+    report.existing_problems.extend(product_report.existing_problems)
+    report.not_checked.extend(product_report.not_checked)
+    has_product_block = False
+    for pr in product_report.results:
+        reason = (
+            f"already broken before this change ({pr.reason})"
+            if pr.already_broken and pr.outcome == BLOCK
+            else pr.reason
+        )
+        report.rules.append(
+            RuleOutcome(
+                invariant_id="PRODUCT-RULE",
+                pair="",
+                outcome=pr.outcome,
+                old_status="VIOLATED" if pr.already_broken else "",
+                reason=reason,
+                resource=pr.target,
+            )
+        )
+        if pr.outcome == BLOCK:
+            has_product_block = True
+        elif pr.outcome == NOT_CHECKED:
+            report.not_checked.append(f"{pr.target}: {reason}")
+
     # Fact 6: non-PostgreSQL or non-5432 DB when change touches any network resource
     non_pg_dbs = _non_postgres_5432_dbs(old_path)
     if non_pg_dbs and touched_network:
@@ -896,7 +943,7 @@ def _check_effective_folders(old_path: Path, new_path: Path, report: CheckReport
 
     pairs, locations, unknown_counts = _find_pairs(old_path)
     report.not_checked.extend(unknown_counts)
-    has_block = False
+    has_block = has_product_block
     has_not_checked = bool(report.not_checked)
     connected_pairs: list[tuple[str, str]] = []
 
@@ -988,9 +1035,14 @@ def _check_effective_folders(old_path: Path, new_path: Path, report: CheckReport
 
     if has_block:
         report.outcome = BLOCK
-        failed = [r for r in report.rules if r.outcome == VerificationResult.FAIL.value]
+        failed = [
+            r
+            for r in report.rules
+            if r.outcome in (VerificationResult.FAIL.value, BLOCK)
+        ]
         for f in failed:
-            report.reasons.append(f"{f.invariant_id}: {f.reason}")
+            target = f"{f.resource}: " if f.resource and f.invariant_id == "PRODUCT-RULE" else ""
+            report.reasons.append(f"{f.invariant_id}: {target}{f.reason}")
     elif has_not_checked:
         report.outcome = NOT_CHECKED
         if report.not_checked:

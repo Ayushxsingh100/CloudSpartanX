@@ -50,7 +50,7 @@ def test_baseline_to_baseline_blocks_already_broken() -> None:
     assert "already broken before this change" in report.format_plain()
 
 
-def test_s3_public_access_block_change_is_not_checked(tmp_path: Path) -> None:
+def test_s3_public_access_block_change_is_blocked(tmp_path: Path) -> None:
     old = _copy_dir(PATCH_SAFE, tmp_path / "old")
     new = _copy_dir(PATCH_SAFE, tmp_path / "new")
     s3_old = (
@@ -64,11 +64,11 @@ def test_s3_public_access_block_change_is_not_checked(tmp_path: Path) -> None:
     (new / "s3.tf").write_text(s3_new, encoding="utf-8")
 
     report = check_folders(old, new)
-    assert report.outcome == NOT_CHECKED, report.format_plain()
-    assert report.exit_code == 2
+    assert report.outcome == BLOCK, report.format_plain()
+    assert report.exit_code == 1
 
 
-def test_storage_encrypted_false_is_not_checked(tmp_path: Path) -> None:
+def test_storage_encrypted_false_is_blocked(tmp_path: Path) -> None:
     old = _copy_dir(PATCH_SAFE, tmp_path / "old")
     new = _copy_dir(PATCH_SAFE, tmp_path / "new")
     main_tf = (new / "main.tf").read_text(encoding="utf-8")
@@ -79,7 +79,7 @@ def test_storage_encrypted_false_is_not_checked(tmp_path: Path) -> None:
     (new / "main.tf").write_text(main_tf, encoding="utf-8")
 
     report = check_folders(old, new)
-    assert report.outcome == NOT_CHECKED, report.format_plain()
+    assert report.outcome == BLOCK, report.format_plain()
 
 
 def test_provider_region_change_is_not_checked(tmp_path: Path) -> None:

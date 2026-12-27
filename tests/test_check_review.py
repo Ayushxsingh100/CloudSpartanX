@@ -21,7 +21,7 @@ def _copy_tf_only(src: Path, dst: Path) -> Path:
     return dst
 
 
-def test_variable_change_to_storage_encrypted_is_not_checked(tmp_path: Path) -> None:
+def test_variable_change_to_storage_encrypted_is_blocked(tmp_path: Path) -> None:
     old = _copy_tf_only(PATCH_SAFE, tmp_path / "old")
     new = _copy_tf_only(PATCH_SAFE, tmp_path / "new")
     for folder, default in ((old, "true"), (new, "false")):
@@ -37,10 +37,10 @@ def test_variable_change_to_storage_encrypted_is_not_checked(tmp_path: Path) -> 
         )
 
     report = check_folders(old, new)
-    assert report.outcome == NOT_CHECKED, report.format_plain()
+    assert report.outcome == BLOCK, report.format_plain()
 
 
-def test_local_change_to_s3_is_not_checked(tmp_path: Path) -> None:
+def test_local_change_to_s3_is_blocked(tmp_path: Path) -> None:
     old = _copy_tf_only(PATCH_SAFE, tmp_path / "old")
     new = _copy_tf_only(PATCH_SAFE, tmp_path / "new")
     s3_tf = (
@@ -57,7 +57,7 @@ def test_local_change_to_s3_is_not_checked(tmp_path: Path) -> None:
         )
 
     report = check_folders(old, new)
-    assert report.outcome == NOT_CHECKED, report.format_plain()
+    assert report.outcome == BLOCK, report.format_plain()
 
 
 def test_count_app_server_with_broken_db_rule_blocks(tmp_path: Path) -> None:
@@ -95,7 +95,7 @@ def test_count_app_server_with_broken_db_rule_blocks(tmp_path: Path) -> None:
     assert report.outcome == BLOCK, report.format_plain()
 
 
-def test_port_3389_to_world_is_not_checked(tmp_path: Path) -> None:
+def test_port_3389_to_world_is_blocked(tmp_path: Path) -> None:
     old = _copy_tf_only(PATCH_SAFE, tmp_path / "old")
     new = _copy_tf_only(PATCH_SAFE, tmp_path / "new")
     text = (new / "main.tf").read_text(encoding="utf-8")
@@ -113,11 +113,10 @@ def test_port_3389_to_world_is_not_checked(tmp_path: Path) -> None:
     (new / "main.tf").write_text(text, encoding="utf-8")
 
     report = check_folders(old, new)
-    assert report.outcome == NOT_CHECKED, report.format_plain()
-    assert "opens a port to a public range that no rule judges" in report.format_plain()
+    assert report.outcome == BLOCK, report.format_plain()
 
 
-def test_port_5432_to_half_internet_is_not_checked(tmp_path: Path) -> None:
+def test_port_5432_to_half_internet_is_blocked(tmp_path: Path) -> None:
     old = _copy_tf_only(PATCH_SAFE, tmp_path / "old")
     new = _copy_tf_only(PATCH_SAFE, tmp_path / "new")
     text = (new / "main.tf").read_text(encoding="utf-8")
@@ -138,8 +137,7 @@ def test_port_5432_to_half_internet_is_not_checked(tmp_path: Path) -> None:
     (new / "main.tf").write_text(text, encoding="utf-8")
 
     report = check_folders(old, new)
-    assert report.outcome == NOT_CHECKED, report.format_plain()
-    assert "opens a port to a public range that no rule judges" in report.format_plain()
+    assert report.outcome == BLOCK, report.format_plain()
 
 
 def test_public_ssh_with_s3_change_and_no_connected_pair_blocks(tmp_path: Path) -> None:
