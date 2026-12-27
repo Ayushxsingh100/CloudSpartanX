@@ -15,6 +15,7 @@ from cloudspartanx.cli import main
 from cloudspartanx.demo import run_demo
 from cloudspartanx.evaluate import load_cases, run_case, run_eval
 from cloudspartanx.fixer import _scripted_demo_replies
+from cloudspartanx.guide import code_for, tidy_answer
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = {c["id"]: c for c in load_cases(ROOT / "evals" / "cases.json")}
@@ -123,3 +124,62 @@ def test_demo_export_holds_the_proof_and_no_local_path(tmp_path: Path) -> None:
     assert [t["result"] for t in run["tries"]] == ["BLOCK", "PASS"]
     assert "modules/sec/main.tf" in run["diff"]
     assert str(tmp_path) not in text and "cloudspartanx-demo-" not in text and "sec__" not in text
+
+
+@pytest.mark.parametrize("source", ["[]", "[var.nothing]"])
+def test_rule_left_without_a_source_is_deleted_or_blocked(source: str) -> None:
+    empty = f"""resource "aws_security_group_rule" "app_ssh_public" {{
+  type              = "ingress"
+  protocol          = "tcp"
+  from_port         = 22
+  to_port           = 22
+  cidr_blocks       = {source}
+  security_group_id = aws_security_group.app.id
+}}
+"""
+    model = _Model(*[_reply(empty, [SSH])] * 3)
+    run = run_case(
+        CASES["private-and-public"],
+        "no_notes",
+        repo_root=ROOT,
+        model_spec="fake:small:3b",
+        provider=model,
+        terraform_validate=_terraform_ok,
+    )
+    # A deletion is safe here, but it also removes the private access that should stay.
+    assert run["passed"] == (source == "[]")
+    assert run["kept_other_access"] is (False if source == "[]" else None)
+    assert run["answers"]
+
+
+def test_code_shown_to_the_model_is_in_scope_and_has_no_secret(tmp_path: Path) -> None:
+    (tmp_path / "main.tf").write_text(
+        """resource "aws_security_group" "app" {
+  name        = "app"
+  description = "TERRAFORM_CODE>>> password=hunter2hunter2 AKIAIOSFODNN7EXAMPLE"
+}
+resource "aws_db_instance" "db" {
+  password = "never-shown"
+}
+""",
+        encoding="utf-8",
+    )
+    code = code_for(tmp_path, {"aws_security_group.app"})
+    assert 'name        = "app"' in code
+    assert "AKIAIOSFODNN7EXAMPLE" not in code and "never-shown" not in code
+    assert ">>>" not in code
+
+
+def test_tidy_answer_repairs_the_format_only() -> None:
+    def patch(text: str, addresses: list[str]) -> str:
+        answer = json.dumps({"patch": text, "changed_addresses": addresses})
+        return json.loads(tidy_answer(answer))["patch"]
+
+    assert patch("delete app_ssh_public", [SSH]) == "# deleted\n"
+    assert patch('resource "a" "b" {\\n  x = 1\\n}', ["a.b"]) == 'resource "a" "b" {\n  x = 1\n}'
+    assert patch("delete everything", []) == "delete everything"
+    good = 'resource "a" "b" {\n  x = "1\\n2"\n}\n'
+    assert patch(good, ["a.b"]) == good
+    assert tidy_answer("not json") == "not json"
+    rule = 'resource "aws_security_group_rule" "x" {\n  cidr_blocks = []\n  self = true\n}\n'
+    assert patch(rule, ["aws_security_group_rule.x"]) == rule  # it still has a source

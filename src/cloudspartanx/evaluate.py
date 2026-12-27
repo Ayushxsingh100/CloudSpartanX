@@ -20,6 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Final
 
+from core.domain.redaction import Redactor
 from core.terraform_model.normalization import normalize_directory
 from core.terraform_model.security_rules import index_rules
 from llm.adapter.provider import LLMProvider, ProviderCall, ProviderError, ProviderReply
@@ -27,7 +28,12 @@ from llm.schemas.records import FailureClass
 
 from cloudspartanx.checker import PASS
 from cloudspartanx.expand import expand_folder
-from cloudspartanx.fixer import _NOW, TerraformValidateFn, run_fix_loop
+from cloudspartanx.fixer import (
+    _NOW,
+    FIXER_PROMPT_VERSION,
+    TerraformValidateFn,
+    run_fix_loop,
+)
 
 ARMS: Final = {
     "no_notes": {"rag": False, "tell_reason": True},
@@ -56,13 +62,16 @@ class _WatchedProvider:
         self.name = inner.name
         self.pause = pause
         self.outage = ""
+        self.answers: list[str] = []
 
     def generate(self, call: ProviderCall) -> ProviderReply:
         if self.outage:
             raise ProviderError(FailureClass.TRANSIENT_ERROR, "skipped after an outage")
         time.sleep(self.pause)
         try:
-            return self.inner.generate(call)
+            reply = self.inner.generate(call)
+            self.answers.append(str(Redactor().redact(reply.text).payload)[:4000])
+            return reply
         except ProviderError as exc:
             if exc.failure_class in _OUTAGES:
                 self.outage = str(exc)
@@ -133,11 +142,12 @@ def run_case(
         "passed": passed,
         "passed_on_try": len(result.tries) if passed else None,
         "valid_first_patch": bool(result.tries) and result.tries[0].result != "REFUSED",
-        "kept_other_access": kept if case["keep_ports"] else None,
+        "kept_other_access": kept if passed and case["keep_ports"] else None,
         "tries": [
             {"result": t.result, "reason": t.reason[:300], "documents": list(t.documents)}
             for t in result.tries
         ],
+        "answers": watched.answers,  # what the model wrote, so a failed run can be understood
         "seconds": round(time.monotonic() - started, 1),
     }
 
@@ -193,11 +203,17 @@ def run_eval(
 ) -> dict[str, Any]:
     """Run every missing case and arm, saving after each one."""
     target = Path(out_file)
-    doc: dict[str, Any] = {"model": model_spec, "runs": []}
+    doc: dict[str, Any] = {
+        "model": model_spec,
+        "prompt_version": FIXER_PROMPT_VERSION,
+        "runs": [],
+    }
     if target.is_file():
         doc = json.loads(target.read_text(encoding="utf-8"))
         if doc["model"] != model_spec:
             raise ValueError(f"{target} belongs to model {doc['model']}")
+        if doc.get("prompt_version") != FIXER_PROMPT_VERSION:
+            raise ValueError(f"{target} was made with an older prompt; use another --out file")
     done = {(r["case"], r["arm"]): r for r in doc["runs"]}
     target.parent.mkdir(parents=True, exist_ok=True)
     complete = True

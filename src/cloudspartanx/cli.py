@@ -250,17 +250,28 @@ def _cmd_eval(args: argparse.Namespace) -> int:
     try:
         from cloudspartanx.evaluate import load_cases, run_eval
         from cloudspartanx.fixer import default_terraform_validate, make_provider
+        from cloudspartanx.guide import GUIDE_VERSION
 
         if args.model == "scripted":
             raise ValueError("the AI tests need a real model: ollama:<model> or gemini:<model>")
         cases_file = Path(args.cases)
+        cases = load_cases(cases_file)
+        if args.only:
+            wanted = args.only.split(",")
+            if unknown := sorted(set(wanted) - {c["id"] for c in cases}):
+                raise ValueError(f"unknown case: {', '.join(unknown)}")
+            cases = [c for c in cases if c["id"] in wanted]
         safe_name = "".join(c if c.isalnum() or c in ".-" else "-" for c in args.model)
-        out = Path(args.out) if args.out else Path("evals") / "results" / f"{safe_name}.json"
+        out = (
+            Path(args.out)
+            if args.out
+            else Path("evals") / "results" / f"{safe_name}-{GUIDE_VERSION}.json"
+        )
         pause = args.pause
         if pause is None:
             pause = 7.0 if args.model.startswith("gemini:") else 0.0
         doc = run_eval(
-            load_cases(cases_file),
+            cases,
             out,
             repo_root=Path(args.repo_root),
             model_spec=args.model,
@@ -358,6 +369,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval = sub.add_parser("eval", help="Test the fixer with a real model, with and without notes")
     p_eval.add_argument("--model", required=True, help="ollama:<model> or gemini:<model>")
     p_eval.add_argument("--cases", default="evals/cases.json", help="Path to the cases file")
+    p_eval.add_argument("--only", help="Run only these case ids, separated by commas")
     p_eval.add_argument("--repo-root", default=".", help="Folder that holds demo/")
     p_eval.add_argument("--out", help="Result file; finished runs in it are not repeated")
     p_eval.add_argument("--mirror", help="Path to hashicorp/aws 6.53.0 provider mirror")

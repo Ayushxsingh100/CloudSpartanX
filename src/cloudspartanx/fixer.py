@@ -47,13 +47,15 @@ from llm.validation.patch import PatchValidator, TerraformCheck
 
 from cloudspartanx.checker import BLOCK, NOT_CHECKED, PASS, CheckReport, check_folders
 from cloudspartanx.gemini_provider import GEMINI_FREE_TIER_WARNING, GeminiProvider
-from cloudspartanx.rag import RAG_DEFAULT, RagProvider, build_query
+from cloudspartanx.guide import GUIDE_VERSION, GuidedProvider, code_for
+from cloudspartanx.rag import RAG_DEFAULT, build_query
 from cloudspartanx.source_copy import ignore_private
 from cloudspartanx.terraform_validate import RunnerError, TerraformValidateRunner
 
 MAX_TRIES: Final = 3
 LOCAL_CONTEXT_TOKENS: Final = 16384
 LOCAL_TIMEOUT_SECONDS: Final = 600.0
+FIXER_PROMPT_VERSION: Final = f"{PROMPT_VERSION}+{GUIDE_VERSION}"
 SCRIPTED_NOTICE: Final = "scripted model, not a real AI"
 _NOW: Final = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
 _NS: Final = uuid.UUID("c7e1a2b3-4d5e-6f70-8a9b-0c1d2e3f4a5b")
@@ -156,6 +158,16 @@ def _rule_covers_port_22(protocol: str | None, from_port: int | None, to_port: i
 
 def _rule_sig(rule: Any) -> str:
     return json.dumps(rule.core_json(), sort_keys=True, separators=(",", ":"))
+
+
+def _has_source(rule: Any) -> bool:
+    return bool(
+        rule.ipv4_sources
+        or rule.ipv6_sources
+        or rule.source_security_groups
+        or rule.prefix_list_ids
+        or rule.self_reference
+    )
 
 
 def _is_private_ssh_22_only(rule: Any) -> bool:
@@ -276,6 +288,11 @@ def check_ssh_extra_guard(
                 violations.append(
                     f"{cand_exp.real_address(rule.source_address)}: adds/changes ingress rule on "
                     f"{cand_exp.real_address(target_sg)} (only {sg_address} may be narrowed)"
+                )
+            elif not _has_source(rule):
+                violations.append(
+                    f"{cand_exp.real_address(rule.source_address)}: this ingress rule has no "
+                    "source left, so AWS would refuse it. Delete the rule instead"
                 )
             elif not _is_private_ssh_22_only(rule):
                 violations.append(
@@ -652,9 +669,7 @@ def run_fix_loop(
         model_name = model_spec.removeprefix(f"{provider_name}:")
         notice = SCRIPTED_NOTICE if model_spec == "scripted" else ""
 
-    rag_provider = RagProvider(provider) if rag else None
-    if rag_provider is not None:
-        provider = rag_provider
+    provider = GuidedProvider(provider, code_for(plain_dir, scope.resource_addresses), notes=rag)
 
     statuses = {ref.invariant_id: ref.status.value for ref in trusted.invariant_refs}
     repair_targets = tuple(
@@ -692,7 +707,7 @@ def run_fix_loop(
         prompt_adjustment_policy="none",
     )
     budget = BudgetConfig(
-        max_context_tokens=14000 if rag else 16000,
+        max_context_tokens=12000,
         reserved_output_tokens=2048,
         safety_margin=512,
     )
@@ -746,10 +761,9 @@ def run_fix_loop(
                 ),
             )
         )
-        if rag_provider is not None:
-            rag_provider.query = build_query(
-                resources, tuple(scope.resource_addresses), history if tell_reason else ()
-            )
+        provider.query = build_query(
+            resources, tuple(scope.resource_addresses), history if tell_reason else ()
+        )
 
         gen_result = gen.generate(ctx)
         patch_text = gen_result.patch or ""
@@ -776,8 +790,8 @@ def run_fix_loop(
                 TryRecord(
                     attempt=attempt_num,
                     model=model_name,
-                    prompt_version=PROMPT_VERSION,
-                    documents=rag_provider.used if rag_provider is not None else (),
+                    prompt_version=FIXER_PROMPT_VERSION,
+                    documents=provider.used,
                     patch=_display_patch(patch_text),
                     result="REFUSED",
                     reason=reason,
@@ -794,8 +808,8 @@ def run_fix_loop(
                 TryRecord(
                     attempt=attempt_num,
                     model=model_name,
-                    prompt_version=PROMPT_VERSION,
-                    documents=rag_provider.used if rag_provider is not None else (),
+                    prompt_version=FIXER_PROMPT_VERSION,
+                    documents=provider.used,
                     patch=_display_patch(patch_text),
                     result="REFUSED",
                     reason=reason,
@@ -839,7 +853,7 @@ def run_fix_loop(
                         attempt=attempt_num,
                         model=model_name,
                         prompt_version=PROMPT_VERSION,
-                        documents=rag_provider.used if rag_provider is not None else (),
+                        documents=provider.used,
                         patch=_display_patch(patch_text),
                         result="REFUSED",
                         reason=reason,
@@ -868,8 +882,8 @@ def run_fix_loop(
                 TryRecord(
                     attempt=attempt_num,
                     model=model_name,
-                    prompt_version=PROMPT_VERSION,
-                    documents=rag_provider.used if rag_provider is not None else (),
+                    prompt_version=FIXER_PROMPT_VERSION,
+                    documents=provider.used,
                     patch=_display_patch(patch_text),
                     result=BLOCK,
                     reason=reason,
@@ -888,8 +902,8 @@ def run_fix_loop(
                 TryRecord(
                     attempt=attempt_num,
                     model=model_name,
-                    prompt_version=PROMPT_VERSION,
-                    documents=rag_provider.used if rag_provider is not None else (),
+                    prompt_version=FIXER_PROMPT_VERSION,
+                    documents=provider.used,
                     patch=_display_patch(patch_text),
                     result=NOT_CHECKED,
                     reason=reason,
@@ -913,8 +927,8 @@ def run_fix_loop(
                 TryRecord(
                     attempt=attempt_num,
                     model=model_name,
-                    prompt_version=PROMPT_VERSION,
-                    documents=rag_provider.used if rag_provider is not None else (),
+                    prompt_version=FIXER_PROMPT_VERSION,
+                    documents=provider.used,
                     patch=_display_patch(patch_text),
                     result=BLOCK,
                     reason=reason,
@@ -940,7 +954,7 @@ def run_fix_loop(
                         attempt=attempt_num,
                         model=model_name,
                         prompt_version=PROMPT_VERSION,
-                        documents=rag_provider.used if rag_provider is not None else (),
+                        documents=provider.used,
                         patch=_display_patch(patch_text),
                         result="REFUSED",
                         reason=reason,
@@ -955,8 +969,8 @@ def run_fix_loop(
             TryRecord(
                 attempt=attempt_num,
                 model=model_name,
-                prompt_version=PROMPT_VERSION,
-                documents=rag_provider.used if rag_provider is not None else (),
+                prompt_version=FIXER_PROMPT_VERSION,
+                documents=provider.used,
                 patch=_display_patch(patch_text),
                 result=PASS,
                 reason="all rules passed and SSH extra guard passed",
@@ -1014,7 +1028,7 @@ def save_fix_artifact(
         **result.to_dict(),
         "fix_id": fix_id,
         "finding_address": address,
-        "prompt_version": PROMPT_VERSION,
+        "prompt_version": FIXER_PROMPT_VERSION,
         "old_dir": str(Path(old_dir)),
         "old_hash": folder_hash(old_dir),
         "fixed_hash": fixed_hash,
