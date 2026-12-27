@@ -280,12 +280,15 @@ class _Flattener:
         return f"var.unknown__{safe}"
 
     def _collect_extra_files(self, d: Path, display_prefix: str) -> None:
-        for p in sorted(d.iterdir()):
+        """A3: compare all non-.tf, non-.md files in the module folder and its subfolders."""
+        for p in sorted(d.rglob("*")):
+            if ".terraform" in p.parts:
+                continue
             if not p.is_file() or p.is_symlink():
                 continue
             if p.name.lower().endswith((".tf", ".md")):
                 continue
-            rel = f"{display_prefix}{p.name}"
+            rel = f"{display_prefix}{p.relative_to(d).as_posix()}"
             with contextlib.suppress(OSError):
                 self.extra_files[rel] = p.read_bytes()
 
@@ -647,12 +650,14 @@ class _Flattener:
             elif b.type == "module":
                 continue
             elif path:
+                # A5: key notes by block type, labels, and a counter (never line number)
                 labels = " ".join(lbl.value for lbl in b.labels)
-                note_key = (
-                    f"{mp}{b.type}"
-                    + (f" {labels}" if labels else "")
-                    + f" ({n}:{b.range.start_line})"
-                )
+                base_key = f"{mp}{b.type}" + (f" {labels}" if labels else "")
+                note_key = base_key
+                counter = 2
+                while note_key in self.notes:
+                    note_key = f"{base_key}#{counter}"
+                    counter += 1
                 self.notes[note_key] = render_src(b, n)
             else:
                 self.out.setdefault(n.removesuffix(".tf"), []).append(render_src(b, n))

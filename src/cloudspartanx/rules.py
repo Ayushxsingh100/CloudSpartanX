@@ -203,7 +203,19 @@ def _rewrite_jsonencode_calls(
     docs: list[tuple[str, str | None]] = []
 
     def visit_expr(expr: Any) -> None:
-        if isinstance(expr, FunctionCall) and expr.name == "jsonencode" and len(expr.args) == 1:
+        # A4: unwrap tostring(jsonencode(X)) -> X (policies passed as string module inputs)
+        if (
+            isinstance(expr, FunctionCall)
+            and expr.name == "tostring"
+            and len(expr.args) == 1
+            and isinstance(expr.args[0], FunctionCall)
+            and expr.args[0].name == "jsonencode"
+            and len(expr.args[0].args) == 1
+        ):
+            inner_arg = expr.args[0].args[0]
+            inner = raw[inner_arg.range.start_byte : inner_arg.range.end_byte]
+            edits.append((expr.range.start_byte, expr.range.end_byte, inner))
+        elif isinstance(expr, FunctionCall) and expr.name == "jsonencode" and len(expr.args) == 1:
             inner = raw[expr.args[0].range.start_byte : expr.args[0].range.end_byte]
             edits.append((expr.range.start_byte, expr.range.end_byte, inner))
         elif (
@@ -669,6 +681,39 @@ def evaluate_product_rules(old_flat: Path, new_flat: Path) -> ProductRulesReport
                     continue
                 if old_attrs.get(attr_name) != new_attrs.get(attr_name):
                     report.not_checked.append(f"changed attribute not judged: {addr}.{attr_name}")
+
+    # A2: compare public access blocks per bucket so moving/removing/count=0 is BLOCK
+    old_pab_by_bucket: dict[str, str] = {}
+    for r in old_res:
+        if r.resource_type == "aws_s3_bucket_public_access_block":
+            bkey = _bucket_ref_or_name(r)
+            if bkey:
+                old_pab_by_bucket[bkey] = r.address
+    new_pab_buckets = {
+        _bucket_ref_or_name(r)
+        for r in new_res
+        if r.resource_type == "aws_s3_bucket_public_access_block" and _bucket_ref_or_name(r)
+    }
+    new_bucket_keys: set[str] = set()
+    for r in new_res:
+        if r.resource_type == "aws_s3_bucket":
+            new_bucket_keys.add(f"ref:{r.address}")
+            bname = _attr_val(r, "bucket")
+            if isinstance(bname, str):
+                new_bucket_keys.add(f"name:{bname}")
+
+    for bkey, old_pab_addr in sorted(old_pab_by_bucket.items()):
+        if bkey in new_bucket_keys and bkey not in new_pab_buckets:
+            report.results.append(
+                ProductRuleResult(
+                    target=old_pab_addr,
+                    outcome=BLOCK,
+                    reason=(
+                        f"S3 bucket ({bkey}) lost its public access block "
+                        f"(previously {old_pab_addr})"
+                    ),
+                )
+            )
 
     # Wide public sensitive ingress ports (new or changed)
     report.results.extend(evaluate_wide_sensitive_ingress(old_res, new_res))

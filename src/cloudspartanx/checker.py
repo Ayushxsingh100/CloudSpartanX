@@ -53,6 +53,7 @@ from cloudspartanx.rules import (
     allowed_attrs_for_product_type,
     evaluate_product_rules,
     is_product_managed_type,
+    normalize_for_rules,
 )
 
 PASS: Final = "PASS"
@@ -452,6 +453,85 @@ def _diff_evaluated_resources(
     return not_checked, touched_network
 
 
+def _unknown_reasons(val: Any) -> set[str]:
+    if isinstance(val, Mapping):
+        if val.get("$dail") in ("unknown", "unsupported"):
+            return {str(val.get("reason", ""))}
+        return set().union(*(_unknown_reasons(v) for v in val.values())) if val else set()
+    if isinstance(val, (list, tuple)):
+        return set().union(*(_unknown_reasons(v) for v in val)) if val else set()
+    return set()
+
+
+def _changed_unknown_values(
+    old_res: Mapping[str, Any], new_res: Mapping[str, Any], vars_changed: bool, new_dir: Path
+) -> list[str]:
+    items: list[str] = []
+    for res in normalize_for_rules(new_dir):
+        base = res.address.split("[", 1)[0]
+        old_attrs = old_res[base][1] if base in old_res else {}
+        new_attrs = new_res[base][1] if base in new_res else {}
+        for name, val in res.attributes.items():
+            if name == "tags":
+                continue
+            reasons = _unknown_reasons(val)
+            if name in ("policy", "assume_role_policy"):
+                reasons = {x for x in reasons if not x.startswith("resource.computed")}
+            if not reasons:
+                continue
+            old_src = {k: v for k, v in old_attrs.items() if k.split("[", 1)[0] == name}
+            new_src = {k: v for k, v in new_attrs.items() if k.split("[", 1)[0] == name}
+            if vars_changed or old_src != new_src:
+                items.append(f"changed value is not known: {res.address}.{name}")
+    return items
+
+
+def _policy_docs_only_used_by_judged(
+    old_dir: Path, new_dir: Path
+) -> set[str]:
+    """A4: return data.aws_iam_policy_document block keys used only in judged policy attrs."""
+    all_uses: dict[str, list[bool]] = {}
+    pat = re.compile(r"\bdata\.aws_iam_policy_document\.([A-Za-z_][A-Za-z0-9_-]*)\b")
+    for folder in (old_dir, new_dir):
+        outcome = load_configuration(folder)
+        if outcome.status != ParseStatus.OK or outcome.configuration is None:
+            continue
+        file_bytes = _read_tf_bytes(folder)
+        for body in outcome.configuration.bodies.values():
+            for blk in body.items:
+                if not isinstance(blk, Block):
+                    continue
+                if blk.type == "resource" and len(blk.labels) == 2:
+                    rtype = blk.labels[0].value
+                    for item in blk.body.items:
+                        if not isinstance(item, Attribute):
+                            continue
+                        src = _expr_source(item.expr, file_bytes)
+                        for m in pat.finditer(src):
+                            doc_name = m.group(1)
+                            ok = is_product_managed_type(rtype) and item.name in (
+                                "policy",
+                                "assume_role_policy",
+                            )
+                            all_uses.setdefault(doc_name, []).append(ok)
+                else:
+                    src = _block_source(blk, file_bytes)
+                    for m in pat.finditer(src):
+                        if (
+                            blk.type == "data"
+                            and len(blk.labels) == 2
+                            and blk.labels[0].value == "aws_iam_policy_document"
+                            and blk.labels[1].value == m.group(1)
+                        ):
+                            continue
+                        all_uses.setdefault(m.group(1), []).append(False)
+    return {
+        f"data aws_iam_policy_document.{name}"
+        for name, flags in all_uses.items()
+        if flags and all(flags)
+    }
+
+
 def _diff_unjudged(old_dir: Path, new_dir: Path) -> tuple[list[str], bool]:
     """Return (not_checked_items, touched_network_resource)."""
     not_checked: list[str] = []
@@ -486,9 +566,20 @@ def _diff_unjudged(old_dir: Path, new_dir: Path) -> tuple[list[str], bool]:
 
     changed_vars_locals = {k for k in (set(old_vl) | set(new_vl)) if old_vl.get(k) != new_vl.get(k)}
 
+    # A4: aws_iam_policy_document blocks used solely in judged policy attributes
+    judged_policy_docs = _policy_docs_only_used_by_judged(old_dir, new_dir)
+    changed_policy_docs = {
+        k
+        for k in (set(old_blocks) | set(new_blocks))
+        if k.startswith("data aws_iam_policy_document.") and old_blocks.get(k) != new_blocks.get(k)
+    }
+    vars_or_docs_changed = bool(changed_vars_locals or changed_policy_docs)
+
     # 3. Check changed non-(resource/variable/locals/output) blocks
     for key in sorted(set(old_blocks) | set(new_blocks)):
         if old_blocks.get(key) != new_blocks.get(key):
+            if key in judged_policy_docs:
+                continue
             not_checked.append(f"changed block not judged: {key}")
         elif changed_vars_locals:
             blk_type = key.split(" ", 1)[0].split("#", 1)[0]
@@ -543,6 +634,13 @@ def _diff_unjudged(old_dir: Path, new_dir: Path) -> tuple[list[str], bool]:
     eval_nc, eval_net = _diff_evaluated_resources(old_dir, new_dir, changed_vars_locals)
     touched_network = touched_network or eval_net
     for item in eval_nc:
+        if item not in seen:
+            not_checked.append(item)
+            seen.add(item)
+
+    # Any attribute whose source changed, or that may depend on a changed variable or local,
+    # must have a known value. An unknown is never a pass, whoever judges the attribute.
+    for item in _changed_unknown_values(old_res, new_res, vars_or_docs_changed, new_dir):
         if item not in seen:
             not_checked.append(item)
             seen.add(item)
