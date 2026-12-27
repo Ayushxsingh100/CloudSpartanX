@@ -24,8 +24,28 @@ from core.terraform_model.normalization import normalize_directory
 from core.terraform_model.normalize import SUPPORTED_TYPES, TOLERATED_TYPES
 
 from cloudspartanx.expand import ExpandedFolder, expand_folder
+from cloudspartanx.rules import (
+    IAM_POLICY_TYPES,
+    S3_FLAGS,
+    S3_TYPES,
+    is_product_managed_type,
+    normalize_for_rules,
+)
 
-DEPLOYABLE_TYPES: Final = SUPPORTED_TYPES | TOLERATED_TYPES
+DEPLOYABLE_TYPES: Final = (
+    SUPPORTED_TYPES
+    | TOLERATED_TYPES
+    | S3_TYPES
+    | IAM_POLICY_TYPES
+    | frozenset(
+        {
+            "aws_iam_role",
+            "aws_iam_role_policy_attachment",
+            "aws_iam_user_policy_attachment",
+            "aws_iam_group_policy_attachment",
+        }
+    )
+)
 _NOW: Final = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
 _DEFAULT_REGION: Final = "us-east-1"
 
@@ -188,15 +208,20 @@ def simulated_deploy(
     raw_folder = Path(code_dir)
     expanded: ExpandedFolder = expand_folder(raw_folder)
     folder = expanded.effective_dir
-    norm = normalize_directory(folder, now=_NOW)
-    if norm.resources is None:
-        raise FakeAwsError(f"cannot parse Terraform folder for simulated deploy: {raw_folder}")
+    resources = normalize_for_rules(folder)
+    if not resources:
+        norm = normalize_directory(folder, now=_NOW)
+        if norm.resources is None:
+            raise FakeAwsError(f"cannot parse Terraform folder for simulated deploy: {raw_folder}")
+        resources = norm.resources
 
     def real_addr(plain: str) -> str:
         return expanded.real_address(plain)
 
-    for res in norm.resources:
-        if res.resource_type not in DEPLOYABLE_TYPES:
+    for res in resources:
+        if res.resource_type not in DEPLOYABLE_TYPES and not is_product_managed_type(
+            res.resource_type
+        ):
             raise FakeAwsError(
                 f"unsupported resource type for simulated deploy: {res.resource_type} "
                 f"({res.address})"
@@ -212,9 +237,11 @@ def simulated_deploy(
 
     ec2 = session.client("ec2", region_name=region)
     rds = session.client("rds", region_name=region)
+    s3 = session.client("s3", region_name=region)
+    iam = session.client("iam", region_name=region)
 
     by_type: dict[str, list[Resource]] = {}
-    for res in norm.resources:
+    for res in resources:
         by_type.setdefault(res.resource_type, []).append(res)
 
     id_map: dict[str, str] = {}
@@ -229,7 +256,9 @@ def simulated_deploy(
         vpc_id = resp["Vpc"]["VpcId"]
         id_map[res.address] = vpc_id
         state_resources.append(
-            _state_resource_from_addr(real_addr(res.address), {"id": vpc_id, "cidr_block": str(cidr)})
+            _state_resource_from_addr(
+                real_addr(res.address), {"id": vpc_id, "cidr_block": str(cidr)}
+            )
         )
 
     # 2. Subnets, Internet Gateways, Security Groups
@@ -328,9 +357,7 @@ def simulated_deploy(
                 ec2.create_route(**r_kwargs)
         id_map[res.address] = rtb_id
         state_resources.append(
-            _state_resource_from_addr(
-                real_addr(res.address), {"id": rtb_id, "vpc_id": str(vpc_id)}
-            )
+            _state_resource_from_addr(real_addr(res.address), {"id": rtb_id, "vpc_id": str(vpc_id)})
         )
 
     # 4. Route table associations, DB subnet groups, Security group rules
@@ -448,6 +475,90 @@ def simulated_deploy(
         id_map[res.address] = str(identifier)
         state_resources.append(
             _state_resource_from_addr(real_addr(res.address), {"id": str(identifier)})
+        )
+
+    # 6. S3 buckets, public access blocks, ACLs, policies
+    for res in by_type.get("aws_s3_bucket", []):
+        bucket = _attr(res, "bucket", id_map, name_map) or res.address.split(".", 1)[1]
+        s3.create_bucket(Bucket=str(bucket))
+        id_map[res.address] = str(bucket)
+        state_resources.append(
+            _state_resource_from_addr(real_addr(res.address), {"id": str(bucket)})
+        )
+
+    for res in by_type.get("aws_s3_bucket_public_access_block", []):
+        bucket = str(_attr(res, "bucket", id_map, name_map))
+        cfg = {
+            "BlockPublicAcls": bool(_attr(res, "block_public_acls", id_map, name_map, False)),
+            "IgnorePublicAcls": bool(_attr(res, "ignore_public_acls", id_map, name_map, False)),
+            "BlockPublicPolicy": bool(_attr(res, "block_public_policy", id_map, name_map, False)),
+            "RestrictPublicBuckets": bool(
+                _attr(res, "restrict_public_buckets", id_map, name_map, False)
+            ),
+        }
+        del_flags = {k: bool(_attr(res, k, id_map, name_map, False)) for k in S3_FLAGS}
+        s3.put_public_access_block(Bucket=bucket, PublicAccessBlockConfiguration=cfg)
+        id_map[res.address] = bucket
+        state_resources.append(
+            _state_resource_from_addr(real_addr(res.address), {"id": bucket, **del_flags})
+        )
+
+    for res in by_type.get("aws_s3_bucket_acl", []):
+        bucket = str(_attr(res, "bucket", id_map, name_map))
+        acl = str(_attr(res, "acl", id_map, name_map, "private"))
+        with contextlib.suppress(Exception):
+            s3.put_bucket_acl(Bucket=bucket, ACL=acl)
+        state_resources.append(_state_resource_from_addr(real_addr(res.address), {"id": bucket}))
+
+    for res in by_type.get("aws_s3_bucket_policy", []):
+        bucket = str(_attr(res, "bucket", id_map, name_map))
+        pol = _attr(res, "policy", id_map, name_map)
+        pol_str = pol if isinstance(pol, str) else json.dumps(pol)
+        s3.put_bucket_policy(Bucket=bucket, Policy=pol_str)
+        state_resources.append(_state_resource_from_addr(real_addr(res.address), {"id": bucket}))
+
+    # 7. IAM roles, managed policies, inline policies, attachments
+    for res in by_type.get("aws_iam_role", []):
+        rname = str(_attr(res, "name", id_map, name_map) or res.address.split(".", 1)[1])
+        assume = _attr(res, "assume_role_policy", id_map, name_map)
+        assume_str = assume if isinstance(assume, str) else json.dumps(assume)
+        iam.create_role(RoleName=rname, AssumeRolePolicyDocument=assume_str)
+        id_map[res.address] = rname
+        name_map[res.address] = rname
+        state_resources.append(_state_resource_from_addr(real_addr(res.address), {"id": rname}))
+
+    for res in by_type.get("aws_iam_policy", []):
+        pname = str(_attr(res, "name", id_map, name_map) or res.address.split(".", 1)[1])
+        pol = _attr(res, "policy", id_map, name_map)
+        pol_str = pol if isinstance(pol, str) else json.dumps(pol)
+        arn = iam.create_policy(PolicyName=pname, PolicyDocument=pol_str)["Policy"]["Arn"]
+        id_map[res.address] = arn
+        state_resources.append(_state_resource_from_addr(real_addr(res.address), {"id": arn}))
+
+    for rtype, key_attr, put_fn, kw_name in (
+        ("aws_iam_role_policy", "role", iam.put_role_policy, "RoleName"),
+        ("aws_iam_user_policy", "user", iam.put_user_policy, "UserName"),
+        ("aws_iam_group_policy", "group", iam.put_group_policy, "GroupName"),
+    ):
+        for res in by_type.get(rtype, []):
+            owner = str(_attr(res, key_attr, id_map, name_map))
+            pname = str(_attr(res, "name", id_map, name_map) or res.address.split(".", 1)[1])
+            pol = _attr(res, "policy", id_map, name_map)
+            pol_str = pol if isinstance(pol, str) else json.dumps(pol)
+            put_fn(**{kw_name: owner, "PolicyName": pname, "PolicyDocument": pol_str})
+            state_id = f"{owner}:{pname}"
+            id_map[res.address] = state_id
+            state_resources.append(
+                _state_resource_from_addr(real_addr(res.address), {"id": state_id})
+            )
+
+    for res in by_type.get("aws_iam_role_policy_attachment", []):
+        role = str(_attr(res, "role", id_map, name_map))
+        arn = str(_attr(res, "policy_arn", id_map, name_map))
+        with contextlib.suppress(Exception):
+            iam.attach_role_policy(RoleName=role, PolicyArn=arn)
+        state_resources.append(
+            _state_resource_from_addr(real_addr(res.address), {"id": f"{role}-{arn}"})
         )
 
     state_doc = {

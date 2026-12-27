@@ -190,9 +190,7 @@ def _cmd_demo(args: argparse.Namespace) -> int:
 
         mirror = Path(args.mirror) if args.mirror else None
         hist = Path(args.history) if args.history else DEFAULT_HISTORY_PATH
-        result = run_demo(
-            modules=bool(args.modules), mirror_dir=mirror, history_path=hist
-        )
+        result = run_demo(modules=bool(args.modules), mirror_dir=mirror, history_path=hist)
         for line in result.output_lines:
             print(line)
         return 0 if result.verify_result.trusted else 1

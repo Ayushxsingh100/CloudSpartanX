@@ -18,9 +18,9 @@ or traverse a symbolic link.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
-import os
 import re
 import tempfile
 from collections.abc import Iterator
@@ -32,7 +32,6 @@ from typing import Any, Final
 from core.terraform_model.hcl.ast import (
     Attribute,
     Block,
-    FunctionCall,
     IndexStep,
     Literal,
     ScopeTraversal,
@@ -287,10 +286,8 @@ class _Flattener:
             if p.name.lower().endswith((".tf", ".md")):
                 continue
             rel = f"{display_prefix}{p.name}"
-            try:
+            with contextlib.suppress(OSError):
                 self.extra_files[rel] = p.read_bytes()
-            except OSError:
-                pass
 
     def _module(
         self,
@@ -359,7 +356,9 @@ class _Flattener:
         for m, (n, b) in mods.items():
             q = pre + m
             meta = [
-                a for a in b.body.items if isinstance(a, Attribute) and a.name in ("count", "for_each")
+                a
+                for a in b.body.items
+                if isinstance(a, Attribute) and a.name in ("count", "for_each")
             ]
             if not meta:
                 rep[m] = [None]
@@ -369,7 +368,7 @@ class _Flattener:
                     self.probe[q] = (meta[0].name, meta[0].expr, n)
 
         def collect_edits(
-            node: Any, n: str, inst_repl: dict[tuple[str, str], str] | None = None
+            node: Any, _n: str, inst_repl: dict[tuple[str, str], str] | None = None
         ) -> list[tuple[int, int, bytes, int]]:
             es: list[tuple[int, int, bytes, int]] = []
             for t in _walk_ast(node):
@@ -377,7 +376,8 @@ class _Flattener:
                     isinstance(t, Attribute)
                     and t.name == "depends_on"
                     and any(
-                        isinstance(x, ScopeTraversal) and x.root == "module" for x in _walk_ast(t.expr)
+                        isinstance(x, ScopeTraversal) and x.root == "module"
+                        for x in _walk_ast(t.expr)
                     )
                 ):
                     es.append((t.expr.range.start_byte, t.expr.range.end_byte, b"[]", 9))
@@ -403,7 +403,11 @@ class _Flattener:
                             for k in ks
                         )
                     ):
-                        expr = "[" + ", ".join(f"local.{pre}{m0}{_key_tag(k)}__out_{f0}" for k in ks) + "]"
+                        expr = (
+                            "["
+                            + ", ".join(f"local.{pre}{m0}{_key_tag(k)}__out_{f0}" for k in ks)
+                            + "]"
+                        )
                     else:
                         expr = self._unknown_ref(f"{pre}ref")
                     es.append((t.range.start_byte, t.range.end_byte, expr.encode("utf-8"), 9))
@@ -458,16 +462,16 @@ class _Flattener:
                             (
                                 a,
                                 upto(j),
-                                f"local.{pre}{m_name}{_key_tag(k_val)}__out_{nm[j]}".encode("utf-8"),
+                                f"local.{pre}{m_name}{_key_tag(k_val)}__out_{nm[j]}".encode(),
                                 0,
                             )
                         )
                 elif path and t.root == "var" and nm and nm[0]:
-                    es.append((a, upto(0), f"local.{pre}var_{nm[0]}".encode("utf-8"), 0))
+                    es.append((a, upto(0), f"local.{pre}var_{nm[0]}".encode(), 0))
                 elif path and t.root == "local" and nm and nm[0]:
-                    es.append((a, upto(0), f"local.{pre}loc_{nm[0]}".encode("utf-8"), 0))
+                    es.append((a, upto(0), f"local.{pre}loc_{nm[0]}".encode(), 0))
                 elif path and t.root == "data" and len(nm) > 1 and (nm[0], nm[1]) in data_set:
-                    es.append((a, upto(1), f"data.{nm[0]}.{pre}{nm[1]}".encode("utf-8"), 0))
+                    es.append((a, upto(1), f"data.{nm[0]}.{pre}{nm[1]}".encode(), 0))
                 elif nm and (t.root, nm[0]) in res_set:
                     if t.root in NEW_RULE_TYPES:
                         di = NEW_RULE_TYPES[t.root]
@@ -475,12 +479,12 @@ class _Flattener:
                             (
                                 a,
                                 upto(0),
-                                f"aws_security_group_rule.{pre}{nm[0]}__new{di}".encode("utf-8"),
+                                f"aws_security_group_rule.{pre}{nm[0]}__new{di}".encode(),
                                 0,
                             )
                         )
                     elif path:
-                        es.append((a, upto(0), f"{t.root}.{pre}{nm[0]}".encode("utf-8"), 0))
+                        es.append((a, upto(0), f"{t.root}.{pre}{nm[0]}".encode(), 0))
             return es
 
         def render_src(
@@ -493,7 +497,9 @@ class _Flattener:
             raw = files[n]
             es = collect_edits(node, n, inst_repl) + list(extra)
             big = [e for e in es if e[3]]
-            filtered = big + [e for e in es if not e[3] and not any(g[0] <= e[0] < g[1] for g in big)]
+            filtered = big + [
+                e for e in es if not e[3] and not any(g[0] <= e[0] < g[1] for g in big)
+            ]
             chunk = raw[r.start_byte : r.end_byte]
             for x, y, repl, _ in sorted(filtered, reverse=True):
                 chunk = chunk[: x - r.start_byte] + repl + chunk[y - r.start_byte :]
@@ -550,7 +556,9 @@ class _Flattener:
                 lbl = b.labels[1].range
                 plain_addr = f"{rtype}.{pre}{rname}"
                 text = (
-                    render_src(b, n, ((lbl.start_byte, lbl.end_byte, f'"{pre}{rname}"'.encode(), 9),))
+                    render_src(
+                        b, n, ((lbl.start_byte, lbl.end_byte, f'"{pre}{rname}"'.encode(), 9),)
+                    )
                     if path
                     else render_src(b, n)
                 )
@@ -591,9 +599,9 @@ class _Flattener:
                 vname = b.labels[0].value
                 attrs = {a.name: a for a in b.body.items if isinstance(a, Attribute)}
                 ty = (
-                    files[n][attrs["type"].expr.range.start_byte : attrs["type"].expr.range.end_byte].decode(
-                        "utf-8"
-                    )
+                    files[n][
+                        attrs["type"].expr.range.start_byte : attrs["type"].expr.range.end_byte
+                    ].decode("utf-8")
                     if "type" in attrs
                     else "any"
                 )
@@ -611,7 +619,9 @@ class _Flattener:
                         expr = dflt
                     else:
                         expr = f"({expr}) == null ? ({dflt}) : ({expr})"
-                wrap = {"string": "tostring", "number": "tonumber", "bool": "tobool"}.get(ty.strip())
+                wrap = {"string": "tostring", "number": "tonumber", "bool": "tobool"}.get(
+                    ty.strip()
+                )
                 final_expr = f"{wrap}({expr})" if wrap else expr
                 emit(
                     f"local.{pre}var_{vname}",
@@ -638,7 +648,11 @@ class _Flattener:
                 continue
             elif path:
                 labels = " ".join(lbl.value for lbl in b.labels)
-                note_key = f"{mp}{b.type}" + (f" {labels}" if labels else "") + f" ({n}:{b.range.start_line})"
+                note_key = (
+                    f"{mp}{b.type}"
+                    + (f" {labels}" if labels else "")
+                    + f" ({n}:{b.range.start_line})"
+                )
                 self.notes[note_key] = render_src(b, n)
             else:
                 self.out.setdefault(n.removesuffix(".tf"), []).append(render_src(b, n))
@@ -842,11 +856,13 @@ def expand_folder(root_dir: Path, *, out_dir: Path | None = None) -> ExpandedFol
                 if norm.resources is None:
                     keys[q] = None
                     continue
-                rs = [r for r in norm.resources if r.address.split("[", 1)[0] == f"aws_vpc.probe__{q}"]
+                rs = [
+                    r for r in norm.resources if r.address.split("[", 1)[0] == f"aws_vpc.probe__{q}"
+                ]
                 if any(r.support_status.value == "UNKNOWN" for r in rs):
                     keys[q] = None
                 elif not rs:
-                    # count = 0 or empty for_each: check if probe resource had unknown count/for_each
+                    # count = 0 or empty for_each: no instances expanded
                     keys[q] = []
                 else:
                     keys[q] = [json.loads(r.address.split("[", 1)[1][:-1]) for r in rs]

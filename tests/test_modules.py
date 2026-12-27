@@ -67,9 +67,7 @@ resource "aws_security_group_rule" "app_to_db_5432" {
     app_ingress_empty = "  ingress     = []\n" if (ssh_cidr is None and not ssh_via_var) else ""
     app_egress_empty = "  egress      = []\n" if not include_egress else ""
     db_ingress_empty = "  ingress     = []\n" if not include_db_rule else ""
-    var_decl = (
-        '\nvariable "ssh_cidr" {\n  type = string\n}\n' if ssh_via_var else ""
-    )
+    var_decl = '\nvariable "ssh_cidr" {\n  type = string\n}\n' if ssh_via_var else ""
 
     (mod_dir / "main.tf").write_text(
         f"""
@@ -209,12 +207,8 @@ def test_local_module_good_fix_passes_and_bad_fix_blocks(tmp_path: Path) -> None
 
 
 def test_ssh_range_from_module_input_private_to_public_blocks(tmp_path: Path) -> None:
-    old = _build_modular_topology(
-        tmp_path / "old", ssh_via_var=True, ssh_var_value="10.0.0.0/8"
-    )
-    new = _build_modular_topology(
-        tmp_path / "new", ssh_via_var=True, ssh_var_value="0.0.0.0/0"
-    )
+    old = _build_modular_topology(tmp_path / "old", ssh_via_var=True, ssh_var_value="10.0.0.0/8")
+    new = _build_modular_topology(tmp_path / "new", ssh_via_var=True, ssh_var_value="0.0.0.0/0")
     report = check_folders(old, new)
     assert report.outcome == BLOCK, report.format_plain()
     assert "sec__" not in report.format_plain()
@@ -250,9 +244,7 @@ def test_unknown_count_module_is_not_checked_and_still_blocks_root_ssh(tmp_path:
     assert "module.extra" in r_nc.format_plain()
 
     root_ssh = (
-        extra_var
-        + unknown_mod
-        + '\nresource "aws_security_group" "root_ssh_sg" {\n'
+        extra_var + unknown_mod + '\nresource "aws_security_group" "root_ssh_sg" {\n'
         '  name   = "root_ssh_sg"\n'
         "  vpc_id = aws_vpc.main.id\n"
         "  ingress {\n"
@@ -264,9 +256,7 @@ def test_unknown_count_module_is_not_checked_and_still_blocks_root_ssh(tmp_path:
         "  egress = []\n"
         "}\n"
     )
-    with_ssh = _build_modular_topology(
-        tmp_path / "with_ssh", ssh_cidr=None, extra_root_tf=root_ssh
-    )
+    with_ssh = _build_modular_topology(tmp_path / "with_ssh", ssh_cidr=None, extra_root_tf=root_ssh)
     r_blk = check_folders(old, with_ssh)
     assert r_blk.outcome == BLOCK, r_blk.format_plain()
 
@@ -485,9 +475,13 @@ def test_downloaded_module_finding_goes_to_person_with_zero_model_calls(tmp_path
     dl_dir = root / ".terraform" / "modules" / "sec"
     dl_dir.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(mod_src / "modules" / "sec" / "main.tf", dl_dir / "main.tf")
-    root_text = (mod_src / "main.tf").read_text(encoding="utf-8").replace(
-        'source = "./modules/sec"',
-        'source  = "registry.terraform.io/example/sec/aws"\n  version = "1.0.0"',
+    root_text = (
+        (mod_src / "main.tf")
+        .read_text(encoding="utf-8")
+        .replace(
+            'source = "./modules/sec"',
+            'source  = "registry.terraform.io/example/sec/aws"\n  version = "1.0.0"',
+        )
     )
     (root / "main.tf").write_text(root_text, encoding="utf-8")
     shutil.copyfile(mod_src / "versions.tf", root / "versions.tf")

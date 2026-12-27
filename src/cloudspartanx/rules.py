@@ -105,7 +105,9 @@ def allowed_attrs_for_product_type(resource_type: str) -> frozenset[str]:
     if resource_type in _ALLOWED_EXTRA_ATTRS:
         return _ALLOWED_EXTRA_ATTRS[resource_type]
     if resource_type.startswith("aws_iam_") and resource_type.endswith("_policy_attachment"):
-        return frozenset({"policy_arn", "role", "user", "group", "roles", "users", "groups", "name"})
+        return frozenset(
+            {"policy_arn", "role", "user", "group", "roles", "users", "groups", "name"}
+        )
     return frozenset()
 
 
@@ -121,9 +123,7 @@ def _is_unknown(val: Any) -> bool:
     if isinstance(val, Mapping):
         if val.get("form") in ("UNKNOWN", "UNSUPPORTED"):
             return True
-        if val.get("$dail") in ("unknown", "unsupported"):
-            return True
-        return False
+        return val.get("$dail") in ("unknown", "unsupported")
     return False
 
 
@@ -147,7 +147,12 @@ def _policy_doc_to_hcl(block: Block, raw: bytes) -> str | None:
     stmts: list[str] = []
     for item in block.body.items:
         if isinstance(item, Attribute):
-            if item.name in ("version", "policy_id", "override_policy_documents", "source_policy_documents"):
+            if item.name in (
+                "version",
+                "policy_id",
+                "override_policy_documents",
+                "source_policy_documents",
+            ):
                 if item.name in ("override_policy_documents", "source_policy_documents"):
                     return None
                 continue
@@ -185,7 +190,9 @@ def _policy_doc_to_hcl(block: Block, raw: bytes) -> str | None:
     return "{ Statement = [" + ", ".join(stmts) + "] }"
 
 
-def _rewrite_jsonencode_calls(raw: bytes, filename: str) -> tuple[bytes, list[tuple[str, str | None]]]:
+def _rewrite_jsonencode_calls(
+    raw: bytes, filename: str
+) -> tuple[bytes, list[tuple[str, str | None]]]:
     """Unwrap ``jsonencode(X)`` -> ``X`` and convert ``aws_iam_policy_document`` in a copy."""
     try:
         body = parse_file(raw.decode("utf-8"), filename)
@@ -207,7 +214,9 @@ def _rewrite_jsonencode_calls(raw: bytes, filename: str) -> tuple[bytes, list[tu
             and getattr(expr.steps[2], "name", None) == "json"
         ):
             doc_name = getattr(expr.steps[1], "name", "")
-            edits.append((expr.range.start_byte, expr.range.end_byte, f"local.doc__{doc_name}".encode()))
+            edits.append(
+                (expr.range.start_byte, expr.range.end_byte, f"local.doc__{doc_name}".encode())
+            )
 
     for item in body.items:
         if not isinstance(item, Block):
@@ -244,7 +253,7 @@ def _rewrite_jsonencode_calls(raw: bytes, filename: str) -> tuple[bytes, list[tu
 
 
 def normalize_for_rules(folder: Path) -> tuple[Resource, ...]:
-    """Normalize a flat folder with jsonencode unwrapped and policy documents turned into objects."""
+    """Normalize a flat folder with jsonencode unwrapped and policy docs as objects."""
     src = Path(folder)
     with tempfile.TemporaryDirectory(prefix="cloudspartanx-rules-") as tmp:
         dst = Path(tmp) / "cfg"
@@ -443,7 +452,10 @@ def _evaluate_snapshot(resources: tuple[Resource, ...]) -> dict[str, tuple[str, 
             if not extra and has_passing_pab:
                 out[addr] = (PASS, "bucket has passing public access block")
             else:
-                out[addr] = (NOT_CHECKED, "bucket lacks a passing public access block or has extra settings")
+                out[addr] = (
+                    NOT_CHECKED,
+                    "bucket lacks a passing public access block or has extra settings",
+                )
         elif t in IAM_POLICY_TYPES:
             out[addr] = iam_policy_results.get(
                 addr, evaluate_policy_value(_attr_val(res, "policy"), "identity")
@@ -473,7 +485,10 @@ def _evaluate_snapshot(resources: tuple[Resource, ...]) -> dict[str, tuple[str, 
             elif enc is False:
                 out[f"{addr} encryption"] = (BLOCK, "storage_encrypted is false")
             elif enc is None:
-                out[f"{addr} encryption"] = (BLOCK, "storage_encrypted is not set (defaults to false)")
+                out[f"{addr} encryption"] = (
+                    BLOCK,
+                    "storage_encrypted is not set (defaults to false)",
+                )
             else:
                 out[f"{addr} encryption"] = (NOT_CHECKED, "storage_encrypted is unknown")
 
@@ -576,9 +591,13 @@ def evaluate_product_rules(old_flat: Path, new_flat: Path) -> ProductRulesReport
 
         if rtype == "aws_db_instance":
             enc_key = f"{addr} encryption"
-            if old_r is not None and new_r is not None:
-                if _attr_val(old_r, "storage_encrypted") == _attr_val(new_r, "storage_encrypted"):
-                    continue
+            if (
+                old_r is not None
+                and new_r is not None
+                and _attr_val(old_r, "storage_encrypted")
+                == _attr_val(new_r, "storage_encrypted")
+            ):
+                continue
             if new_r is not None and enc_key in new_eval:
                 outcome, reason = new_eval[enc_key]
                 old_bad = enc_key in old_eval and old_eval[enc_key][0] == BLOCK
@@ -604,10 +623,7 @@ def evaluate_product_rules(old_flat: Path, new_flat: Path) -> ProductRulesReport
                 bkey = _bucket_ref_or_name(old_r)
                 bucket_still_exists = any(
                     r.resource_type == "aws_s3_bucket"
-                    and (
-                        (bkey == f"ref:{r.address}")
-                        or (bkey == f"name:{_attr_val(r, 'bucket')}")
-                    )
+                    and ((bkey == f"ref:{r.address}") or (bkey == f"name:{_attr_val(r, 'bucket')}"))
                     for r in new_res
                 )
                 if bucket_still_exists:
@@ -623,13 +639,15 @@ def evaluate_product_rules(old_flat: Path, new_flat: Path) -> ProductRulesReport
             continue
 
         # Did this resource's own values change?
-        unchanged = old_r is not None and new_r is not None and dict(old_r.attributes) == dict(new_r.attributes)
+        unchanged = (
+            old_r is not None
+            and new_r is not None
+            and dict(old_r.attributes) == dict(new_r.attributes)
+        )
         if unchanged:
             # Existing problem: list it, do not block unrelated fixes
             if addr in new_eval and new_eval[addr][0] == BLOCK:
-                report.existing_problems.append(
-                    f"existing problem: {addr} — {new_eval[addr][1]}"
-                )
+                report.existing_problems.append(f"existing problem: {addr} — {new_eval[addr][1]}")
             continue
 
         if addr in new_eval:
@@ -651,9 +669,7 @@ def evaluate_product_rules(old_flat: Path, new_flat: Path) -> ProductRulesReport
                 if attr_name == "tags" or attr_name in allowed:
                     continue
                 if old_attrs.get(attr_name) != new_attrs.get(attr_name):
-                    report.not_checked.append(
-                        f"changed attribute not judged: {addr}.{attr_name}"
-                    )
+                    report.not_checked.append(f"changed attribute not judged: {addr}.{attr_name}")
 
     # Wide public sensitive ingress ports (new or changed)
     report.results.extend(evaluate_wide_sensitive_ingress(old_res, new_res))

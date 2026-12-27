@@ -84,9 +84,7 @@ def _reverse_block(
                 continue
             if prefix:
                 if not first.startswith(prefix) or "__" in first[len(prefix) :]:
-                    raise WritebackRefusedError(
-                        f"reference leaves the module: {node.root}.{first}"
-                    )
+                    raise WritebackRefusedError(f"reference leaves the module: {node.root}.{first}")
                 edits.append((start, end, f"{node.root}.{first[len(prefix):]}"))
 
         if prefix and len(blk.labels) == 2:
@@ -173,7 +171,9 @@ def apply_patch_to_source(
             else ""
         )
         nested = _nested_module_names(expanded, prefix) if prefix else set()
-        new_text = _reverse_block(blocks[plain_addr], prefix, nested) if plain_addr in blocks else ""
+        new_text = (
+            _reverse_block(blocks[plain_addr], prefix, nested) if plain_addr in blocks else ""
+        )
 
         rel_file = Path(info.file).resolve().relative_to(src).as_posix()
         touched_files.add(rel_file)

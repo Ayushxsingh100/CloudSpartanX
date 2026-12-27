@@ -100,7 +100,11 @@ def run_demo(
         expanded = expand_folder(code_copy, out_dir=work / "expanded")
         if expanded.has_transforms:
             plain_target = next(
-                (p for p, info in expanded.address_map.items() if info.real_address == target.address),
+                (
+                    p
+                    for p, info in expanded.address_map.items()
+                    if info.real_address == target.address
+                ),
                 target.address,
             )
             plain_sg = "aws_security_group.sec__app"

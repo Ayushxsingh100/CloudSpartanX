@@ -511,6 +511,25 @@ def run_fix_loop(
     code_path = Path(code_dir)
     from cloudspartanx.expand import expand_folder
 
+    # Step 7c: no automatic fix for S3 and IAM in this phase
+    if (
+        any(matched_address.startswith(p) for p in ("aws_s3_", "aws_iam_"))
+        or ".aws_s3_" in matched_address
+        or ".aws_iam_" in matched_address
+    ):
+        return FixResult(
+            outcome=NOT_CHECKED,
+            model=model_spec,
+            model_notice="",
+            target_sg_address=matched_address,
+            allowed_scope=(),
+            tries=[],
+            reasons=[
+                "no automatic fix for S3 and IAM in this phase; "
+                "hand to a person to change and run cloudspartanx check"
+            ],
+        )
+
     # Step 6c: if finding lives in a downloaded module, hand to a person with 0 model calls
     exp_check = expand_folder(code_path)
     if exp_check.has_transforms:

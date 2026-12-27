@@ -146,8 +146,7 @@ def test_iam_rules_table(tmp_path: Path) -> None:
             "admin_json_string",
             'resource "aws_iam_policy" "p" {\n'
             '  name   = "admin"\n'
-            f"  policy = {admin_json!r}\n".replace("'", '"')
-            + "}\n",
+            f"  policy = {admin_json!r}\n".replace("'", '"') + "}\n",
             BLOCK,
         ),
         (

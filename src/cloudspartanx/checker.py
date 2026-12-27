@@ -1035,11 +1035,7 @@ def _check_effective_folders(old_path: Path, new_path: Path, report: CheckReport
 
     if has_block:
         report.outcome = BLOCK
-        failed = [
-            r
-            for r in report.rules
-            if r.outcome in (VerificationResult.FAIL.value, BLOCK)
-        ]
+        failed = [r for r in report.rules if r.outcome in (VerificationResult.FAIL.value, BLOCK)]
         for f in failed:
             target = f"{f.resource}: " if f.resource and f.invariant_id == "PRODUCT-RULE" else ""
             report.reasons.append(f"{f.invariant_id}: {target}{f.reason}")
