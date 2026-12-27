@@ -135,10 +135,10 @@ class ScanResult:
     warnings: list[str] = field(default_factory=list)
 
 
-def _paginate(client: Any, op_name: str, key: str) -> list[dict[str, Any]]:
+def _paginate(client: Any, op_name: str, key: str, **kwargs: Any) -> list[Any]:
     paginator = client.get_paginator(op_name)
-    items: list[dict[str, Any]] = []
-    for page in paginator.paginate():
+    items: list[Any] = []
+    for page in paginator.paginate(**kwargs):
         items.extend(page.get(key, []))
     return items
 
@@ -339,8 +339,14 @@ def scan_aws(session: boto3.Session) -> ScanResult:
                 outcome, _ = evaluate_policy_value(pol_raw, "s3")
                 if outcome == RULE_BLOCK:
                     severity = "High"
-        except Exception:
-            pass
+        except s3.exceptions.ClientError as exc:
+            code = exc.response.get("Error", {}).get("Code", "")
+            if code not in ("NoSuchBucketPolicy", "NoSuchBucket"):
+                scan_warnings.append(f"could not read bucket policy for {bname}: {code}")
+        except Exception as exc:
+            scan_warnings.append(
+                f"could not read bucket policy for {bname}: {type(exc).__name__}"
+            )
 
         findings.append(
             Finding(
@@ -415,7 +421,7 @@ def scan_aws(session: boto3.Session) -> ScanResult:
             if not oname:
                 continue
             try:
-                pnames = getattr(iam, inline_op)(**{inline_kw: oname}).get("PolicyNames") or []
+                pnames = _paginate(iam, inline_op, "PolicyNames", **{inline_kw: oname})
             except Exception as exc:
                 scan_warnings.append(
                     f"could not list inline policies for {oname}: {type(exc).__name__}"
@@ -664,7 +670,7 @@ def format_scan_plain(matched: list[MatchedFinding], warnings: list[str]) -> str
         for w in warnings:
             lines.append(f"  - {w}")
     if not matched:
-        lines.append("No SSH_OPEN_TO_INTERNET findings.")
+        lines.append("No findings.")
         return "\n".join(lines)
     lines.append(f"Findings ({len(matched)}):")
     for m in matched:

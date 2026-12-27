@@ -873,6 +873,12 @@ def expand_folder(root_dir: Path, *, out_dir: Path | None = None) -> ExpandedFol
                     keys[q] = [json.loads(r.address.split("[", 1)[1][:-1]) for r in rs]
 
     assert flat is not None
+    # Part C: any module probe still unresolved after the last pass must be Not checked
+    for q in flat.probe:
+        if q not in keys or keys[q] is None:
+            key = f"module.{q}"
+            if key not in flat.opaque and q not in flat.opaque:
+                flat.opaque[key] = "module count/for_each could not be resolved after max passes"
     if out_dir is None:
         target = Path(tempfile.mkdtemp(prefix="cloudspartanx-flat-"))
     else:
