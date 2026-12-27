@@ -861,6 +861,9 @@ def expand_folder(root_dir: Path, *, out_dir: Path | None = None) -> ExpandedFol
         (target / f"{name}.tf").write_text(
             "\n\n".join(chunks) + "\n", encoding="utf-8", newline="\n"
         )
+    lock_file = root / ".terraform.lock.hcl"
+    if lock_file.is_file() and not lock_file.is_symlink():
+        (target / ".terraform.lock.hcl").write_bytes(lock_file.read_bytes())
 
     return ExpandedFolder(
         root_dir=root,

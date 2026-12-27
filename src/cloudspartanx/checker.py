@@ -830,7 +830,7 @@ def _translate_report(
         new_line = info.line if info is not None else r.line
         translated_rules.append(
             RuleOutcome(
-                invariant_id=r.invariant_id,
+                invariant_id=tr_text(r.invariant_id),
                 pair=tr_text(r.pair),
                 outcome=r.outcome,
                 old_status=r.old_status,
