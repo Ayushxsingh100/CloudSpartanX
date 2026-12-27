@@ -281,3 +281,52 @@ def test_changed_providers_argument_in_module_call_is_not_checked(tmp_path: Path
     report = check_folders(old, new)
     assert report.outcome == NOT_CHECKED, report.format_plain()
     assert "providers" in report.format_plain()
+
+
+def test_downloaded_module_with_and_without_modules_json(tmp_path: Path) -> None:
+    import json
+
+    def _make_downloaded(root: Path, *, with_json: bool, ssh_cidr: str | None) -> Path:
+        mod_src = _build_modular_topology(tmp_path / f"src_{root.name}", ssh_cidr=ssh_cidr)
+        dl_dir = root / ".terraform" / "modules" / "sec"
+        dl_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(mod_src / "modules" / "sec" / "main.tf", dl_dir / "main.tf")
+        root_text = (mod_src / "main.tf").read_text(encoding="utf-8")
+        root_text = root_text.replace(
+            'source = "./modules/sec"',
+            'source  = "registry.terraform.io/example/sec/aws"\n  version = "1.0.0"',
+        )
+        (root / "main.tf").write_text(root_text, encoding="utf-8")
+        shutil.copyfile(mod_src / "versions.tf", root / "versions.tf")
+        if with_json:
+            (root / ".terraform" / "modules" / "modules.json").write_text(
+                json.dumps(
+                    {
+                        "Modules": [
+                            {
+                                "Key": "",
+                                "Source": "",
+                                "Dir": ".",
+                            },
+                            {
+                                "Key": "sec",
+                                "Source": "registry.terraform.io/example/sec/aws",
+                                "Version": "1.0.0",
+                                "Dir": ".terraform/modules/sec",
+                            },
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+        return root
+
+    old_dl = _make_downloaded(tmp_path / "dl_old", with_json=True, ssh_cidr="0.0.0.0/0")
+    new_dl = _make_downloaded(tmp_path / "dl_new", with_json=True, ssh_cidr=None)
+    r_ok = check_folders(old_dl, new_dl)
+    assert r_ok.outcome == PASS, r_ok.format_plain()
+
+    missing = _make_downloaded(tmp_path / "dl_missing", with_json=False, ssh_cidr=None)
+    r_missing = check_folders(missing, missing)
+    assert r_missing.outcome == NOT_CHECKED, r_missing.format_plain()
+    assert "terraform get" in r_missing.format_plain()
