@@ -23,6 +23,8 @@ from core.domain.resource import Resource
 from core.terraform_model.normalization import normalize_directory
 from core.terraform_model.normalize import SUPPORTED_TYPES, TOLERATED_TYPES
 
+from cloudspartanx.expand import ExpandedFolder, expand_folder
+
 DEPLOYABLE_TYPES: Final = SUPPORTED_TYPES | TOLERATED_TYPES
 _NOW: Final = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
 _DEFAULT_REGION: Final = "us-east-1"
@@ -154,6 +156,24 @@ def _split_addr(addr: str) -> tuple[str, str]:
     return parts[0], parts[1]
 
 
+def _state_resource_from_addr(full_addr: str, attrs: dict[str, Any]) -> dict[str, Any]:
+    """Build a Terraform v4 state resource block supporting module.x.type.name addresses."""
+    parts = full_addr.split(".")
+    if len(parts) >= 4 and parts[0] == "module":
+        rtype, rname = parts[-2], parts[-1]
+        module_prefix = ".".join(parts[:-2])
+        return {
+            "module": module_prefix,
+            "mode": "managed",
+            "type": rtype,
+            "name": rname,
+            "provider": 'provider["registry.terraform.io/hashicorp/aws"]',
+            "instances": [{"schema_version": 0, "attributes": attrs, "private": ""}],
+        }
+    rtype, rname = _split_addr(full_addr)
+    return _state_resource(rtype, rname, attrs)
+
+
 def simulated_deploy(
     code_dir: Path,
     *,
@@ -165,10 +185,15 @@ def simulated_deploy(
     if not is_moto_active(session):
         raise FakeAwsError("simulated_deploy refused: moto mock_aws is not active")
 
-    folder = Path(code_dir)
+    raw_folder = Path(code_dir)
+    expanded: ExpandedFolder = expand_folder(raw_folder)
+    folder = expanded.effective_dir
     norm = normalize_directory(folder, now=_NOW)
     if norm.resources is None:
-        raise FakeAwsError(f"cannot parse Terraform folder for simulated deploy: {folder}")
+        raise FakeAwsError(f"cannot parse Terraform folder for simulated deploy: {raw_folder}")
+
+    def real_addr(plain: str) -> str:
+        return expanded.real_address(plain)
 
     for res in norm.resources:
         if res.resource_type not in DEPLOYABLE_TYPES:
@@ -203,8 +228,9 @@ def simulated_deploy(
         resp = ec2.create_vpc(CidrBlock=str(cidr))
         vpc_id = resp["Vpc"]["VpcId"]
         id_map[res.address] = vpc_id
-        rt, rn = _split_addr(res.address)
-        state_resources.append(_state_resource(rt, rn, {"id": vpc_id, "cidr_block": str(cidr)}))
+        state_resources.append(
+            _state_resource_from_addr(real_addr(res.address), {"id": vpc_id, "cidr_block": str(cidr)})
+        )
 
     # 2. Subnets, Internet Gateways, Security Groups
     for res in by_type.get("aws_subnet", []):
@@ -217,10 +243,10 @@ def simulated_deploy(
         resp = ec2.create_subnet(**kwargs)
         subnet_id = resp["Subnet"]["SubnetId"]
         id_map[res.address] = subnet_id
-        rt, rn = _split_addr(res.address)
         state_resources.append(
-            _state_resource(
-                rt, rn, {"id": subnet_id, "vpc_id": str(vpc_id), "cidr_block": str(cidr)}
+            _state_resource_from_addr(
+                real_addr(res.address),
+                {"id": subnet_id, "vpc_id": str(vpc_id), "cidr_block": str(cidr)},
             )
         )
 
@@ -230,8 +256,11 @@ def simulated_deploy(
         if vpc_id:
             ec2.attach_internet_gateway(InternetGatewayId=igw_id, VpcId=str(vpc_id))
         id_map[res.address] = igw_id
-        rt, rn = _split_addr(res.address)
-        state_resources.append(_state_resource(rt, rn, {"id": igw_id, "vpc_id": str(vpc_id or "")}))
+        state_resources.append(
+            _state_resource_from_addr(
+                real_addr(res.address), {"id": igw_id, "vpc_id": str(vpc_id or "")}
+            )
+        )
 
     for res in by_type.get("aws_security_group", []):
         vpc_id = _attr(res, "vpc_id", id_map, name_map)
@@ -251,10 +280,10 @@ def simulated_deploy(
                 IpPermissions=[{"IpProtocol": "-1", "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}],
             )
 
-        rt, rn = _split_addr(res.address)
         state_resources.append(
-            _state_resource(
-                rt, rn, {"id": sg_id, "name": str(sg_name), "vpc_id": str(vpc_id or "")}
+            _state_resource_from_addr(
+                real_addr(res.address),
+                {"id": sg_id, "name": str(sg_name), "vpc_id": str(vpc_id or "")},
             )
         )
 
@@ -298,8 +327,11 @@ def simulated_deploy(
             if len(r_kwargs) >= 3:
                 ec2.create_route(**r_kwargs)
         id_map[res.address] = rtb_id
-        rt, rn = _split_addr(res.address)
-        state_resources.append(_state_resource(rt, rn, {"id": rtb_id, "vpc_id": str(vpc_id)}))
+        state_resources.append(
+            _state_resource_from_addr(
+                real_addr(res.address), {"id": rtb_id, "vpc_id": str(vpc_id)}
+            )
+        )
 
     # 4. Route table associations, DB subnet groups, Security group rules
     for res in by_type.get("aws_route_table_association", []):
@@ -309,10 +341,10 @@ def simulated_deploy(
             "AssociationId"
         ]
         id_map[res.address] = assoc_id
-        rt, rn = _split_addr(res.address)
         state_resources.append(
-            _state_resource(
-                rt, rn, {"id": assoc_id, "subnet_id": str(subnet_id), "route_table_id": str(rtb_id)}
+            _state_resource_from_addr(
+                real_addr(res.address),
+                {"id": assoc_id, "subnet_id": str(subnet_id), "route_table_id": str(rtb_id)},
             )
         )
 
@@ -326,8 +358,11 @@ def simulated_deploy(
         )
         id_map[res.address] = str(sg_name)
         name_map[res.address] = str(sg_name)
-        rt, rn = _split_addr(res.address)
-        state_resources.append(_state_resource(rt, rn, {"id": str(sg_name), "name": str(sg_name)}))
+        state_resources.append(
+            _state_resource_from_addr(
+                real_addr(res.address), {"id": str(sg_name), "name": str(sg_name)}
+            )
+        )
 
     for res in by_type.get("aws_security_group_rule", []):
         rule_type = str(_attr(res, "type", id_map, name_map, "ingress")).lower()
@@ -352,11 +387,10 @@ def simulated_deploy(
         if created_rules:
             sgr_id = str(created_rules[0].get("SecurityGroupRuleId", ""))
         id_map[res.address] = sgr_id
-        rt, rn = _split_addr(res.address)
+        _, rn = _split_addr(res.address)
         state_resources.append(
-            _state_resource(
-                rt,
-                rn,
+            _state_resource_from_addr(
+                real_addr(res.address),
                 {
                     "id": f"sgrule-{rn}",
                     "security_group_rule_id": sgr_id,
@@ -384,8 +418,7 @@ def simulated_deploy(
             kwargs["SecurityGroupIds"] = [str(s) for s in sg_ids]
         inst_id = ec2.run_instances(**kwargs)["Instances"][0]["InstanceId"]
         id_map[res.address] = inst_id
-        rt, rn = _split_addr(res.address)
-        state_resources.append(_state_resource(rt, rn, {"id": inst_id}))
+        state_resources.append(_state_resource_from_addr(real_addr(res.address), {"id": inst_id}))
 
     for res in by_type.get("aws_db_instance", []):
         identifier = _attr(res, "identifier", id_map, name_map) or res.address.split(".", 1)[1]
@@ -413,8 +446,9 @@ def simulated_deploy(
             kwargs["Port"] = int(port)
         rds.create_db_instance(**kwargs)
         id_map[res.address] = str(identifier)
-        rt, rn = _split_addr(res.address)
-        state_resources.append(_state_resource(rt, rn, {"id": str(identifier)}))
+        state_resources.append(
+            _state_resource_from_addr(real_addr(res.address), {"id": str(identifier)})
+        )
 
     state_doc = {
         "version": 4,
@@ -432,10 +466,11 @@ def simulated_deploy(
     state_path = state_dir / "terraform.tfstate"
     state_path.write_text(json.dumps(state_doc, indent=2) + "\n", encoding="utf-8")
 
+    real_id_map = {real_addr(k): v for k, v in id_map.items()}
     return SimulatedDeployResult(
         session=session,
         state_path=state_path,
         region=region,
-        resource_ids=id_map,
+        resource_ids=real_id_map,
         inline_rule_groups={},
     )

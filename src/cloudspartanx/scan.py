@@ -18,6 +18,7 @@ from core.terraform_model.hcl.ast import Block
 from core.terraform_model.normalization import normalize_directory
 from core.terraform_model.security_rules import ORIGIN_INLINE, index_rules
 
+from cloudspartanx.expand import expand_folder
 from cloudspartanx.fake_aws import is_moto_active
 from cloudspartanx.state_map import StateMap
 
@@ -298,6 +299,12 @@ def scan_aws(session: boto3.Session) -> ScanResult:
 
 
 def _code_locations(code_dir: Path) -> dict[str, tuple[str, int]]:
+    expanded = expand_folder(code_dir)
+    if expanded.has_transforms:
+        return {
+            info.real_address: (info.rel_file, info.line)
+            for info in expanded.address_map.values()
+        }
     outcome = load_configuration(code_dir)
     if outcome.status != ParseStatus.OK or outcome.configuration is None:
         return {}
@@ -369,7 +376,8 @@ def match_findings(
     aws_rules_by_id = {
         str(r.get("SecurityGroupRuleId", "")): r for r in scan_result.inventory.security_group_rules
     }
-    norm = normalize_directory(code_dir, now=_NOW)
+    expanded = expand_folder(code_dir)
+    norm = normalize_directory(expanded.effective_dir, now=_NOW)
     rule_index = index_rules(norm.resources) if norm.resources is not None else {}
     warnings: list[str] = []
 

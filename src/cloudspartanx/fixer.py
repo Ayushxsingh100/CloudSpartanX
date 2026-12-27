@@ -169,13 +169,23 @@ def check_ssh_extra_guard(
     - an egress rule is added or changed;
     - any rule's target group or source is unknown/indeterminate/unsupported.
     """
-    norm = normalize_directory(Path(folder), now=_NOW)
+    from cloudspartanx.expand import expand_folder
+
+    cand_exp = expand_folder(Path(folder))
+    norm = normalize_directory(cand_exp.effective_dir, now=_NOW)
     if norm.resources is None:
         return False, ["cannot parse candidate Terraform folder for SSH extra guard"]
 
+    plain_sg = sg_address
+    if cand_exp.has_transforms and sg_address not in {r.address for r in norm.resources}:
+        plain_sg = next(
+            (p for p, info in cand_exp.address_map.items() if info.real_address == sg_address),
+            sg_address,
+        )
+
     index = index_rules(norm.resources)
     violations: list[str] = []
-    group_rules = index.get(sg_address)
+    group_rules = index.get(plain_sg)
     if group_rules is None:
         return False, [f"security group {sg_address} not found in candidate folder"]
 
@@ -209,7 +219,8 @@ def check_ssh_extra_guard(
     if old_dir is None:
         return not violations, violations
 
-    old_norm = normalize_directory(Path(old_dir), now=_NOW)
+    old_exp = expand_folder(Path(old_dir))
+    old_norm = normalize_directory(old_exp.effective_dir, now=_NOW)
     if old_norm.resources is None:
         return False, ["cannot parse old Terraform folder for extra guard"]
 
@@ -240,10 +251,10 @@ def check_ssh_extra_guard(
         for rule in grp.ingress:
             if _rule_sig(rule) in old_ingress:
                 continue
-            if target_sg != sg_address:
+            if target_sg != plain_sg:
                 violations.append(
-                    f"{rule.source_address}: adds/changes ingress rule on {target_sg} "
-                    f"(only {sg_address} may be narrowed)"
+                    f"{cand_exp.real_address(rule.source_address)}: adds/changes ingress rule on "
+                    f"{cand_exp.real_address(target_sg)} (only {sg_address} may be narrowed)"
                 )
             elif not _is_private_ssh_22_only(rule):
                 violations.append(
@@ -301,6 +312,51 @@ def compute_allowed_scope(resources: tuple[Resource, ...], sg_address: str) -> A
 
 def _scripted_demo_replies(sg_address: str = "aws_security_group.app") -> list[ProviderReply]:
     """Default scripted replies: Try 1 breaks DB egress (blocked); Try 2 deletes SSH only (pass)."""
+    if sg_address == "aws_security_group.sec__app":
+        bad_patch = {
+            "schema_version": RESPONSE_SCHEMA_VERSION,
+            "status": RepairStatus.PATCH.value,
+            "summary": "Remove public SSH rule and app egress rule",
+            "patch": (
+                'resource "aws_security_group" "sec__app" {\n'
+                '  name        = "app"\n'
+                '  description = "Application security group"\n'
+                "  vpc_id      = local.sec__var_vpc_id\n"
+                "  ingress     = []\n"
+                "  egress      = []\n"
+                "}\n"
+            ),
+            "changed_addresses": [
+                "aws_security_group.sec__app",
+                "aws_security_group_rule.sec__app_ssh_public",
+                "aws_security_group_rule.sec__app_egress_all",
+            ],
+            "assumptions": ["Deleting both rules closes SSH"],
+            "rationale": f"Modifies {sg_address} rules",
+        }
+        good_patch = {
+            "schema_version": RESPONSE_SCHEMA_VERSION,
+            "status": RepairStatus.PATCH.value,
+            "summary": "Remove only the public SSH ingress rule",
+            "patch": (
+                'resource "aws_security_group" "sec__app" {\n'
+                '  name        = "app"\n'
+                '  description = "Application security group"\n'
+                "  vpc_id      = local.sec__var_vpc_id\n"
+                "  ingress     = []\n"
+                "}\n"
+            ),
+            "changed_addresses": [
+                "aws_security_group.sec__app",
+                "aws_security_group_rule.sec__app_ssh_public",
+            ],
+            "assumptions": ["Removing app_ssh_public keeps app-to-db traffic intact"],
+            "rationale": "Deletes only the open SSH rule",
+        }
+        return [
+            ProviderReply(text=json.dumps(bad_patch), latency_ms=1.0),
+            ProviderReply(text=json.dumps(good_patch), latency_ms=1.0),
+        ]
     bad_patch = {
         "schema_version": RESPONSE_SCHEMA_VERSION,
         "status": RepairStatus.PATCH.value,
@@ -453,6 +509,27 @@ def run_fix_loop(
 ) -> FixResult:
     """Run at most max_tries (default 3) propose -> validate -> check -> extra guard attempts."""
     code_path = Path(code_dir)
+    from cloudspartanx.expand import expand_folder
+
+    # Step 6c: if finding lives in a downloaded module, hand to a person with 0 model calls
+    exp_check = expand_folder(code_path)
+    if exp_check.has_transforms:
+        info = exp_check.address_map.get(matched_address) or next(
+            (i for i in exp_check.address_map.values() if i.real_address == matched_address),
+            None,
+        )
+        if info is not None and info.is_downloaded:
+            msg = "the fix belongs in the module call or in the module's own repository"
+            return FixResult(
+                outcome=NOT_CHECKED,
+                model=model_spec,
+                model_notice="",
+                target_sg_address=matched_address,
+                allowed_scope=(),
+                tries=[],
+                reasons=[msg],
+            )
+
     if provider is None:
         provider, provider_name, model_name, notice = make_provider(
             model_spec, scripted_replies=scripted_replies

@@ -190,7 +190,9 @@ def _cmd_demo(args: argparse.Namespace) -> int:
 
         mirror = Path(args.mirror) if args.mirror else None
         hist = Path(args.history) if args.history else DEFAULT_HISTORY_PATH
-        result = run_demo(mirror_dir=mirror, history_path=hist)
+        result = run_demo(
+            modules=bool(args.modules), mirror_dir=mirror, history_path=hist
+        )
         for line in result.output_lines:
             print(line)
         return 0 if result.verify_result.trusted else 1
@@ -255,7 +257,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_ver.add_argument("--state", help="Optional path to a Terraform state file")
     p_ver.set_defaults(func=_cmd_verify)
 
-    p_demo = sub.add_parser("demo", help="Run the full Phase 1 loop on a copy of demo/terraform")
+    p_demo = sub.add_parser("demo", help="Run the full loop on a copy of demo/terraform")
+    p_demo.add_argument(
+        "--modules", action="store_true", help="Run on demo/terraform-modules (Phase 2)"
+    )
     p_demo.add_argument("--mirror", help="Path to hashicorp/aws 6.53.0 provider mirror")
     p_demo.add_argument("--history", help="Path to history.jsonl")
     p_demo.set_defaults(func=_cmd_demo)

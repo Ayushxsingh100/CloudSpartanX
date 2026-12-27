@@ -330,3 +330,192 @@ def test_downloaded_module_with_and_without_modules_json(tmp_path: Path) -> None
     r_missing = check_folders(missing, missing)
     assert r_missing.outcome == NOT_CHECKED, r_missing.format_plain()
     assert "terraform get" in r_missing.format_plain()
+
+
+def test_module_demo_ends_trusted_and_changes_only_module_file(tmp_path: Path) -> None:
+    from llm.validation.patch import TerraformCheck
+
+    from cloudspartanx.demo import run_demo
+
+    def stub_tf(_dir: Path) -> TerraformCheck:
+        return TerraformCheck(ok=True, versions={"terraform": "stub"}, error="")
+
+    result = run_demo(
+        modules=True,
+        terraform_validate=stub_tf,
+        history_path=tmp_path / "history.jsonl",
+    )
+    assert result.fix_result.outcome == PASS
+    assert result.verify_result.trusted is True
+    assert result.changed_files == ("modules/sec/main.tf",), result.changed_files
+
+
+def test_shared_module_edit_checked_in_both_instances(tmp_path: Path) -> None:
+    from cloudspartanx.expand import expand_folder
+    from cloudspartanx.writeback import apply_patch_to_source
+
+    def make_shared(root: Path, *, second_has_db: bool) -> Path:
+        mod = root / "modules" / "sec"
+        mod.mkdir(parents=True, exist_ok=True)
+        (mod / "main.tf").write_text(
+            'variable "vpc_id" {\n  type = string\n}\n'
+            'variable "open_ssh" {\n  type    = bool\n  default = true\n}\n'
+            'resource "aws_security_group" "sg" {\n'
+            '  name   = "shared"\n'
+            "  vpc_id = var.vpc_id\n"
+            "}\n"
+            'resource "aws_security_group_rule" "ssh" {\n'
+            '  type              = "ingress"\n'
+            '  protocol          = "tcp"\n'
+            "  from_port         = 22\n"
+            "  to_port           = 22\n"
+            '  cidr_blocks       = ["0.0.0.0/0"]\n'
+            "  security_group_id = aws_security_group.sg.id\n"
+            "}\n"
+            'resource "aws_security_group_rule" "egress" {\n'
+            '  type              = "egress"\n'
+            '  protocol          = "-1"\n'
+            "  from_port         = 0\n"
+            "  to_port           = 0\n"
+            '  cidr_blocks       = ["0.0.0.0/0"]\n'
+            "  security_group_id = aws_security_group.sg.id\n"
+            "}\n"
+            'output "sg_id" {\n  value = aws_security_group.sg.id\n}\n',
+            encoding="utf-8",
+        )
+        db_section = ""
+        if second_has_db:
+            db_section = (
+                'resource "aws_subnet" "db_a" {\n'
+                "  vpc_id = aws_vpc.main.id\n"
+                '  cidr_block = "10.0.2.0/24"\n'
+                '  availability_zone = "us-east-1a"\n'
+                "}\n"
+                'resource "aws_subnet" "db_b" {\n'
+                "  vpc_id = aws_vpc.main.id\n"
+                '  cidr_block = "10.0.3.0/24"\n'
+                '  availability_zone = "us-east-1b"\n'
+                "}\n"
+                'resource "aws_db_subnet_group" "db" {\n'
+                '  name = "db"\n'
+                "  subnet_ids = [aws_subnet.db_a.id, aws_subnet.db_b.id]\n"
+                "}\n"
+                'resource "aws_security_group" "db" {\n'
+                '  name = "db"\n'
+                "  vpc_id = aws_vpc.main.id\n"
+                "  egress = []\n"
+                "}\n"
+                'resource "aws_security_group_rule" "db_in" {\n'
+                '  type = "ingress"\n'
+                '  protocol = "tcp"\n'
+                "  from_port = 5432\n"
+                "  to_port = 5432\n"
+                "  source_security_group_id = module.second.sg_id\n"
+                "  security_group_id = aws_security_group.db.id\n"
+                "}\n"
+                'resource "aws_instance" "second_app" {\n'
+                '  ami = "ami-0123456789abcdef0"\n'
+                '  instance_type = "t3.micro"\n'
+                "  subnet_id = aws_subnet.app.id\n"
+                "  vpc_security_group_ids = [module.second.sg_id]\n"
+                "}\n"
+                'resource "aws_db_instance" "db" {\n'
+                '  identifier = "shared-db"\n'
+                '  engine = "postgres"\n'
+                '  instance_class = "db.t3.micro"\n'
+                "  allocated_storage = 20\n"
+                '  username = "dbadmin"\n'
+                "  manage_master_user_password = true\n"
+                "  db_subnet_group_name = aws_db_subnet_group.db.name\n"
+                "  vpc_security_group_ids = [aws_security_group.db.id]\n"
+                "  publicly_accessible = false\n"
+                "  skip_final_snapshot = true\n"
+                "}\n"
+            )
+        (root / "main.tf").write_text(
+            'resource "aws_vpc" "main" {\n  cidr_block = "10.0.0.0/16"\n}\n'
+            'resource "aws_subnet" "app" {\n'
+            "  vpc_id = aws_vpc.main.id\n"
+            '  cidr_block = "10.0.1.0/24"\n'
+            '  availability_zone = "us-east-1a"\n'
+            "}\n"
+            'module "first" {\n  source = "./modules/sec"\n  vpc_id = aws_vpc.main.id\n}\n'
+            'module "second" {\n  source = "./modules/sec"\n  vpc_id = aws_vpc.main.id\n}\n'
+            + db_section,
+            encoding="utf-8",
+        )
+        return root
+
+    src = make_shared(tmp_path / "src", second_has_db=True)
+    exp = expand_folder(src, out_dir=tmp_path / "exp")
+    bad_patch = (
+        'resource "aws_security_group" "first__sg" {\n'
+        '  name    = "shared"\n'
+        "  vpc_id  = local.first__var_vpc_id\n"
+        "  ingress = []\n"
+        "  egress  = []\n"
+        "}\n"
+    )
+    wb = apply_patch_to_source(
+        src,
+        tmp_path / "patched",
+        exp,
+        bad_patch,
+        [
+            "aws_security_group.first__sg",
+            "aws_security_group_rule.first__ssh",
+            "aws_security_group_rule.first__egress",
+        ],
+    )
+    assert wb.affected_instances == 2
+    report = check_folders(src, wb.dst_dir)
+    assert report.outcome == BLOCK, report.format_plain()
+    assert "INV-FUNC-001" in report.format_plain()
+
+
+def test_downloaded_module_finding_goes_to_person_with_zero_model_calls(tmp_path: Path) -> None:
+    import json
+
+    from llm.adapter.fake import FakeProvider
+
+    from cloudspartanx.fixer import run_fix_loop
+
+    mod_src = _build_modular_topology(tmp_path / "mod_src", ssh_cidr="0.0.0.0/0")
+    root = tmp_path / "proj"
+    dl_dir = root / ".terraform" / "modules" / "sec"
+    dl_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(mod_src / "modules" / "sec" / "main.tf", dl_dir / "main.tf")
+    root_text = (mod_src / "main.tf").read_text(encoding="utf-8").replace(
+        'source = "./modules/sec"',
+        'source  = "registry.terraform.io/example/sec/aws"\n  version = "1.0.0"',
+    )
+    (root / "main.tf").write_text(root_text, encoding="utf-8")
+    shutil.copyfile(mod_src / "versions.tf", root / "versions.tf")
+    (root / ".terraform" / "modules" / "modules.json").write_text(
+        json.dumps(
+            {
+                "Modules": [
+                    {"Key": "", "Source": "", "Dir": "."},
+                    {
+                        "Key": "sec",
+                        "Source": "registry.terraform.io/example/sec/aws",
+                        "Version": "1.0.0",
+                        "Dir": ".terraform/modules/sec",
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    provider = FakeProvider([])
+    result = run_fix_loop(
+        root,
+        "module.sec.aws_security_group_rule.app_ssh_public",
+        model_spec="scripted",
+        provider=provider,
+        terraform_validate=lambda _d: None,  # type: ignore[arg-type,return-value]
+    )
+    assert result.outcome == NOT_CHECKED
+    assert len(provider.calls) == 0
+    assert "module call" in result.reasons[0]

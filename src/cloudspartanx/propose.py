@@ -132,17 +132,19 @@ def _normalized_folder_hash(folder: Path) -> str:
 
 
 def _changed_tf_files(old_dir: Path, new_dir: Path) -> tuple[list[str], list[str]]:
-    """Return (added_or_modified_rel_paths, deleted_rel_paths) for top-level config files."""
-    old_files = {
-        p.name: p.read_bytes()
-        for p in sorted(old_dir.iterdir())
-        if p.is_file() and (p.name.endswith(".tf") or p.name == ".terraform.lock.hcl")
-    }
-    new_files = {
-        p.name: p.read_bytes()
-        for p in sorted(new_dir.iterdir())
-        if p.is_file() and (p.name.endswith(".tf") or p.name == ".terraform.lock.hcl")
-    }
+    """Return (added_or_modified_rel_paths, deleted_rel_paths) including local module folders."""
+
+    def _collect(root: Path) -> dict[str, bytes]:
+        files: dict[str, bytes] = {}
+        for p in sorted(root.rglob("*")):
+            if not p.is_file() or ".terraform" in p.parts:
+                continue
+            if p.name.endswith(".tf") or p.name == ".terraform.lock.hcl":
+                files[p.relative_to(root).as_posix()] = p.read_bytes()
+        return files
+
+    old_files = _collect(old_dir)
+    new_files = _collect(new_dir)
     modified = [name for name in sorted(new_files) if old_files.get(name) != new_files[name]]
     deleted = [name for name in sorted(old_files) if name not in new_files]
     return modified, deleted
@@ -236,7 +238,9 @@ def propose_fix(
                 if not modified and not deleted:
                     raise ProposalRefusedError("fix contains no changed Terraform files")
                 for name in modified:
-                    shutil.copyfile(new_path / name, dest / name)
+                    dst_file = dest / name
+                    dst_file.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(new_path / name, dst_file)
                 for name in deleted:
                     target_file = dest / name
                     if target_file.exists():
