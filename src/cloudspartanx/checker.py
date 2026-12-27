@@ -48,6 +48,8 @@ from core.terraform_model.normalize import (
 from core.terraform_model.security_rules import _FIELDS as SG_RULE_FIELDS
 from core.terraform_model.security_rules import CanonicalSecurityRule, index_rules
 
+from cloudspartanx.expand import ExpandedFolder, expand_folder
+
 PASS: Final = "PASS"
 BLOCK: Final = "BLOCK"
 NOT_CHECKED: Final = "NOT_CHECKED"
@@ -773,27 +775,114 @@ def _attach_locations(
     return updated
 
 
+def _collect_expand_not_checked(old_exp: ExpandedFolder, new_exp: ExpandedFolder) -> list[str]:
+    items: list[str] = []
+    for mod, reason in sorted(old_exp.opaque.items()):
+        items.append(f"module {mod}, because {reason}")
+    for mod, reason in sorted(new_exp.opaque.items()):
+        msg = f"module {mod}, because {reason}"
+        if msg not in items:
+            items.append(msg)
+    for key in sorted(set(old_exp.notes) | set(new_exp.notes)):
+        if old_exp.notes.get(key) != new_exp.notes.get(key):
+            items.append(f"changed unjudged module block or argument: {key}")
+    for rel in sorted(set(old_exp.extra_files) | set(new_exp.extra_files)):
+        if old_exp.extra_files.get(rel) != new_exp.extra_files.get(rel):
+            items.append(f"changed file in module not judged: {rel}")
+    for arg in sorted(set(old_exp.unsupported_rule_args) | set(new_exp.unsupported_rule_args)):
+        items.append(f"unsupported argument on newer security group rule: {arg}")
+    return items
+
+
+def _translate_report(
+    report: CheckReport, old_exp: ExpandedFolder, new_exp: ExpandedFolder
+) -> None:
+    """Replace all plain expanded addresses and locations with real addresses/files/lines."""
+    if not old_exp.has_transforms and not new_exp.has_transforms:
+        return
+
+    merged = {**new_exp.address_map, **old_exp.address_map}
+
+    def tr_addr(addr: str) -> str:
+        if addr in merged:
+            return merged[addr].real_address
+        base = addr.split("[", 1)[0]
+        if base in merged:
+            return merged[base].real_address + addr[len(base) :]
+        return addr
+
+    def tr_text(text: str) -> str:
+        if not text:
+            return text
+        out = text
+        for plain in sorted(merged, key=len, reverse=True):
+            if plain.startswith("local."):
+                continue
+            real = merged[plain].real_address
+            if plain != real and plain in out:
+                out = out.replace(plain, real)
+        return out
+
+    translated_rules: list[RuleOutcome] = []
+    for r in report.rules:
+        info = merged.get(r.resource) or merged.get(r.resource.split("[", 1)[0])
+        new_file = info.rel_file if info is not None else r.file
+        new_line = info.line if info is not None else r.line
+        translated_rules.append(
+            RuleOutcome(
+                invariant_id=r.invariant_id,
+                pair=tr_text(r.pair),
+                outcome=r.outcome,
+                old_status=r.old_status,
+                reason=tr_text(r.reason),
+                resource=tr_addr(r.resource) if r.resource else "",
+                file=new_file,
+                line=new_line,
+            )
+        )
+    report.rules = translated_rules
+    report.not_checked = [tr_text(item) for item in report.not_checked]
+    report.reasons = [tr_text(item) for item in report.reasons]
+
+
 def check_folders(old_dir: Path, new_dir: Path) -> CheckReport:
     """Compare old_dir and new_dir and return a CheckReport (PASS, BLOCK, or NOT_CHECKED)."""
-    old_path = Path(old_dir)
-    new_path = Path(new_dir)
+    old_raw = Path(old_dir)
+    new_raw = Path(new_dir)
     report = CheckReport(
         outcome=NOT_CHECKED,
-        old_dir=str(old_path),
-        new_dir=str(new_path),
-        old_hash=folder_hash(old_path),
-        new_hash=folder_hash(new_path),
+        old_dir=str(old_raw),
+        new_dir=str(new_raw),
+        old_hash=folder_hash(old_raw),
+        new_hash=folder_hash(new_raw),
     )
 
-    if not old_path.is_dir():
-        report.not_checked.append(f"old folder does not exist: {old_path}")
+    if not old_raw.is_dir():
+        report.not_checked.append(f"old folder does not exist: {old_raw}")
         report.reasons.append("old folder could not be read")
         return report
-    if not new_path.is_dir():
-        report.not_checked.append(f"new folder does not exist: {new_path}")
+    if not new_raw.is_dir():
+        report.not_checked.append(f"new folder does not exist: {new_raw}")
         report.reasons.append("new folder could not be read")
         return report
 
+    with tempfile.TemporaryDirectory(prefix="cloudspartanx-exp-") as exp_tmp:
+        exp_root = Path(exp_tmp)
+        old_exp = expand_folder(old_raw, out_dir=exp_root / "old")
+        new_exp = expand_folder(new_raw, out_dir=exp_root / "new")
+        old_path = old_exp.effective_dir
+        new_path = new_exp.effective_dir
+
+        if old_exp.has_transforms or new_exp.has_transforms:
+            report.not_checked.extend(_collect_expand_not_checked(old_exp, new_exp))
+
+        _check_effective_folders(old_path, new_path, report)
+        _translate_report(report, old_exp, new_exp)
+
+    return report
+
+
+def _check_effective_folders(old_path: Path, new_path: Path, report: CheckReport) -> None:
     unjudged, touched_network = _diff_unjudged(old_path, new_path)
     report.not_checked.extend(unjudged)
 
@@ -909,8 +998,6 @@ def check_folders(old_dir: Path, new_dir: Path) -> CheckReport:
     else:
         report.outcome = PASS
         report.reasons.append("all required rules passed and nothing was left unjudged")
-
-    return report
 
 
 def write_report_json(report: CheckReport, path: Path) -> None:

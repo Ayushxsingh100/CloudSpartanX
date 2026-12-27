@@ -1,0 +1,283 @@
+"""Step 6a tests: local module expansion (5 cases)."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+from cloudspartanx.checker import BLOCK, NOT_CHECKED, PASS, check_folders
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+CANONICAL = REPO_ROOT / "engine" / "fixtures" / "canonical_regression"
+
+
+def _build_modular_topology(
+    root: Path,
+    *,
+    ssh_cidr: str | None = "0.0.0.0/0",
+    include_egress: bool = True,
+    include_db_rule: bool = True,
+    module_meta: str = "",
+    ssh_via_var: bool = False,
+    ssh_var_value: str = "10.0.0.0/8",
+    use_for_each: bool = False,
+    extra_root_tf: str = "",
+) -> Path:
+    mod_dir = root / "modules" / "sec"
+    mod_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(CANONICAL / "baseline" / "versions.tf", root / "versions.tf")
+
+    ssh_block = ""
+    if ssh_cidr is not None or ssh_via_var:
+        cidr_expr = "var.ssh_cidr" if ssh_via_var else f'"{ssh_cidr}"'
+        ssh_block = f"""
+resource "aws_security_group_rule" "app_ssh_public" {{
+  type              = "ingress"
+  protocol          = "tcp"
+  from_port         = 22
+  to_port           = 22
+  cidr_blocks       = [{cidr_expr}]
+  security_group_id = aws_security_group.app.id
+}}
+"""
+    egress_block = ""
+    if include_egress:
+        egress_block = """
+resource "aws_security_group_rule" "app_egress_all" {
+  type              = "egress"
+  protocol          = "-1"
+  from_port         = 0
+  to_port           = 0
+  cidr_blocks       = ["0.0.0.0/0"]
+  security_group_id = aws_security_group.app.id
+}
+"""
+    db_rule_block = ""
+    if include_db_rule:
+        db_rule_block = """
+resource "aws_security_group_rule" "app_to_db_5432" {
+  type                     = "ingress"
+  protocol                 = "tcp"
+  from_port                = 5432
+  to_port                  = 5432
+  source_security_group_id = aws_security_group.app.id
+  security_group_id        = aws_security_group.db.id
+}
+"""
+    app_ingress_empty = "  ingress     = []\n" if (ssh_cidr is None and not ssh_via_var) else ""
+    app_egress_empty = "  egress      = []\n" if not include_egress else ""
+    db_ingress_empty = "  ingress     = []\n" if not include_db_rule else ""
+    var_decl = (
+        '\nvariable "ssh_cidr" {\n  type = string\n}\n' if ssh_via_var else ""
+    )
+
+    (mod_dir / "main.tf").write_text(
+        f"""
+variable "vpc_id" {{
+  type = string
+}}
+{var_decl}
+resource "aws_security_group" "app" {{
+  name        = "app"
+  description = "Application security group"
+  vpc_id      = var.vpc_id
+{app_ingress_empty}{app_egress_empty}}}
+
+resource "aws_security_group" "db" {{
+  name        = "db"
+  description = "Database security group"
+  vpc_id      = var.vpc_id
+{db_ingress_empty}  egress      = []
+}}
+{ssh_block}{egress_block}{db_rule_block}
+output "app_sg_id" {{
+  value = aws_security_group.app.id
+}}
+
+output "db_sg_id" {{
+  value = aws_security_group.db.id
+}}
+""",
+        encoding="utf-8",
+    )
+
+    var_arg = f'  ssh_cidr = "{ssh_var_value}"\n' if ssh_via_var else ""
+    if use_for_each:
+        mod_ref_app = 'module.sec["main"].app_sg_id'
+        mod_ref_db = 'module.sec["main"].db_sg_id'
+        meta = '  for_each = toset(["main"])\n' + module_meta
+    else:
+        mod_ref_app = "module.sec.app_sg_id"
+        mod_ref_db = "module.sec.db_sg_id"
+        meta = module_meta
+
+    (root / "main.tf").write_text(
+        f"""
+resource "aws_vpc" "main" {{
+  cidr_block           = "10.0.0.0/16"
+  enable_dns_support   = true
+  enable_dns_hostnames = true
+}}
+
+resource "aws_subnet" "app" {{
+  vpc_id                  = aws_vpc.main.id
+  cidr_block              = "10.0.1.0/24"
+  availability_zone       = "us-east-1a"
+  map_public_ip_on_launch = false
+}}
+
+resource "aws_subnet" "db_a" {{
+  vpc_id            = aws_vpc.main.id
+  cidr_block        = "10.0.2.0/24"
+  availability_zone = "us-east-1a"
+}}
+
+resource "aws_subnet" "db_b" {{
+  vpc_id            = aws_vpc.main.id
+  cidr_block        = "10.0.3.0/24"
+  availability_zone = "us-east-1b"
+}}
+
+resource "aws_internet_gateway" "igw" {{
+  vpc_id = aws_vpc.main.id
+}}
+
+resource "aws_route_table" "public" {{
+  vpc_id = aws_vpc.main.id
+
+  route {{
+    cidr_block = "0.0.0.0/0"
+    gateway_id = aws_internet_gateway.igw.id
+  }}
+}}
+
+resource "aws_route_table_association" "app" {{
+  subnet_id      = aws_subnet.app.id
+  route_table_id = aws_route_table.public.id
+}}
+
+module "sec" {{
+  source = "./modules/sec"
+{meta}  vpc_id = aws_vpc.main.id
+{var_arg}}}
+
+resource "aws_instance" "app" {{
+  ami                         = "ami-0123456789abcdef0"
+  instance_type               = "t3.micro"
+  subnet_id                   = aws_subnet.app.id
+  vpc_security_group_ids      = [{mod_ref_app}]
+  associate_public_ip_address = true
+}}
+
+resource "aws_db_subnet_group" "db" {{
+  name       = "db"
+  subnet_ids = [aws_subnet.db_a.id, aws_subnet.db_b.id]
+}}
+
+resource "aws_db_instance" "database" {{
+  identifier                  = "dail-canonical-db"
+  engine                      = "postgres"
+  instance_class              = "db.t3.micro"
+  allocated_storage           = 20
+  username                    = "dbadmin"
+  manage_master_user_password = true
+  db_subnet_group_name        = aws_db_subnet_group.db.name
+  vpc_security_group_ids      = [{mod_ref_db}]
+  publicly_accessible         = false
+  skip_final_snapshot         = true
+}}
+{extra_root_tf}
+""",
+        encoding="utf-8",
+    )
+    return root
+
+
+def test_local_module_good_fix_passes_and_bad_fix_blocks(tmp_path: Path) -> None:
+    old = _build_modular_topology(tmp_path / "old", ssh_cidr="0.0.0.0/0")
+    good = _build_modular_topology(tmp_path / "good", ssh_cidr=None)
+    bad = _build_modular_topology(tmp_path / "bad", ssh_cidr=None, include_db_rule=False)
+
+    r_good = check_folders(old, good)
+    assert r_good.outcome == PASS, r_good.format_plain()
+
+    r_bad = check_folders(old, bad)
+    assert r_bad.outcome == BLOCK, r_bad.format_plain()
+    plain = r_bad.format_plain()
+    assert "INV-FUNC-001" in plain
+    assert "sec__" not in plain
+
+
+def test_ssh_range_from_module_input_private_to_public_blocks(tmp_path: Path) -> None:
+    old = _build_modular_topology(
+        tmp_path / "old", ssh_via_var=True, ssh_var_value="10.0.0.0/8"
+    )
+    new = _build_modular_topology(
+        tmp_path / "new", ssh_via_var=True, ssh_var_value="0.0.0.0/0"
+    )
+    report = check_folders(old, new)
+    assert report.outcome == BLOCK, report.format_plain()
+    assert "sec__" not in report.format_plain()
+
+
+def test_for_each_module_bad_change_blocks(tmp_path: Path) -> None:
+    old = _build_modular_topology(tmp_path / "old", ssh_cidr="0.0.0.0/0", use_for_each=True)
+    bad = _build_modular_topology(
+        tmp_path / "bad", ssh_cidr=None, include_db_rule=False, use_for_each=True
+    )
+    report = check_folders(old, bad)
+    assert report.outcome == BLOCK, report.format_plain()
+    assert "sec__" not in report.format_plain()
+
+
+def test_unknown_count_module_is_not_checked_and_still_blocks_root_ssh(tmp_path: Path) -> None:
+    extra_var = 'variable "n" {\n  type = number\n}\n'
+    unknown_mod = (
+        '\nmodule "extra" {\n'
+        '  source = "./modules/sec"\n'
+        "  count  = var.n\n"
+        "  vpc_id = aws_vpc.main.id\n"
+        "}\n"
+    )
+    old = _build_modular_topology(
+        tmp_path / "old", ssh_cidr=None, extra_root_tf=extra_var + unknown_mod
+    )
+    same = _build_modular_topology(
+        tmp_path / "same", ssh_cidr=None, extra_root_tf=extra_var + unknown_mod
+    )
+    r_nc = check_folders(old, same)
+    assert r_nc.outcome == NOT_CHECKED, r_nc.format_plain()
+    assert "module.extra" in r_nc.format_plain()
+
+    root_ssh = (
+        extra_var
+        + unknown_mod
+        + '\nresource "aws_security_group" "root_ssh_sg" {\n'
+        '  name   = "root_ssh_sg"\n'
+        "  vpc_id = aws_vpc.main.id\n"
+        "  ingress {\n"
+        '    protocol    = "tcp"\n'
+        "    from_port   = 22\n"
+        "    to_port     = 22\n"
+        '    cidr_blocks = ["0.0.0.0/0"]\n'
+        "  }\n"
+        "  egress = []\n"
+        "}\n"
+    )
+    with_ssh = _build_modular_topology(
+        tmp_path / "with_ssh", ssh_cidr=None, extra_root_tf=root_ssh
+    )
+    r_blk = check_folders(old, with_ssh)
+    assert r_blk.outcome == BLOCK, r_blk.format_plain()
+
+
+def test_changed_providers_argument_in_module_call_is_not_checked(tmp_path: Path) -> None:
+    old = _build_modular_topology(
+        tmp_path / "old", ssh_cidr=None, module_meta="  providers = { aws = aws }\n"
+    )
+    new = _build_modular_topology(
+        tmp_path / "new", ssh_cidr=None, module_meta="  providers = { aws = aws.west }\n"
+    )
+    report = check_folders(old, new)
+    assert report.outcome == NOT_CHECKED, report.format_plain()
+    assert "providers" in report.format_plain()

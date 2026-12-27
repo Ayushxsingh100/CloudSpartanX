@@ -10,7 +10,7 @@ dependencies = [
 
 [project.optional-dependencies]
 fake = [
-    "moto[ec2,rds]==5.2.7",
+    "moto[ec2,rds,s3,iam]==5.2.7",
 ]
 
 [project.scripts]
