@@ -366,7 +366,7 @@ def _attr_is_unknown(val: Any) -> bool:
     if isinstance(val, Mapping):
         if val.get("form") in ("UNKNOWN", "UNSUPPORTED"):
             return True
-        if "$unknown" in val or "$unsupported" in val:
+        if val.get("$dail") in ("unknown", "unsupported"):
             return True
         return any(_attr_is_unknown(v) for v in val.values())
     if isinstance(val, (list, tuple)):
@@ -396,10 +396,13 @@ def _diff_evaluated_resources(
         old_attrs = dict(old_r.attributes) if old_r else {}
         new_attrs = dict(new_r.attributes) if new_r else {}
         if old_r is not None and new_r is not None and old_attrs == new_attrs:
-            if changed_vars_locals and rtype not in SUPPORTED_TYPES:
-                # Unknown values inside unsupported resources may depend on changed vars/locals
+            if changed_vars_locals:
+                judged = _allowed_attrs_for(rtype) if rtype in SUPPORTED_TYPES else frozenset()
+                # Unknown values in unjudged attributes may depend on changed vars/locals
                 for attr_name, val in new_attrs.items():
-                    if attr_name != "tags" and _attr_is_unknown(val):
+                    if attr_name == "tags" or attr_name in judged:
+                        continue
+                    if _attr_is_unknown(val):
                         not_checked.append(
                             f"attribute may depend on changed variable/local: {addr}.{attr_name}"
                         )

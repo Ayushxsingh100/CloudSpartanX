@@ -192,3 +192,25 @@ def test_public_ssh_with_s3_change_and_no_connected_pair_blocks(tmp_path: Path) 
 
     report = check_folders(old, new)
     assert report.outcome == BLOCK, report.format_plain()
+
+
+def test_unknown_value_behind_changed_local_is_not_checked(tmp_path: Path) -> None:
+    """A change hidden behind a variable without a default must never be a Pass."""
+    folders = []
+    for name, expr in (("old", "var.enc"), ("new", "!var.enc")):
+        folder = tmp_path / name
+        shutil.copytree(PATCH_SAFE, folder)
+        main_tf = folder / "main.tf"
+        text = main_tf.read_text(encoding="utf-8")
+        anchor = "skip_final_snapshot         = true"
+        assert anchor in text
+        main_tf.write_text(
+            text.replace(anchor, anchor + "\n  storage_encrypted = local.enc"), encoding="utf-8"
+        )
+        (folder / "enc.tf").write_text(
+            'variable "enc" {\n  type = bool\n}\n\nlocals {\n  enc = ' + expr + "\n}\n",
+            encoding="utf-8",
+        )
+        folders.append(folder)
+    report = check_folders(folders[0], folders[1])
+    assert report.outcome == NOT_CHECKED, report.reasons
