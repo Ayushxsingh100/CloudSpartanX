@@ -67,9 +67,7 @@ def run_demo(
 
             say("\n3. Matching findings to Terraform code via state IDs only...")
             smap1 = load_state_map(deployed.state_path)
-            matched1, warnings1 = match_findings(
-                scan1, smap1, code_copy, inline_rule_groups=deployed.inline_rule_groups
-            )
+            matched1, warnings1 = match_findings(scan1, smap1, code_copy)
             say(format_scan_plain(matched1, warnings1))
             if not matched1 or not matched1[0].auto_fix_allowed:
                 raise RuntimeError("expected one matched finding eligible for auto-fix")

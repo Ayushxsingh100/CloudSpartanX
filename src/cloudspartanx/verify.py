@@ -72,6 +72,15 @@ def verify_fix(
             reasons=[f"second scan failed: {exc}"],
         )
 
+    # C2: the security group ID from state must actually exist in the scanned AWS inventory
+    if not any(sg.get("GroupId") == group_id for sg in scan.inventory.security_groups):
+        return VerifyResult(
+            trusted=False,
+            target_sg_address=target_sg_address,
+            group_id=group_id,
+            reasons=["the security group was not found in AWS"],
+        )
+
     remaining = [
         f
         for f in scan.findings

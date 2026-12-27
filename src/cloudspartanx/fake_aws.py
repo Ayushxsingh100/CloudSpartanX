@@ -41,68 +41,17 @@ class SimulatedDeployResult:
     inline_rule_groups: dict[str, str]
 
 
-def is_moto_active(session: boto3.Session | None = None) -> bool:
-    """Return True if moto is currently intercepting AWS requests in this process."""
+def is_moto_active(_session: boto3.Session | None = None) -> bool:
+    """Return True strictly when moto's MockAWS context manager is active in this process."""
     try:
-        from moto.core import models as moto_models
-    except ImportError:
+        from moto.core.models import MockAWS
+
+        nested = getattr(MockAWS, "_nested_count", None)
+        if not isinstance(nested, int):
+            return False
+        return nested > 0
+    except Exception:
         return False
-
-    try:
-        # Check moto's botocore mock event registry
-        from botocore.session import get_session
-
-        bc_session = session._session if session is not None else get_session()
-        emitter = bc_session.get_component("event_emitter")
-        # moto registers a handler whose module starts with "moto."
-        for event_name in ("before-send.*", "before-send.ec2.*", "before-send.ec2"):
-            handlers = emitter._lookup_cache.get(event_name) or []
-            if any("moto" in getattr(h, "__module__", "") or "moto" in repr(h) for h in handlers):
-                return True
-        # Also check moto's global mock_ec2/mock_aws backend tracker (moto v5)
-        if getattr(moto_models, "mock_aws_counter", 0) > 0:
-            return True
-    except Exception:
-        pass
-
-    try:
-        from moto.core.decorator import _MOCK_AWS_COUNT  # type: ignore[attr-defined]
-
-        if _MOCK_AWS_COUNT > 0:
-            return True
-    except Exception:
-        pass
-
-    # Fallback: check if moto's global patcher is active via botocore Stubber/Event
-    try:
-        from botocore.handlers import BUILTIN_HANDLERS
-
-        if any("moto" in repr(h) for h in BUILTIN_HANDLERS):
-            return True
-    except Exception:
-        pass
-
-    # Direct check against moto's mock_aws / BaseMockAWS active state
-    try:
-        from moto.backends import get_backend
-        from moto.core.base_backend import BackendDict
-
-        ec2_backend = get_backend("ec2")
-        if isinstance(ec2_backend, BackendDict):
-            # moto is installed; check if urllib3/botocore is currently patched
-            import botocore.awsrequest
-
-            send_fn = getattr(botocore.awsrequest.AWSHTTPConnection, "getresponse", None)
-            if send_fn is not None and "moto" in getattr(send_fn, "__module__", ""):
-                return True
-            import botocore.endpoint
-
-            if "moto" in getattr(botocore.endpoint.Endpoint._send, "__module__", ""):
-                return True
-    except Exception:
-        pass
-
-    return False
 
 
 def _unwrap_value(raw: Any) -> Any:
@@ -213,6 +162,9 @@ def simulated_deploy(
     region: str = _DEFAULT_REGION,
 ) -> SimulatedDeployResult:
     """Deploy a Terraform folder into an active moto session and write a v4 state file."""
+    if not is_moto_active(session):
+        raise FakeAwsError("simulated_deploy refused: moto mock_aws is not active")
+
     folder = Path(code_dir)
     norm = normalize_directory(folder, now=_NOW)
     if norm.resources is None:
@@ -485,5 +437,5 @@ def simulated_deploy(
         state_path=state_path,
         region=region,
         resource_ids=id_map,
-        inline_rule_groups=inline_rule_groups,
+        inline_rule_groups={},
     )

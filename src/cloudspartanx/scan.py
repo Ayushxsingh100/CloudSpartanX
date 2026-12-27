@@ -8,15 +8,20 @@ from __future__ import annotations
 
 import ipaddress
 from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
 import boto3
 from core.terraform_model.config import ParseStatus, load_configuration
 from core.terraform_model.hcl.ast import Block
+from core.terraform_model.normalization import normalize_directory
+from core.terraform_model.security_rules import ORIGIN_INLINE, index_rules
 
 from cloudspartanx.fake_aws import is_moto_active
 from cloudspartanx.state_map import StateMap
+
+_NOW: Final = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
 
 OPEN_CIDRS_V4: Final = frozenset({"0.0.0.0/0"})
 OPEN_CIDRS_V6: Final = frozenset({"::/0"})
@@ -42,6 +47,7 @@ class Inventory:
     security_groups: tuple[dict[str, Any], ...] = ()
     security_group_rules: tuple[dict[str, Any], ...] = ()
     db_instances: tuple[dict[str, Any], ...] = ()
+    db_subnet_groups: tuple[dict[str, Any], ...] = ()
 
     def all_aws_ids(self) -> set[str]:
         ids: set[str] = set()
@@ -54,6 +60,10 @@ class Inventory:
         for r in self.route_tables:
             if r.get("RouteTableId"):
                 ids.add(r["RouteTableId"])
+            for assoc in r.get("Associations") or []:
+                aid = assoc.get("RouteTableAssociationId")
+                if aid:
+                    ids.add(aid)
         for i in self.internet_gateways:
             if i.get("InternetGatewayId"):
                 ids.add(i["InternetGatewayId"])
@@ -69,6 +79,10 @@ class Inventory:
         for db in self.db_instances:
             if db.get("DBInstanceIdentifier"):
                 ids.add(db["DBInstanceIdentifier"])
+        for dbsg in self.db_subnet_groups:
+            name = dbsg.get("DBSubnetGroupName")
+            if name:
+                ids.add(name)
         return ids
 
 
@@ -128,7 +142,7 @@ def _rule_covers_tcp_22(rule: dict[str, Any]) -> bool:
     from_port = rule.get("FromPort")
     to_port = rule.get("ToPort")
     if from_port is None or to_port is None:
-        return False
+        return True  # C5: TCP rule without ports covers port 22 (fail closed)
     return int(from_port) <= 22 <= int(to_port)
 
 
@@ -227,6 +241,7 @@ def scan_aws(session: boto3.Session) -> ScanResult:
     sgs = _paginate(ec2, "describe_security_groups", "SecurityGroups")
     sg_rules = _paginate(ec2, "describe_security_group_rules", "SecurityGroupRules")
     dbs = _paginate(rds, "describe_db_instances", "DBInstances")
+    db_subnet_groups = _paginate(rds, "describe_db_subnet_groups", "DBSubnetGroups")
 
     inventory = Inventory(
         vpcs=tuple(vpcs),
@@ -237,6 +252,7 @@ def scan_aws(session: boto3.Session) -> ScanResult:
         security_groups=tuple(sgs),
         security_group_rules=tuple(sg_rules),
         db_instances=tuple(dbs),
+        db_subnet_groups=tuple(db_subnet_groups),
     )
 
     instances_by_sg: dict[str, list[str]] = {}
@@ -294,19 +310,61 @@ def _code_locations(code_dir: Path) -> dict[str, tuple[str, int]]:
     return locs
 
 
+def _aws_rule_matches_inline(
+    aws_rule: dict[str, Any],
+    tf_rule: Any,
+    state_map: StateMap,
+) -> bool:
+    """C3: exact match of protocol, ports, and source between AWS rule and inline TF rule."""
+    if not tf_rule.determinate or tf_rule.unsupported:
+        return False
+    aws_proto = str(aws_rule.get("IpProtocol", "")).lower()
+    norm_proto = {"-1": "ALL", "all": "ALL", "6": "TCP", "tcp": "TCP", "17": "UDP", "udp": "UDP"}.get(
+        aws_proto, aws_proto.upper()
+    )
+    if tf_rule.protocol != norm_proto:
+        return False
+    if norm_proto != "ALL":
+        if aws_rule.get("FromPort") != tf_rule.from_port or aws_rule.get("ToPort") != tf_rule.to_port:
+            return False
+    cidr_v4 = aws_rule.get("CidrIpv4")
+    cidr_v6 = aws_rule.get("CidrIpv6")
+    ref_sg = (aws_rule.get("ReferencedGroupInfo") or {}).get("GroupId")
+    if cidr_v4:
+        return str(cidr_v4) in tf_rule.ipv4_sources
+    if cidr_v6:
+        return str(cidr_v6) in tf_rule.ipv6_sources
+    if ref_sg:
+        for sg_addr in tf_rule.source_security_groups:
+            entry = state_map.by_address.get(sg_addr)
+            if entry is not None and entry.aws_id == ref_sg:
+                return True
+        return False
+    return False
+
+
 def match_findings(
     scan_result: ScanResult,
     state_map: StateMap,
     code_dir: Path,
     *,
-    inline_rule_groups: dict[str, str] | None = None,
+    inline_rule_groups: dict[str, str] | None = None,  # ignored (kept only for legacy call sites)
 ) -> tuple[list[MatchedFinding], list[str]]:
     """Match scan findings to Terraform code strictly by AWS resource ID.
 
+    For rules whose ID is not in the state file, match inline ingress rules strictly by
+    comparing protocol, ports, and source against the owning security group's inline rules.
+
     Returns (matched_findings, warnings).
     """
+    del inline_rule_groups  # never used (C3)
     locations = _code_locations(code_dir)
     aws_ids = scan_result.inventory.all_aws_ids()
+    aws_rules_by_id = {
+        str(r.get("SecurityGroupRuleId", "")): r for r in scan_result.inventory.security_group_rules
+    }
+    norm = normalize_directory(code_dir, now=_NOW)
+    rule_index = index_rules(norm.resources) if norm.resources is not None else {}
     warnings: list[str] = []
 
     # Warn if state names IDs not found by the scan or addresses not in code
@@ -366,23 +424,26 @@ def match_findings(
                 )
             continue
 
-        # 3. Inline rule inside a security group block
-        if inline_rule_groups and finding.rule_id in inline_rule_groups:
-            gid = inline_rule_groups[finding.rule_id]
-            if gid in state_map.duplicate_ids:
-                claims = ", ".join(e.address for e in state_map.by_id[gid])
-                matched.append(
-                    MatchedFinding(
-                        finding=finding,
-                        status="not_checked",
-                        message=f"Not checked: two addresses claim security group {gid} ({claims})",
-                        auto_fix_allowed=False,
-                    )
+        # 3. C3: inline rule match using only AWS rule + state group ID + TF inline ingress rules
+        gid = finding.group_id
+        if gid in state_map.duplicate_ids:
+            claims = ", ".join(e.address for e in state_map.by_id[gid])
+            matched.append(
+                MatchedFinding(
+                    finding=finding,
+                    status="not_checked",
+                    message=f"Not checked: two addresses claim security group {gid} ({claims})",
+                    auto_fix_allowed=False,
                 )
-                continue
-            if gid in state_map.by_id:
-                entry = state_map.by_id[gid][0]
-                if entry.address in locations:
+            )
+            continue
+        if gid in state_map.by_id:
+            entry = state_map.by_id[gid][0]
+            grp = rule_index.get(entry.address)
+            aws_rule = aws_rules_by_id.get(finding.rule_id)
+            if grp is not None and aws_rule is not None and entry.address in locations:
+                inline_ingress = [r for r in grp.ingress if r.origin == ORIGIN_INLINE]
+                if any(_aws_rule_matches_inline(aws_rule, tf_r, state_map) for tf_r in inline_ingress):
                     file_name, line = locations[entry.address]
                     matched.append(
                         MatchedFinding(
@@ -400,7 +461,7 @@ def match_findings(
                     )
                     continue
 
-        # 4. Also check if rule is not in state at all -> Not managed by Terraform
+        # 4. Not in state and not matching any inline rule -> Not managed by Terraform
         matched.append(
             MatchedFinding(
                 finding=finding,
