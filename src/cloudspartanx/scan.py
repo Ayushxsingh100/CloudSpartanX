@@ -344,9 +344,7 @@ def scan_aws(session: boto3.Session) -> ScanResult:
             if code not in ("NoSuchBucketPolicy", "NoSuchBucket"):
                 scan_warnings.append(f"could not read bucket policy for {bname}: {code}")
         except Exception as exc:
-            scan_warnings.append(
-                f"could not read bucket policy for {bname}: {type(exc).__name__}"
-            )
+            scan_warnings.append(f"could not read bucket policy for {bname}: {type(exc).__name__}")
 
         findings.append(
             Finding(

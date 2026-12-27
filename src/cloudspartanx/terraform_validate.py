@@ -195,5 +195,33 @@ class TerraformValidateRunner:
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
 
+    def validate_source_tree(self, source_root: Path, *, code_subdir: str = ".") -> TerraformCheck:
+        """Validate a source tree including local module subdirectories."""
+        scratch = Path(tempfile.mkdtemp(prefix="validate-", dir=self.work_root / "scratch"))
+        try:
+            dst_root = scratch / "candidate"
+            shutil.copytree(
+                Path(source_root),
+                dst_root,
+                symlinks=False,
+                ignore=shutil.ignore_patterns(".terraform", ".git"),
+            )
+            work = dst_root / code_subdir if code_subdir != "." else dst_root
+            (work / ".terraform.lock.hcl").write_bytes(self.lock)
+            init = self._tf(work, "init", "-backend=false", "-input=false", "-no-color")
+            if init.returncode != 0:
+                text = _first_error(init.stderr + "\n" + init.stdout).replace(str(work), "<work>")
+                return TerraformCheck(False, f"init: {text}", self.versions)
+            done = self._tf(work, "validate", "-json", "-no-color")
+            try:
+                valid, errors = validate_errors(done.stdout)
+            except ValueError:
+                return TerraformCheck(
+                    False, f"validate: {_first_error(done.stderr + done.stdout)}", self.versions
+                )
+            return TerraformCheck(valid, errors, self.versions)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+
     def to_dict(self) -> dict[str, Any]:
         return {"versions": dict(self.versions), "mirror": str(self.mirror)}

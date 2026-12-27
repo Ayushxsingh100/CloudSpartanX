@@ -110,7 +110,8 @@ def test_a1_changed_unknown_values_are_not_checked(tmp_path: Path) -> None:
                 m = (folder / "main.tf").read_text(encoding="utf-8")
                 m = m.replace(
                     "  skip_final_snapshot         = true",
-                    f"  skip_final_snapshot         = true\n  storage_encrypted           = {vname}",
+                    "  skip_final_snapshot         = true\n"
+                    f"  storage_encrypted           = {vname}",
                 )
                 (folder / "main.tf").write_text(m, encoding="utf-8")
         if old_extra:
@@ -150,7 +151,7 @@ def test_a2_pab_moved_blocks_and_a3_module_subfolder_file_not_checked(tmp_path: 
     for folder, content in ((m_old, '{"v":1}'), (m_new, '{"v":2}')):
         mod = folder / "modules" / "sec"
         (mod / "templates").mkdir(parents=True, exist_ok=True)
-        (mod / "main.tf").write_text('locals {\n  ok = true\n}\n', encoding="utf-8")
+        (mod / "main.tf").write_text("locals {\n  ok = true\n}\n", encoding="utf-8")
         (mod / "templates" / "policy.json").write_text(content, encoding="utf-8")
         with (folder / "main.tf").open("a", encoding="utf-8") as fh:
             fh.write('\nmodule "sec" {\n  source = "./modules/sec"\n}\n')

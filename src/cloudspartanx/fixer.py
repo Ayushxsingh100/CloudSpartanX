@@ -834,9 +834,7 @@ def run_fix_loop(
             wb_code_dir, real_sg_address, old_dir=code_path
         )
         if not guard_ok:
-            reason = translate(
-                "SSH extra guard blocked candidate: " + "; ".join(guard_violations)
-            )
+            reason = translate("SSH extra guard blocked candidate: " + "; ".join(guard_violations))
             tries.append(
                 TryRecord(
                     attempt=attempt_num,
@@ -901,9 +899,9 @@ def run_fix_loop(
             and all_local_modules
             and isinstance(terraform_validate, TerraformValidateRunner)
         ):
-            tf_res = terraform_validate(wb_code_dir)
+            tf_res = terraform_validate.validate_source_tree(win_dir, code_subdir=win_code_subdir)
             if not tf_res.ok:
-                diag = "; ".join(getattr(tf_res, "diagnostics", None) or (str(tf_res.detail),))
+                diag = tf_res.error or "validation failed"
                 reason = translate(f"terraform validate failed on source copy: {diag}")
                 tries.append(
                     TryRecord(

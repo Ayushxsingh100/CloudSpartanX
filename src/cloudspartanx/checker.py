@@ -486,9 +486,7 @@ def _changed_unknown_values(
     return items
 
 
-def _policy_docs_only_used_by_judged(
-    old_dir: Path, new_dir: Path
-) -> set[str]:
+def _policy_docs_only_used_by_judged(old_dir: Path, new_dir: Path) -> set[str]:
     """A4: return data.aws_iam_policy_document block keys used only in judged policy attrs."""
     all_uses: dict[str, list[bool]] = {}
     pat = re.compile(r"\bdata\.aws_iam_policy_document\.([A-Za-z_][A-Za-z0-9_-]*)\b")
