@@ -16,6 +16,7 @@ env/
 .local/
 .env
 .env.*
+!.env.example
 .terraform/
 *.tfstate
 *.tfstate.*
