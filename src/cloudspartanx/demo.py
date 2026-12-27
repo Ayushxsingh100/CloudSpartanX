@@ -25,22 +25,25 @@ class DemoResult:
     verify_result: VerifyResult
     history_path: Path
     output_lines: list[str]
+    changed_files: tuple[str, ...] = ()
 
 
-def _default_demo_dir() -> Path:
-    return Path(__file__).resolve().parents[2] / "demo" / "terraform"
+def _default_demo_dir(*, modules: bool = False) -> Path:
+    name = "terraform-modules" if modules else "terraform"
+    return Path(__file__).resolve().parents[2] / "demo" / name
 
 
 def run_demo(
     *,
     demo_dir: Path | None = None,
+    modules: bool = False,
     terraform_validate: TerraformValidateFn | None = None,
     mirror_dir: Path | None = None,
     history_path: Path | None = None,
     simulate_deploy_after_merge: bool = True,
 ) -> DemoResult:
-    """Run the full loop in one process on a temporary copy of demo/terraform."""
-    source_dir = Path(demo_dir) if demo_dir else _default_demo_dir()
+    """Run the full loop in one process on a temporary copy of demo/terraform(-modules)."""
+    source_dir = Path(demo_dir) if demo_dir else _default_demo_dir(modules=modules)
     out: list[str] = []
 
     def say(line: str) -> None:
@@ -52,12 +55,13 @@ def run_demo(
         shutil.copytree(source_dir, code_copy)
         hist = Path(history_path) if history_path else work / "history.jsonl"
 
-        say("=== CloudSpartanX Phase 1 Demo ===")
+        label = "demo/terraform-modules" if modules else "demo/terraform"
+        say(f"=== CloudSpartanX Phase {'2 (Modules)' if modules else '1'} Demo ===")
         say("Note: simulated deploy (fake AWS via moto) and scripted model, not a real AI.")
 
         # Step 1-3: simulated deploy, scan, match
         with mock_aws():
-            say("\n1. Simulated deploy of demo/terraform...")
+            say(f"\n1. Simulated deploy of {label}...")
             deployed = simulated_deploy(code_copy, state_dir=work / "state1")
             say(f"   Deployed {len(deployed.resource_ids)} resources (region: {deployed.region}).")
 
@@ -84,7 +88,7 @@ def run_demo(
                 path=hist,
             )
 
-        # Step 4-5: AI fixer with 3 tries
+        # Step 4-5: single unified fixer path (handles root, modules, and newer rule types)
         say("\n4. Running fixer loop (max 3 tries; scripted model, not a real AI)...")
         fix_result = run_fix_loop(
             code_copy,
@@ -109,8 +113,13 @@ def run_demo(
             )
         if fix_result.outcome != PASS or fix_result.winning_dir is None:
             raise RuntimeError(f"demo fixer did not pass: {fix_result.format_plain()}")
+        if fix_result.changed_files:
+            say(
+                f"   Wrote fix back to {', '.join(fix_result.changed_files)} "
+                f"(affects {fix_result.affected_instances} module instance(s))."
+            )
 
-        # Step 6: pull request text (dry-run)
+        # Step 6: pull request text (dry-run, re-checking exact files)
         say("\n5. Preparing pull request (dry-run, re-checking exact files)...")
         proposal = propose_fix(
             code_copy,
@@ -158,4 +167,5 @@ def run_demo(
             verify_result=verify_result,
             history_path=hist,
             output_lines=out,
+            changed_files=fix_result.changed_files,
         )

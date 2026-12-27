@@ -48,6 +48,14 @@ from core.terraform_model.normalize import (
 from core.terraform_model.security_rules import _FIELDS as SG_RULE_FIELDS
 from core.terraform_model.security_rules import CanonicalSecurityRule, index_rules
 
+from cloudspartanx.expand import ExpandedFolder, expand_folder
+from cloudspartanx.rules import (
+    allowed_attrs_for_product_type,
+    evaluate_product_rules,
+    is_product_managed_type,
+    normalize_for_rules,
+)
+
 PASS: Final = "PASS"
 BLOCK: Final = "BLOCK"
 NOT_CHECKED: Final = "NOT_CHECKED"
@@ -121,6 +129,9 @@ def _allowed_attrs_for(resource_type: str) -> frozenset[str]:
     allowed.update(SECURITY_FIELDS.get(resource_type, ()))
     if resource_type == "aws_security_group_rule":
         allowed.update(_SG_RULE_ALLOWED_ATTRS)
+    if resource_type == "aws_db_instance":
+        allowed.add("storage_encrypted")
+    allowed.update(allowed_attrs_for_product_type(resource_type))
     return frozenset(allowed)
 
 
@@ -162,6 +173,7 @@ class CheckReport:
     new_hash: str
     rules: list[RuleOutcome] = field(default_factory=list)
     not_checked: list[str] = field(default_factory=list)
+    existing_problems: list[str] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
 
     @property
@@ -178,6 +190,7 @@ class CheckReport:
             "new_hash": self.new_hash,
             "rules": [asdict(r) for r in self.rules],
             "not_checked": list(self.not_checked),
+            "existing_problems": list(self.existing_problems),
             "reasons": list(self.reasons),
         }
 
@@ -185,6 +198,10 @@ class CheckReport:
         lines = [f"Result: {self.outcome}"]
         for reason in self.reasons:
             lines.append(f"Reason: {reason}")
+        if self.existing_problems:
+            lines.append("Existing problems:")
+            for ep in self.existing_problems:
+                lines.append(f"  - {ep}")
         if self.rules:
             lines.append("Rules:")
             for r in self.rules:
@@ -207,7 +224,7 @@ def _expr_source(expr: Expression, file_bytes: Mapping[str, bytes]) -> str:
     raw = file_bytes.get(rng.file, b"")
     if not raw:
         return repr(expr)
-    return raw[rng.start_byte : rng.end_byte].decode("utf-8").strip()
+    return raw[rng.start_byte : rng.end_byte].replace(b"\r\n", b"\n").decode("utf-8").strip()
 
 
 def _block_source(block: Block, file_bytes: Mapping[str, bytes]) -> str:
@@ -215,7 +232,7 @@ def _block_source(block: Block, file_bytes: Mapping[str, bytes]) -> str:
     raw = file_bytes.get(rng.file, b"")
     if not raw:
         return repr(block)
-    return raw[rng.start_byte : rng.end_byte].decode("utf-8").strip()
+    return raw[rng.start_byte : rng.end_byte].replace(b"\r\n", b"\n").decode("utf-8").strip()
 
 
 def _read_tf_bytes(folder: Path) -> dict[str, bytes]:
@@ -397,10 +414,16 @@ def _diff_evaluated_resources(
         new_attrs = dict(new_r.attributes) if new_r else {}
         if old_r is not None and new_r is not None and old_attrs == new_attrs:
             if changed_vars_locals:
-                judged = _allowed_attrs_for(rtype) if rtype in SUPPORTED_TYPES else frozenset()
+                judged = (
+                    _allowed_attrs_for(rtype)
+                    if rtype in SUPPORTED_TYPES or is_product_managed_type(rtype)
+                    else frozenset()
+                )
                 # Unknown values in unjudged attributes may depend on changed vars/locals
                 for attr_name, val in new_attrs.items():
-                    if attr_name == "tags" or attr_name in judged:
+                    if attr_name == "tags":
+                        continue
+                    if attr_name in judged and attr_name != "storage_encrypted":
                         continue
                     if _attr_is_unknown(val):
                         not_checked.append(
@@ -411,7 +434,7 @@ def _diff_evaluated_resources(
         if rtype in _NETWORK_RESOURCE_TYPES:
             touched_network = True
 
-        if rtype not in SUPPORTED_TYPES:
+        if rtype not in SUPPORTED_TYPES and not is_product_managed_type(rtype):
             action = "added" if old_r is None else "removed" if new_r is None else "changed"
             not_checked.append(f"unsupported resource {action}: {addr} ({rtype})")
             continue
@@ -428,6 +451,83 @@ def _diff_evaluated_resources(
                 )
 
     return not_checked, touched_network
+
+
+def _unknown_reasons(val: Any) -> set[str]:
+    if isinstance(val, Mapping):
+        if val.get("$dail") in ("unknown", "unsupported"):
+            return {str(val.get("reason", ""))}
+        return set().union(*(_unknown_reasons(v) for v in val.values())) if val else set()
+    if isinstance(val, (list, tuple)):
+        return set().union(*(_unknown_reasons(v) for v in val)) if val else set()
+    return set()
+
+
+def _changed_unknown_values(
+    old_res: Mapping[str, Any], new_res: Mapping[str, Any], vars_changed: bool, new_dir: Path
+) -> list[str]:
+    items: list[str] = []
+    for res in normalize_for_rules(new_dir):
+        base = res.address.split("[", 1)[0]
+        old_attrs = old_res[base][1] if base in old_res else {}
+        new_attrs = new_res[base][1] if base in new_res else {}
+        for name, val in res.attributes.items():
+            if name == "tags":
+                continue
+            reasons = _unknown_reasons(val)
+            if name in ("policy", "assume_role_policy"):
+                reasons = {x for x in reasons if not x.startswith("resource.computed")}
+            if not reasons:
+                continue
+            old_src = {k: v for k, v in old_attrs.items() if k.split("[", 1)[0] == name}
+            new_src = {k: v for k, v in new_attrs.items() if k.split("[", 1)[0] == name}
+            if vars_changed or old_src != new_src:
+                items.append(f"changed value is not known: {res.address}.{name}")
+    return items
+
+
+def _policy_docs_only_used_by_judged(old_dir: Path, new_dir: Path) -> set[str]:
+    """A4: return data.aws_iam_policy_document block keys used only in judged policy attrs."""
+    all_uses: dict[str, list[bool]] = {}
+    pat = re.compile(r"\bdata\.aws_iam_policy_document\.([A-Za-z_][A-Za-z0-9_-]*)\b")
+    for folder in (old_dir, new_dir):
+        outcome = load_configuration(folder)
+        if outcome.status != ParseStatus.OK or outcome.configuration is None:
+            continue
+        file_bytes = _read_tf_bytes(folder)
+        for body in outcome.configuration.bodies.values():
+            for blk in body.items:
+                if not isinstance(blk, Block):
+                    continue
+                if blk.type == "resource" and len(blk.labels) == 2:
+                    rtype = blk.labels[0].value
+                    for item in blk.body.items:
+                        if not isinstance(item, Attribute):
+                            continue
+                        src = _expr_source(item.expr, file_bytes)
+                        for m in pat.finditer(src):
+                            doc_name = m.group(1)
+                            ok = is_product_managed_type(rtype) and item.name in (
+                                "policy",
+                                "assume_role_policy",
+                            )
+                            all_uses.setdefault(doc_name, []).append(ok)
+                else:
+                    src = _block_source(blk, file_bytes)
+                    for m in pat.finditer(src):
+                        if (
+                            blk.type == "data"
+                            and len(blk.labels) == 2
+                            and blk.labels[0].value == "aws_iam_policy_document"
+                            and blk.labels[1].value == m.group(1)
+                        ):
+                            continue
+                        all_uses.setdefault(m.group(1), []).append(False)
+    return {
+        f"data aws_iam_policy_document.{name}"
+        for name, flags in all_uses.items()
+        if flags and all(flags)
+    }
 
 
 def _diff_unjudged(old_dir: Path, new_dir: Path) -> tuple[list[str], bool]:
@@ -464,9 +564,20 @@ def _diff_unjudged(old_dir: Path, new_dir: Path) -> tuple[list[str], bool]:
 
     changed_vars_locals = {k for k in (set(old_vl) | set(new_vl)) if old_vl.get(k) != new_vl.get(k)}
 
+    # A4: aws_iam_policy_document blocks used solely in judged policy attributes
+    judged_policy_docs = _policy_docs_only_used_by_judged(old_dir, new_dir)
+    changed_policy_docs = {
+        k
+        for k in (set(old_blocks) | set(new_blocks))
+        if k.startswith("data aws_iam_policy_document.") and old_blocks.get(k) != new_blocks.get(k)
+    }
+    vars_or_docs_changed = bool(changed_vars_locals or changed_policy_docs)
+
     # 3. Check changed non-(resource/variable/locals/output) blocks
     for key in sorted(set(old_blocks) | set(new_blocks)):
         if old_blocks.get(key) != new_blocks.get(key):
+            if key in judged_policy_docs:
+                continue
             not_checked.append(f"changed block not judged: {key}")
         elif changed_vars_locals:
             blk_type = key.split(" ", 1)[0].split("#", 1)[0]
@@ -487,7 +598,7 @@ def _diff_unjudged(old_dir: Path, new_dir: Path) -> tuple[list[str], bool]:
         if rtype in _NETWORK_RESOURCE_TYPES:
             touched_network = True
 
-        if rtype not in SUPPORTED_TYPES:
+        if rtype not in SUPPORTED_TYPES and not is_product_managed_type(rtype):
             if old_entry is None:
                 action = "added"
             elif new_entry is None:
@@ -521,6 +632,13 @@ def _diff_unjudged(old_dir: Path, new_dir: Path) -> tuple[list[str], bool]:
     eval_nc, eval_net = _diff_evaluated_resources(old_dir, new_dir, changed_vars_locals)
     touched_network = touched_network or eval_net
     for item in eval_nc:
+        if item not in seen:
+            not_checked.append(item)
+            seen.add(item)
+
+    # Any attribute whose source changed, or that may depend on a changed variable or local,
+    # must have a known value. An unknown is never a pass, whoever judges the attribute.
+    for item in _changed_unknown_values(old_res, new_res, vars_or_docs_changed, new_dir):
         if item not in seen:
             not_checked.append(item)
             seen.add(item)
@@ -773,29 +891,143 @@ def _attach_locations(
     return updated
 
 
+def _collect_expand_not_checked(old_exp: ExpandedFolder, new_exp: ExpandedFolder) -> list[str]:
+    items: list[str] = []
+    for mod, reason in sorted(old_exp.opaque.items()):
+        items.append(f"module {mod}, because {reason}")
+    for mod, reason in sorted(new_exp.opaque.items()):
+        msg = f"module {mod}, because {reason}"
+        if msg not in items:
+            items.append(msg)
+    for key in sorted(set(old_exp.notes) | set(new_exp.notes)):
+        if old_exp.notes.get(key) != new_exp.notes.get(key):
+            items.append(f"changed unjudged module block or argument: {key}")
+    for rel in sorted(set(old_exp.extra_files) | set(new_exp.extra_files)):
+        if old_exp.extra_files.get(rel) != new_exp.extra_files.get(rel):
+            items.append(f"changed file in module not judged: {rel}")
+    for arg in sorted(set(old_exp.unsupported_rule_args) | set(new_exp.unsupported_rule_args)):
+        items.append(f"unsupported argument on newer security group rule: {arg}")
+    return items
+
+
+def _translate_report(
+    report: CheckReport, old_exp: ExpandedFolder, new_exp: ExpandedFolder
+) -> None:
+    """Replace all plain expanded addresses and locations with real addresses/files/lines."""
+    if not old_exp.has_transforms and not new_exp.has_transforms:
+        return
+
+    merged = {**new_exp.address_map, **old_exp.address_map}
+
+    def tr_addr(addr: str) -> str:
+        if addr in merged:
+            return merged[addr].real_address
+        base = addr.split("[", 1)[0]
+        if base in merged:
+            return merged[base].real_address + addr[len(base) :]
+        return addr
+
+    def tr_text(text: str) -> str:
+        if not text:
+            return text
+        out = text
+        for plain in sorted(merged, key=len, reverse=True):
+            if plain.startswith("local."):
+                continue
+            real = merged[plain].real_address
+            if plain != real and plain in out:
+                out = out.replace(plain, real)
+        return out
+
+    translated_rules: list[RuleOutcome] = []
+    for r in report.rules:
+        info = merged.get(r.resource) or merged.get(r.resource.split("[", 1)[0])
+        new_file = info.rel_file if info is not None else r.file
+        new_line = info.line if info is not None else r.line
+        translated_rules.append(
+            RuleOutcome(
+                invariant_id=tr_text(r.invariant_id),
+                pair=tr_text(r.pair),
+                outcome=r.outcome,
+                old_status=r.old_status,
+                reason=tr_text(r.reason),
+                resource=tr_addr(r.resource) if r.resource else "",
+                file=new_file,
+                line=new_line,
+            )
+        )
+    report.rules = translated_rules
+    report.not_checked = [tr_text(item) for item in report.not_checked]
+    report.existing_problems = [tr_text(item) for item in report.existing_problems]
+    report.reasons = [tr_text(item) for item in report.reasons]
+
+
 def check_folders(old_dir: Path, new_dir: Path) -> CheckReport:
     """Compare old_dir and new_dir and return a CheckReport (PASS, BLOCK, or NOT_CHECKED)."""
-    old_path = Path(old_dir)
-    new_path = Path(new_dir)
+    old_raw = Path(old_dir)
+    new_raw = Path(new_dir)
     report = CheckReport(
         outcome=NOT_CHECKED,
-        old_dir=str(old_path),
-        new_dir=str(new_path),
-        old_hash=folder_hash(old_path),
-        new_hash=folder_hash(new_path),
+        old_dir=str(old_raw),
+        new_dir=str(new_raw),
+        old_hash=folder_hash(old_raw),
+        new_hash=folder_hash(new_raw),
     )
 
-    if not old_path.is_dir():
-        report.not_checked.append(f"old folder does not exist: {old_path}")
+    if not old_raw.is_dir():
+        report.not_checked.append(f"old folder does not exist: {old_raw}")
         report.reasons.append("old folder could not be read")
         return report
-    if not new_path.is_dir():
-        report.not_checked.append(f"new folder does not exist: {new_path}")
+    if not new_raw.is_dir():
+        report.not_checked.append(f"new folder does not exist: {new_raw}")
         report.reasons.append("new folder could not be read")
         return report
 
+    with tempfile.TemporaryDirectory(prefix="cloudspartanx-exp-") as exp_tmp:
+        exp_root = Path(exp_tmp)
+        old_exp = expand_folder(old_raw, out_dir=exp_root / "old")
+        new_exp = expand_folder(new_raw, out_dir=exp_root / "new")
+        old_path = old_exp.effective_dir
+        new_path = new_exp.effective_dir
+
+        if old_exp.has_transforms or new_exp.has_transforms:
+            report.not_checked.extend(_collect_expand_not_checked(old_exp, new_exp))
+
+        _check_effective_folders(old_path, new_path, report)
+        _translate_report(report, old_exp, new_exp)
+
+    return report
+
+
+def _check_effective_folders(old_path: Path, new_path: Path, report: CheckReport) -> None:
     unjudged, touched_network = _diff_unjudged(old_path, new_path)
     report.not_checked.extend(unjudged)
+
+    # Step 7b: product rules for S3, IAM, RDS storage_encrypted, and wide sensitive ingress ports
+    product_report = evaluate_product_rules(old_path, new_path)
+    report.existing_problems.extend(product_report.existing_problems)
+    report.not_checked.extend(product_report.not_checked)
+    has_product_block = False
+    for pr in product_report.results:
+        reason = (
+            f"already broken before this change ({pr.reason})"
+            if pr.already_broken and pr.outcome == BLOCK
+            else pr.reason
+        )
+        report.rules.append(
+            RuleOutcome(
+                invariant_id="PRODUCT-RULE",
+                pair="",
+                outcome=pr.outcome,
+                old_status="VIOLATED" if pr.already_broken else "",
+                reason=reason,
+                resource=pr.target,
+            )
+        )
+        if pr.outcome == BLOCK:
+            has_product_block = True
+        elif pr.outcome == NOT_CHECKED:
+            report.not_checked.append(f"{pr.target}: {reason}")
 
     # Fact 6: non-PostgreSQL or non-5432 DB when change touches any network resource
     non_pg_dbs = _non_postgres_5432_dbs(old_path)
@@ -807,7 +1039,7 @@ def check_folders(old_dir: Path, new_dir: Path) -> CheckReport:
 
     pairs, locations, unknown_counts = _find_pairs(old_path)
     report.not_checked.extend(unknown_counts)
-    has_block = False
+    has_block = has_product_block
     has_not_checked = bool(report.not_checked)
     connected_pairs: list[tuple[str, str]] = []
 
@@ -899,9 +1131,10 @@ def check_folders(old_dir: Path, new_dir: Path) -> CheckReport:
 
     if has_block:
         report.outcome = BLOCK
-        failed = [r for r in report.rules if r.outcome == VerificationResult.FAIL.value]
+        failed = [r for r in report.rules if r.outcome in (VerificationResult.FAIL.value, BLOCK)]
         for f in failed:
-            report.reasons.append(f"{f.invariant_id}: {f.reason}")
+            target = f"{f.resource}: " if f.resource and f.invariant_id == "PRODUCT-RULE" else ""
+            report.reasons.append(f"{f.invariant_id}: {target}{f.reason}")
     elif has_not_checked:
         report.outcome = NOT_CHECKED
         if report.not_checked:
@@ -909,8 +1142,6 @@ def check_folders(old_dir: Path, new_dir: Path) -> CheckReport:
     else:
         report.outcome = PASS
         report.reasons.append("all required rules passed and nothing was left unjudged")
-
-    return report
 
 
 def write_report_json(report: CheckReport, path: Path) -> None:

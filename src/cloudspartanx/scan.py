@@ -18,7 +18,10 @@ from core.terraform_model.hcl.ast import Block
 from core.terraform_model.normalization import normalize_directory
 from core.terraform_model.security_rules import ORIGIN_INLINE, index_rules
 
+from cloudspartanx.expand import expand_folder
 from cloudspartanx.fake_aws import is_moto_active
+from cloudspartanx.rules import BLOCK as RULE_BLOCK
+from cloudspartanx.rules import evaluate_policy_value
 from cloudspartanx.state_map import StateMap
 
 _NOW: Final = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
@@ -48,6 +51,9 @@ class Inventory:
     security_group_rules: tuple[dict[str, Any], ...] = ()
     db_instances: tuple[dict[str, Any], ...] = ()
     db_subnet_groups: tuple[dict[str, Any], ...] = ()
+    s3_buckets: tuple[str, ...] = ()
+    iam_policies: tuple[str, ...] = ()  # ARNs
+    iam_inline_ids: tuple[str, ...] = ()  # owner:policy_name
 
     def all_aws_ids(self) -> set[str]:
         ids: set[str] = set()
@@ -83,6 +89,9 @@ class Inventory:
             name = dbsg.get("DBSubnetGroupName")
             if name:
                 ids.add(name)
+        ids.update(self.s3_buckets)
+        ids.update(self.iam_policies)
+        ids.update(self.iam_inline_ids)
         return ids
 
 
@@ -123,12 +132,13 @@ class MatchedFinding:
 class ScanResult:
     inventory: Inventory
     findings: list[Finding] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
 
-def _paginate(client: Any, op_name: str, key: str) -> list[dict[str, Any]]:
+def _paginate(client: Any, op_name: str, key: str, **kwargs: Any) -> list[Any]:
     paginator = client.get_paginator(op_name)
-    items: list[dict[str, Any]] = []
-    for page in paginator.paginate():
+    items: list[Any] = []
+    for page in paginator.paginate(**kwargs):
         items.extend(page.get(key, []))
     return items
 
@@ -242,18 +252,8 @@ def scan_aws(session: boto3.Session) -> ScanResult:
     sg_rules = _paginate(ec2, "describe_security_group_rules", "SecurityGroupRules")
     dbs = _paginate(rds, "describe_db_instances", "DBInstances")
     db_subnet_groups = _paginate(rds, "describe_db_subnet_groups", "DBSubnetGroups")
-
-    inventory = Inventory(
-        vpcs=tuple(vpcs),
-        subnets=tuple(subnets),
-        route_tables=tuple(route_tables),
-        internet_gateways=tuple(igws),
-        instances=tuple(instances),
-        security_groups=tuple(sgs),
-        security_group_rules=tuple(sg_rules),
-        db_instances=tuple(dbs),
-        db_subnet_groups=tuple(db_subnet_groups),
-    )
+    scan_warnings: list[str] = []
+    findings: list[Finding] = []
 
     instances_by_sg: dict[str, list[str]] = {}
     for inst in instances:
@@ -267,7 +267,6 @@ def scan_aws(session: boto3.Session) -> ScanResult:
 
     db_reachable_groups = _groups_reaching_db(sg_rules, dbs)
 
-    findings: list[Finding] = []
     for rule in sg_rules:
         if rule.get("IsEgress", False):
             continue
@@ -294,10 +293,189 @@ def scan_aws(session: boto3.Session) -> ScanResult:
             )
         )
 
-    return ScanResult(inventory=inventory, findings=findings)
+    # Step 7c: S3 public access scan (List/Get only)
+    s3 = session.client("s3")
+    bucket_names: list[str] = []
+    try:
+        resp = s3.list_buckets()
+        bucket_names = [str(b["Name"]) for b in resp.get("Buckets") or [] if b.get("Name")]
+    except Exception as exc:
+        scan_warnings.append(f"could not list S3 buckets: {type(exc).__name__}")
+
+    for bname in bucket_names:
+        unprotected = False
+        try:
+            pab = s3.get_public_access_block(Bucket=bname).get("PublicAccessBlockConfiguration", {})
+            flags = (
+                pab.get("BlockPublicAcls"),
+                pab.get("BlockPublicPolicy"),
+                pab.get("IgnorePublicAcls"),
+                pab.get("RestrictPublicBuckets"),
+            )
+            if not all(f is True for f in flags):
+                unprotected = True
+        except s3.exceptions.ClientError as exc:
+            code = exc.response.get("Error", {}).get("Code", "")
+            if code in ("NoSuchPublicAccessBlockConfiguration", "NoSuchBucket"):
+                unprotected = True
+            else:
+                scan_warnings.append(
+                    f"could not read public access block for bucket {bname}: {code}"
+                )
+                continue
+        except Exception as exc:
+            scan_warnings.append(
+                f"could not read public access block for bucket {bname}: {type(exc).__name__}"
+            )
+            continue
+
+        if not unprotected:
+            continue
+
+        severity = "Medium"
+        try:
+            pol_raw = s3.get_bucket_policy(Bucket=bname).get("Policy", "")
+            if pol_raw:
+                outcome, _ = evaluate_policy_value(pol_raw, "s3")
+                if outcome == RULE_BLOCK:
+                    severity = "High"
+        except s3.exceptions.ClientError as exc:
+            code = exc.response.get("Error", {}).get("Code", "")
+            if code not in ("NoSuchBucketPolicy", "NoSuchBucket"):
+                scan_warnings.append(f"could not read bucket policy for {bname}: {code}")
+        except Exception as exc:
+            scan_warnings.append(f"could not read bucket policy for {bname}: {type(exc).__name__}")
+
+        findings.append(
+            Finding(
+                finding_type="S3_PUBLIC_ACCESS_NOT_BLOCKED",
+                severity=severity,
+                rule_id=bname,
+                group_id=bname,
+                instances=(),
+                can_reach_db=False,
+                description=f"S3 bucket {bname} does not block all public access",
+            )
+        )
+
+    # Step 7c: IAM full-admin scan (List/Get only; customer-managed + inline only)
+    iam = session.client("iam")
+    iam_policy_arns: list[str] = []
+    iam_inline_ids: list[str] = []
+
+    try:
+        paginator = iam.get_paginator("list_policies")
+        for page in paginator.paginate(Scope="Local"):
+            for pol in page.get("Policies") or []:
+                arn = str(pol.get("Arn", ""))
+                ver = str(pol.get("DefaultVersionId", ""))
+                if not arn:
+                    continue
+                iam_policy_arns.append(arn)
+                try:
+                    doc = iam.get_policy_version(PolicyArn=arn, VersionId=ver)["PolicyVersion"][
+                        "Document"
+                    ]
+                    outcome, _ = evaluate_policy_value(doc, "identity")
+                    if outcome == RULE_BLOCK:
+                        findings.append(
+                            Finding(
+                                finding_type="IAM_FULL_ADMIN",
+                                severity="High",
+                                rule_id=arn,
+                                group_id=arn,
+                                instances=(),
+                                can_reach_db=False,
+                                description=(
+                                    f"IAM policy {pol.get('PolicyName', arn)} "
+                                    "grants full admin access"
+                                ),
+                            )
+                        )
+                except Exception as exc:
+                    scan_warnings.append(f"could not read IAM policy {arn}: {type(exc).__name__}")
+    except Exception as exc:
+        scan_warnings.append(f"could not list IAM policies: {type(exc).__name__}")
+
+    for list_op, list_key, name_key, inline_op, inline_kw, get_op in (
+        ("list_roles", "Roles", "RoleName", "list_role_policies", "RoleName", "get_role_policy"),
+        ("list_users", "Users", "UserName", "list_user_policies", "UserName", "get_user_policy"),
+        (
+            "list_groups",
+            "Groups",
+            "GroupName",
+            "list_group_policies",
+            "GroupName",
+            "get_group_policy",
+        ),
+    ):
+        try:
+            owners = _paginate(iam, list_op, list_key)
+        except Exception as exc:
+            scan_warnings.append(f"could not call {list_op}: {type(exc).__name__}")
+            continue
+        for owner in owners:
+            oname = str(owner.get(name_key, ""))
+            if not oname:
+                continue
+            try:
+                pnames = _paginate(iam, inline_op, "PolicyNames", **{inline_kw: oname})
+            except Exception as exc:
+                scan_warnings.append(
+                    f"could not list inline policies for {oname}: {type(exc).__name__}"
+                )
+                continue
+            for pname in pnames:
+                inline_id = f"{oname}:{pname}"
+                iam_inline_ids.append(inline_id)
+                try:
+                    doc = getattr(iam, get_op)(**{inline_kw: oname, "PolicyName": pname})[
+                        "PolicyDocument"
+                    ]
+                    outcome, _ = evaluate_policy_value(doc, "identity")
+                    if outcome == RULE_BLOCK:
+                        findings.append(
+                            Finding(
+                                finding_type="IAM_FULL_ADMIN",
+                                severity="High",
+                                rule_id=inline_id,
+                                group_id=inline_id,
+                                instances=(),
+                                can_reach_db=False,
+                                description=(
+                                    f"IAM inline policy {inline_id} grants full admin access"
+                                ),
+                            )
+                        )
+                except Exception as exc:
+                    scan_warnings.append(
+                        f"could not read inline policy {inline_id}: {type(exc).__name__}"
+                    )
+
+    inventory = Inventory(
+        vpcs=tuple(vpcs),
+        subnets=tuple(subnets),
+        route_tables=tuple(route_tables),
+        internet_gateways=tuple(igws),
+        instances=tuple(instances),
+        security_groups=tuple(sgs),
+        security_group_rules=tuple(sg_rules),
+        db_instances=tuple(dbs),
+        db_subnet_groups=tuple(db_subnet_groups),
+        s3_buckets=tuple(bucket_names),
+        iam_policies=tuple(iam_policy_arns),
+        iam_inline_ids=tuple(iam_inline_ids),
+    )
+
+    return ScanResult(inventory=inventory, findings=findings, warnings=scan_warnings)
 
 
 def _code_locations(code_dir: Path) -> dict[str, tuple[str, int]]:
+    expanded = expand_folder(code_dir)
+    if expanded.has_transforms:
+        return {
+            info.real_address: (info.rel_file, info.line) for info in expanded.address_map.values()
+        }
     outcome = load_configuration(code_dir)
     if outcome.status != ParseStatus.OK or outcome.configuration is None:
         return {}
@@ -369,9 +547,10 @@ def match_findings(
     aws_rules_by_id = {
         str(r.get("SecurityGroupRuleId", "")): r for r in scan_result.inventory.security_group_rules
     }
-    norm = normalize_directory(code_dir, now=_NOW)
+    expanded = expand_folder(code_dir)
+    norm = normalize_directory(expanded.effective_dir, now=_NOW)
     rule_index = index_rules(norm.resources) if norm.resources is not None else {}
-    warnings: list[str] = []
+    warnings: list[str] = list(scan_result.warnings)
 
     # Warn if state names IDs not found by the scan or addresses not in code
     stale_ids = sorted(aws_id for aws_id in state_map.by_id if aws_id not in aws_ids)
@@ -489,7 +668,7 @@ def format_scan_plain(matched: list[MatchedFinding], warnings: list[str]) -> str
         for w in warnings:
             lines.append(f"  - {w}")
     if not matched:
-        lines.append("No SSH_OPEN_TO_INTERNET findings.")
+        lines.append("No findings.")
         return "\n".join(lines)
     lines.append(f"Findings ({len(matched)}):")
     for m in matched:

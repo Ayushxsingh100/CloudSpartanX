@@ -56,6 +56,12 @@ def _extract_aws_id(rtype: str, attrs: dict[str, Any]) -> str:
     if rtype == "aws_security_group_rule":
         raw = attrs.get("security_group_rule_id")
         return raw if isinstance(raw, str) and raw else ""
+    if rtype in ("aws_vpc_security_group_ingress_rule", "aws_vpc_security_group_egress_rule"):
+        raw = attrs.get("security_group_rule_id")
+        if isinstance(raw, str) and raw:
+            return raw
+        raw_id = attrs.get("id")
+        return raw_id if isinstance(raw_id, str) and raw_id else ""
     raw = attrs.get("id")
     return raw if isinstance(raw, str) and raw else ""
 
