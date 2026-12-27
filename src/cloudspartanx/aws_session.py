@@ -1,0 +1,92 @@
+"""Read-only AWS session helper with a before-call allowlist guard.
+
+The guard refuses every AWS API operation not listed in ``READ_ONLY_OPERATIONS``
+before the call leaves the client.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Final
+
+import boto3
+
+# Exact read-only operations used by scan_aws and account identification.
+READ_ONLY_OPERATIONS: Final[frozenset[str]] = frozenset(
+    {
+        "sts:GetCallerIdentity",
+        "ec2:DescribeVpcs",
+        "ec2:DescribeSubnets",
+        "ec2:DescribeRouteTables",
+        "ec2:DescribeInternetGateways",
+        "ec2:DescribeInstances",
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeSecurityGroupRules",
+        "rds:DescribeDBInstances",
+        "rds:DescribeDBSubnetGroups",
+        "s3:ListBuckets",
+        "s3:GetPublicAccessBlock",
+        "s3:GetBucketPolicy",
+        "iam:ListPolicies",
+        "iam:GetPolicyVersion",
+        "iam:ListRoles",
+        "iam:ListUsers",
+        "iam:ListGroups",
+        "iam:ListRolePolicies",
+        "iam:ListUserPolicies",
+        "iam:ListGroupPolicies",
+        "iam:GetRolePolicy",
+        "iam:GetUserPolicy",
+        "iam:GetGroupPolicy",
+    }
+)
+
+
+class ReadOnlyViolationError(Exception):
+    """Raised when code tries to call an AWS operation not in READ_ONLY_OPERATIONS."""
+
+
+def _guard_handler(model: Any, **_kwargs: Any) -> None:
+    service = getattr(getattr(model, "service_model", None), "service_name", "")
+    op_name = getattr(model, "name", "")
+    action = f"{service}:{op_name}"
+    if action not in READ_ONLY_OPERATIONS:
+        raise ReadOnlyViolationError(f"blocked non-read-only AWS call: {action}")
+
+
+def install_read_only_guard(session: boto3.Session) -> None:
+    """Attach the read-only allowlist guard to ``session`` before any client is created."""
+    if getattr(session, "_csx_read_only_guard", False):
+        return
+    session.events.register("before-call.*.*", _guard_handler)
+    session._csx_read_only_guard = True  # type: ignore[attr-defined]
+
+
+def has_read_only_guard(session: boto3.Session) -> bool:
+    return bool(getattr(session, "_csx_read_only_guard", False))
+
+
+def create_read_only_session(
+    *,
+    profile: str | None = None,
+    region: str | None = None,
+) -> boto3.Session:
+    """Create a boto3 Session using local AWS config and install the read-only guard."""
+    kwargs: dict[str, Any] = {}
+    if profile:
+        kwargs["profile_name"] = profile
+    if region:
+        kwargs["region_name"] = region
+    session = boto3.Session(**kwargs)
+    install_read_only_guard(session)
+    return session
+
+
+def account_last4_and_region(session: boto3.Session) -> tuple[str, str]:
+    """Return only the last 4 digits of the AWS account ID and the region."""
+    install_read_only_guard(session)
+    sts = session.client("sts")
+    ident = sts.get_caller_identity()
+    account = str(ident.get("Account", ""))
+    last4 = account[-4:] if len(account) >= 4 else "????"
+    region = session.region_name or "unknown"
+    return last4, region

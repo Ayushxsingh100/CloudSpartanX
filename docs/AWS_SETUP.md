@@ -1,0 +1,102 @@
+# Read-only AWS setup
+
+> **Important:** The `--aws` mode has **never been run against a real AWS account**. It has only been tested against simulated AWS (`moto`) with dummy credentials.
+
+CloudSpartanX only reads AWS metadata using a fixed allowlist of read-only operations enforced by a `before-call` handler in the client session. Any operation not on the list is refused before it leaves your machine.
+
+## Minimal read-only IAM policy
+
+Attach this policy to the IAM role or user you use for scanning:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "CloudSpartanXReadOnly",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:DescribeInstances",
+        "ec2:DescribeInternetGateways",
+        "ec2:DescribeRouteTables",
+        "ec2:DescribeSecurityGroupRules",
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeSubnets",
+        "ec2:DescribeVpcs",
+        "iam:GetGroupPolicy",
+        "iam:GetPolicyVersion",
+        "iam:GetRolePolicy",
+        "iam:GetUserPolicy",
+        "iam:ListGroupPolicies",
+        "iam:ListGroups",
+        "iam:ListPolicies",
+        "iam:ListRolePolicies",
+        "iam:ListRoles",
+        "iam:ListUserPolicies",
+        "iam:ListUsers",
+        "rds:DescribeDBInstances",
+        "rds:DescribeDBSubnetGroups",
+        "s3:GetBucketPolicy",
+        "s3:GetPublicAccessBlock",
+        "s3:ListBuckets",
+        "sts:GetCallerIdentity"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+## Using a local AWS profile
+
+Pass `--aws`, your profile, your region, and the path to your local Terraform state file (`--state` is required; CloudSpartanX only reads resource addresses, types, and IDs from it):
+
+```bash
+cloudspartanx scan \
+  --code infra/envs/prod \
+  --aws \
+  --profile cloudspartanx-readonly \
+  --region us-east-1 \
+  --state infra/envs/prod/terraform.tfstate
+```
+
+For the second scan after deploying a fix:
+
+```bash
+cloudspartanx verify \
+  --code infra/envs/prod \
+  --sg module.sec.aws_security_group.app \
+  --aws \
+  --profile cloudspartanx-readonly \
+  --region us-east-1 \
+  --state infra/envs/prod/terraform.tfstate
+```
+
+Before scanning, CloudSpartanX prints only the **last 4 digits** of the account ID and the region. It never stores the full account ID.
+
+## Example GitHub OIDC trust policy (one repository)
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {
+        "Federated": "arn:aws:iam::<ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com"
+      },
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": {
+          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
+        },
+        "StringLike": {
+          "token.actions.githubusercontent.com:sub": "repo:<ORG>/<REPO>:*"
+        }
+      }
+    }
+  ]
+}
+```
+
+If permissions are missing for any service, CloudSpartanX reports that service as **Not checked** (never as clean) and `verify` reports **NOT TRUSTED**.

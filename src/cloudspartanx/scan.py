@@ -18,6 +18,7 @@ from core.terraform_model.hcl.ast import Block
 from core.terraform_model.normalization import normalize_directory
 from core.terraform_model.security_rules import ORIGIN_INLINE, index_rules
 
+from cloudspartanx.aws_session import has_read_only_guard
 from cloudspartanx.expand import expand_folder
 from cloudspartanx.fake_aws import is_moto_active
 from cloudspartanx.rules import BLOCK as RULE_BLOCK
@@ -133,6 +134,7 @@ class ScanResult:
     inventory: Inventory
     findings: list[Finding] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    not_checked: list[str] = field(default_factory=list)
 
 
 def _paginate(client: Any, op_name: str, key: str, **kwargs: Any) -> list[Any]:
@@ -231,28 +233,43 @@ def _groups_reaching_db(
     return reaching
 
 
-def scan_aws(session: boto3.Session) -> ScanResult:
-    """Read-only scan of AWS resources using Describe calls with paginators.
+def scan_aws(session: boto3.Session, *, allow_real_aws: bool = False) -> ScanResult:
+    """Read-only scan of AWS resources using Describe/List/Get calls with paginators.
 
-    Refuses to run unless moto is active in this process.
+    Refuses to run unless moto is active in this process, or ``allow_real_aws=True``
+    with the read-only ``before-call`` guard installed on ``session``.
     """
-    if not is_moto_active(session):
+    if allow_real_aws:
+        if not has_read_only_guard(session):
+            raise RealAwsRefusedError("read-only AWS guard is not installed on session")
+    elif not is_moto_active(session):
         raise RealAwsRefusedError("real AWS is not supported yet (moto is not active)")
+
+    scan_warnings: list[str] = []
+    not_checked: list[str] = []
+
+    def _safe_paginate(client: Any, service: str, op_name: str, key: str) -> list[dict[str, Any]]:
+        try:
+            return _paginate(client, op_name, key)
+        except Exception as exc:
+            msg = f"{service}:{op_name} could not be read ({type(exc).__name__})"
+            scan_warnings.append(msg)
+            not_checked.append(msg)
+            return []
 
     ec2 = session.client("ec2")
     rds = session.client("rds")
 
-    vpcs = _paginate(ec2, "describe_vpcs", "Vpcs")
-    subnets = _paginate(ec2, "describe_subnets", "Subnets")
-    route_tables = _paginate(ec2, "describe_route_tables", "RouteTables")
-    igws = _paginate(ec2, "describe_internet_gateways", "InternetGateways")
-    reservations = _paginate(ec2, "describe_instances", "Reservations")
+    vpcs = _safe_paginate(ec2, "ec2", "describe_vpcs", "Vpcs")
+    subnets = _safe_paginate(ec2, "ec2", "describe_subnets", "Subnets")
+    route_tables = _safe_paginate(ec2, "ec2", "describe_route_tables", "RouteTables")
+    igws = _safe_paginate(ec2, "ec2", "describe_internet_gateways", "InternetGateways")
+    reservations = _safe_paginate(ec2, "ec2", "describe_instances", "Reservations")
     instances = [inst for res in reservations for inst in res.get("Instances", [])]
-    sgs = _paginate(ec2, "describe_security_groups", "SecurityGroups")
-    sg_rules = _paginate(ec2, "describe_security_group_rules", "SecurityGroupRules")
-    dbs = _paginate(rds, "describe_db_instances", "DBInstances")
-    db_subnet_groups = _paginate(rds, "describe_db_subnet_groups", "DBSubnetGroups")
-    scan_warnings: list[str] = []
+    sgs = _safe_paginate(ec2, "ec2", "describe_security_groups", "SecurityGroups")
+    sg_rules = _safe_paginate(ec2, "ec2", "describe_security_group_rules", "SecurityGroupRules")
+    dbs = _safe_paginate(rds, "rds", "describe_db_instances", "DBInstances")
+    db_subnet_groups = _safe_paginate(rds, "rds", "describe_db_subnet_groups", "DBSubnetGroups")
     findings: list[Finding] = []
 
     instances_by_sg: dict[str, list[str]] = {}
@@ -300,7 +317,9 @@ def scan_aws(session: boto3.Session) -> ScanResult:
         resp = s3.list_buckets()
         bucket_names = [str(b["Name"]) for b in resp.get("Buckets") or [] if b.get("Name")]
     except Exception as exc:
-        scan_warnings.append(f"could not list S3 buckets: {type(exc).__name__}")
+        msg = f"s3:list_buckets could not be read ({type(exc).__name__})"
+        scan_warnings.append(msg)
+        not_checked.append(msg)
 
     for bname in bucket_names:
         unprotected = False
@@ -395,7 +414,9 @@ def scan_aws(session: boto3.Session) -> ScanResult:
                 except Exception as exc:
                     scan_warnings.append(f"could not read IAM policy {arn}: {type(exc).__name__}")
     except Exception as exc:
-        scan_warnings.append(f"could not list IAM policies: {type(exc).__name__}")
+        msg = f"iam:list_policies could not be read ({type(exc).__name__})"
+        scan_warnings.append(msg)
+        not_checked.append(msg)
 
     for list_op, list_key, name_key, inline_op, inline_kw, get_op in (
         ("list_roles", "Roles", "RoleName", "list_role_policies", "RoleName", "get_role_policy"),
@@ -467,7 +488,12 @@ def scan_aws(session: boto3.Session) -> ScanResult:
         iam_inline_ids=tuple(iam_inline_ids),
     )
 
-    return ScanResult(inventory=inventory, findings=findings, warnings=scan_warnings)
+    return ScanResult(
+        inventory=inventory,
+        findings=findings,
+        warnings=scan_warnings,
+        not_checked=not_checked,
+    )
 
 
 def _code_locations(code_dir: Path) -> dict[str, tuple[str, int]]:

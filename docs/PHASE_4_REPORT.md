@@ -3,8 +3,8 @@
 | Part | Status | Commit |
 | --- | --- | --- |
 | Part 0 (worktree + venv) | DONE | base `3d02666` (`origin/feature/ai-prompt-fix`) |
-| Part A (GitHub composite action) | DONE | committed next |
-| Part B (read-only `--aws` mode) | PENDING | — |
+| Part A (GitHub composite action) | DONE | `3b690ae` |
+| Part B (read-only `--aws` mode) | DONE | committed next |
 | Part C (trial on public repos) | PENDING | — |
 | Part D (hidden AI test set) | PENDING | — |
 | Part E (user docs and scope status) | PENDING | — |

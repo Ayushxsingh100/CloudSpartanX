@@ -32,6 +32,8 @@ def verify_fix(
     session: boto3.Session,
     state_path: Path,
     target_sg_address: str,
+    *,
+    allow_real_aws: bool = False,
 ) -> VerifyResult:
     """Re-scan AWS and verify the original problem is gone and SSH extra guard passes."""
     try:
@@ -63,13 +65,26 @@ def verify_fix(
         )
 
     try:
-        scan = scan_aws(session)
+        scan = scan_aws(session, allow_real_aws=allow_real_aws)
     except Exception as exc:
         return VerifyResult(
             trusted=False,
             target_sg_address=target_sg_address,
             group_id=group_id,
             reasons=[f"second scan failed: {exc}"],
+        )
+
+    ec2_unreadable = [
+        item
+        for item in scan.not_checked
+        if item.startswith(("ec2:describe_security_groups", "ec2:describe_security_group_rules"))
+    ]
+    if ec2_unreadable:
+        return VerifyResult(
+            trusted=False,
+            target_sg_address=target_sg_address,
+            group_id=group_id,
+            reasons=["could not read security group state from AWS: " + "; ".join(ec2_unreadable)],
         )
 
     # C2: the security group ID from state must actually exist in the scanned AWS inventory
