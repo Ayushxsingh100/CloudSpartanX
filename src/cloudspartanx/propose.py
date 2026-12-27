@@ -118,7 +118,11 @@ def _normalized_folder_hash(folder: Path) -> str:
     h = hashlib.sha256()
     root = Path(folder)
     files = sorted(
-        (p for p in root.rglob("*") if p.is_file() and ".terraform" not in p.parts),
+        (
+            p
+            for p in root.rglob("*")
+            if p.is_file() and ".terraform" not in p.parts and ".git" not in p.parts
+        ),
         key=lambda p: p.relative_to(root).as_posix(),
     )
     for path in files:
@@ -163,19 +167,23 @@ def propose_fix(
     branch_name: str = "cloudspartanx/fix-ssh",
     base_branch: str | None = None,
     is_demo: bool = True,
+    dl_modules_dir: Path | None = None,
+    code_subdir: str = ".",
 ) -> ProposalResult:
     """Re-verify the exact files and either write a dry-run folder or open a GitHub PR."""
     old_path = Path(old_dir)
     new_path = Path(new_dir)
+    old_check_dir = old_path / code_subdir if code_subdir != "." else old_path
+    new_check_dir = new_path / code_subdir if code_subdir != "." else new_path
 
-    recheck = check_folders(old_path, new_path)
+    recheck = check_folders(old_check_dir, new_check_dir)
     if recheck.outcome != PASS:
         raise ProposalRefusedError(
             f"re-check did not pass ({recheck.outcome}): {'; '.join(recheck.reasons)}"
         )
 
     guard_ok, guard_violations = check_ssh_extra_guard(
-        new_path, fix_result.target_sg_address, old_dir=old_path
+        new_check_dir, fix_result.target_sg_address, old_dir=old_check_dir
     )
     if not guard_ok:
         raise ProposalRefusedError(
@@ -246,26 +254,54 @@ def propose_fix(
                     if target_file.exists():
                         target_file.unlink()
 
-                # Re-verify the exact files inside the worktree against origin/<base>
-                wt_check = check_folders(base_snap, dest)
-                if wt_check.outcome != PASS:
-                    raise ProposalRefusedError(
-                        f"worktree re-check did not pass ({wt_check.outcome}): "
-                        f"{'; '.join(wt_check.reasons)}"
-                    )
-                wt_guard_ok, wt_guard_violations = check_ssh_extra_guard(
-                    dest, fix_result.target_sg_address, old_dir=base_snap
+                # B4: copy .terraform/modules for check only when downloaded modules are used
+                src_dl_mods = (
+                    Path(dl_modules_dir)
+                    if dl_modules_dir is not None
+                    else old_check_dir / ".terraform" / "modules"
                 )
-                if not wt_guard_ok:
-                    raise ProposalRefusedError(
-                        "worktree extra guard failed: " + "; ".join(wt_guard_violations)
+                wt_base_check = base_snap / code_subdir if code_subdir != "." else base_snap
+                wt_new_check = dest / code_subdir if code_subdir != "." else dest
+                copied_mods: list[Path] = []
+                if src_dl_mods.is_dir():
+                    for side in (wt_base_check, wt_new_check):
+                        mod_dst = side / ".terraform" / "modules"
+                        if not mod_dst.exists():
+                            mod_dst.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copytree(src_dl_mods, mod_dst)
+                            copied_mods.append(side / ".terraform")
+
+                try:
+                    # Re-verify the exact files inside the worktree against origin/<base>
+                    wt_check = check_folders(wt_base_check, wt_new_check)
+                    if wt_check.outcome != PASS:
+                        raise ProposalRefusedError(
+                            f"worktree re-check did not pass ({wt_check.outcome}): "
+                            f"{'; '.join(wt_check.reasons)}"
+                        )
+                    wt_guard_ok, wt_guard_violations = check_ssh_extra_guard(
+                        wt_new_check, fix_result.target_sg_address, old_dir=wt_base_check
                     )
+                    if not wt_guard_ok:
+                        raise ProposalRefusedError(
+                            "worktree extra guard failed: " + "; ".join(wt_guard_violations)
+                        )
+                finally:
+                    for tf_dir in copied_mods:
+                        if tf_dir.exists():
+                            shutil.rmtree(tf_dir)
 
                 if modified:
-                    rel_mod = [f"{target_subdir}/{name}" for name in modified]
+                    rel_mod = [
+                        f"{target_subdir}/{name}" if target_subdir != "." else name
+                        for name in modified
+                    ]
                     subprocess.run(["git", "add", "--", *rel_mod], cwd=wt_dir, check=True)
                 if deleted:
-                    rel_del = [f"{target_subdir}/{name}" for name in deleted]
+                    rel_del = [
+                        f"{target_subdir}/{name}" if target_subdir != "." else name
+                        for name in deleted
+                    ]
                     subprocess.run(["git", "rm", "--", *rel_del], cwd=wt_dir, check=True)
 
                 subprocess.run(["git", "commit", "-m", title], cwd=wt_dir, check=True)

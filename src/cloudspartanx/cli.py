@@ -130,6 +130,7 @@ def _cmd_propose(args: argparse.Namespace) -> int:
             summary = args.summary or f"Open SSH finding on {sg}"
 
         out_dir = Path(args.output) if args.output else Path(".cloudspartanx") / "proposal"
+        dl_mods = old_dir / ".terraform" / "modules"
         proposal = propose_fix(
             old_dir,
             new_dir,
@@ -140,6 +141,8 @@ def _cmd_propose(args: argparse.Namespace) -> int:
             repo_root=Path(args.repo_root) if args.repo_root else Path.cwd(),
             target_subdir=args.target_subdir,
             is_demo=not args.non_demo,
+            dl_modules_dir=dl_mods if dl_mods.is_dir() else None,
+            code_subdir=fix_result.code_subdir,
         )
         print(f"Proposal prepared: {proposal.title}")
         if proposal.pr_url:

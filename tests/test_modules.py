@@ -513,3 +513,218 @@ def test_downloaded_module_finding_goes_to_person_with_zero_model_calls(tmp_path
     assert result.outcome == NOT_CHECKED
     assert len(provider.calls) == 0
     assert "module call" in result.reasons[0]
+
+
+def test_run_fix_loop_on_module_demo_uses_real_address_and_hides_plain_names(
+    tmp_path: Path,
+) -> None:
+    """Part B1/B2: run_fix_loop directly on demo/terraform-modules with real address."""
+    import json
+
+    from llm.validation.patch import TerraformCheck
+
+    from cloudspartanx.fixer import run_fix_loop, save_fix_artifact
+
+    demo_mod = Path(__file__).resolve().parents[1] / "demo" / "terraform-modules"
+    code = tmp_path / "code"
+    shutil.copytree(demo_mod, code)
+
+    def stub_tf(_dir: Path) -> TerraformCheck:
+        return TerraformCheck(ok=True, versions={"terraform": "stub"}, error="")
+
+    result = run_fix_loop(
+        code,
+        "module.sec.aws_security_group_rule.app_ssh_public",
+        model_spec="scripted",
+        terraform_validate=stub_tf,
+        work_root=tmp_path / "work",
+    )
+    assert result.outcome == PASS, result.format_plain()
+    assert len(result.tries) == 2
+    assert result.tries[0].result == BLOCK
+    assert result.tries[1].result == PASS
+    assert result.changed_files == ("modules/sec/main.tf",), result.changed_files
+
+    artifact_dir = save_fix_artifact(
+        result,
+        code,
+        address="module.sec.aws_security_group_rule.app_ssh_public",
+        base_dir=tmp_path / "fixes",
+    )
+    payload_text = (artifact_dir / "result.json").read_text(encoding="utf-8")
+    assert "sec__" not in payload_text, payload_text
+    assert "sec__" not in result.format_plain(), result.format_plain()
+    payload = json.loads(payload_text)
+    assert payload["changed_files"] == ["modules/sec/main.tf"]
+
+
+def test_envs_prod_with_parent_module_and_downloaded_module_proposes_only_module_file(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Part B3/B4: envs/prod -> ../../modules/sec + downloaded module through fix and propose."""
+    import json
+    import os
+    import subprocess
+
+    from llm.validation.patch import TerraformCheck
+
+    from cloudspartanx.fixer import run_fix_loop
+    from cloudspartanx.propose import propose_fix
+
+    def _git(cwd: Path, *args: str) -> str:
+        proc = subprocess.run(
+            ["git", *args],
+            cwd=cwd,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return proc.stdout.strip()
+
+    # Set up local bare repo and clone
+    bare = tmp_path / "remote.git"
+    repo = tmp_path / "repo"
+    gh_bin = tmp_path / "gh_bin"
+    gh_bin.mkdir()
+    if os.name == "nt":
+        gh_script = gh_bin / "gh.bat"
+        gh_script.write_text("@echo off\necho https://example.test/pr/2\n", encoding="utf-8")
+    else:
+        gh_script = gh_bin / "gh"
+        gh_script.write_text("#!/bin/sh\necho https://example.test/pr/2\n", encoding="utf-8")
+        gh_script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{gh_bin}{os.pathsep}{os.environ.get('PATH', '')}")
+
+    _git(tmp_path, "init", "--bare", "-b", "main", str(bare))
+    _git(tmp_path, "clone", str(bare), str(repo))
+    _git(repo, "config", "user.email", "test@example.test")
+    _git(repo, "config", "user.name", "Test User")
+    _git(repo, "checkout", "-b", "main")
+
+    # Layout: envs/prod calls ../../modules/sec and a downloaded module
+    demo_mod = Path(__file__).resolve().parents[1] / "demo" / "terraform-modules"
+    env_dir = repo / "envs" / "prod"
+    mod_dir = repo / "modules" / "sec"
+    env_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(demo_mod / "modules" / "sec", mod_dir)
+
+    main_text = (
+        (demo_mod / "main.tf")
+        .read_text(encoding="utf-8")
+        .replace('source = "./modules/sec"', 'source = "../../modules/sec"')
+    )
+    main_text += (
+        '\nmodule "helper" {\n'
+        '  source  = "registry.terraform.io/example/helper/aws"\n'
+        '  version = "1.0.0"\n'
+        "}\n"
+    )
+    (env_dir / "main.tf").write_text(main_text, encoding="utf-8")
+
+    # Commit repo without .terraform/modules
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "Initial envs/prod layout")
+    _git(repo, "push", "-u", "origin", "main")
+
+    # Add downloaded module locally (not committed, ignored)
+    dl_dir = env_dir / ".terraform" / "modules" / "helper"
+    dl_dir.mkdir(parents=True, exist_ok=True)
+    (dl_dir / "main.tf").write_text('output "ok" {\n  value = "ok"\n}\n', encoding="utf-8")
+    (env_dir / ".terraform" / "modules" / "modules.json").write_text(
+        json.dumps(
+            {
+                "Modules": [
+                    {"Key": "", "Source": "", "Dir": "."},
+                    {
+                        "Key": "helper",
+                        "Source": "registry.terraform.io/example/helper/aws",
+                        "Version": "1.0.0",
+                        "Dir": ".terraform/modules/helper",
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def stub_tf(_dir: Path) -> TerraformCheck:
+        return TerraformCheck(ok=True, versions={"terraform": "stub"}, error="")
+
+    fix_res = run_fix_loop(
+        env_dir,
+        "module.sec.aws_security_group_rule.app_ssh_public",
+        model_spec="scripted",
+        terraform_validate=stub_tf,
+        work_root=tmp_path / "work",
+    )
+    assert fix_res.outcome == PASS, fix_res.format_plain()
+    assert fix_res.code_subdir == "envs/prod", fix_res.code_subdir
+    assert fix_res.changed_files == ("modules/sec/main.tf",), fix_res.changed_files
+    assert fix_res.winning_dir is not None
+
+    proposal = propose_fix(
+        repo,
+        fix_res.winning_dir,
+        fix_res,
+        problem_summary="Open SSH inside shared module",
+        github=True,
+        repo_root=repo,
+        target_subdir=".",
+        base_branch="main",
+        is_demo=False,
+        dl_modules_dir=env_dir / ".terraform" / "modules",
+        code_subdir=fix_res.code_subdir,
+    )
+    assert proposal.pr_url == "https://example.test/pr/2"
+    changed = _git(repo, "diff", "--name-only", "origin/main", proposal.branch_name)
+    assert changed.splitlines() == ["modules/sec/main.tf"], changed
+
+
+def test_root_newer_rule_type_ssh_fix_deletes_and_passes(tmp_path: Path) -> None:
+    """Part B1: newer rule type in a root folder without modules is deleted and passes."""
+    from llm.validation.patch import TerraformCheck
+
+    from cloudspartanx.fixer import run_fix_loop
+
+    demo_tf = Path(__file__).resolve().parents[1] / "demo" / "terraform"
+    code = tmp_path / "code"
+    shutil.copytree(demo_tf, code)
+    main_tf = code / "main.tf"
+    text = main_tf.read_text(encoding="utf-8")
+    old_block = (
+        'resource "aws_security_group_rule" "app_ssh_public" {\n'
+        '  type              = "ingress"\n'
+        '  protocol          = "tcp"\n'
+        "  from_port         = 22\n"
+        "  to_port           = 22\n"
+        '  cidr_blocks       = ["0.0.0.0/0"]\n'
+        "  security_group_id = aws_security_group.app.id\n"
+        "}"
+    )
+    new_block = (
+        'resource "aws_vpc_security_group_ingress_rule" "app_ssh_public" {\n'
+        '  ip_protocol       = "tcp"\n'
+        "  from_port         = 22\n"
+        "  to_port           = 22\n"
+        '  cidr_ipv4         = "0.0.0.0/0"\n'
+        "  security_group_id = aws_security_group.app.id\n"
+        "}"
+    )
+    assert old_block in text
+    main_tf.write_text(text.replace(old_block, new_block), encoding="utf-8")
+
+    def stub_tf(_dir: Path) -> TerraformCheck:
+        return TerraformCheck(ok=True, versions={"terraform": "stub"}, error="")
+
+    result = run_fix_loop(
+        code,
+        "aws_vpc_security_group_ingress_rule.app_ssh_public",
+        model_spec="scripted",
+        terraform_validate=stub_tf,
+        work_root=tmp_path / "work",
+    )
+    assert result.outcome == PASS, result.format_plain()
+    assert result.winning_dir is not None
+    fixed_text = (result.winning_dir / "main.tf").read_text(encoding="utf-8")
+    assert "aws_vpc_security_group_ingress_rule" not in fixed_text
+    assert "app_ssh_public" not in fixed_text

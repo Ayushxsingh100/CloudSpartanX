@@ -224,7 +224,7 @@ def _expr_source(expr: Expression, file_bytes: Mapping[str, bytes]) -> str:
     raw = file_bytes.get(rng.file, b"")
     if not raw:
         return repr(expr)
-    return raw[rng.start_byte : rng.end_byte].decode("utf-8").strip()
+    return raw[rng.start_byte : rng.end_byte].replace(b"\r\n", b"\n").decode("utf-8").strip()
 
 
 def _block_source(block: Block, file_bytes: Mapping[str, bytes]) -> str:
@@ -232,7 +232,7 @@ def _block_source(block: Block, file_bytes: Mapping[str, bytes]) -> str:
     raw = file_bytes.get(rng.file, b"")
     if not raw:
         return repr(block)
-    return raw[rng.start_byte : rng.end_byte].decode("utf-8").strip()
+    return raw[rng.start_byte : rng.end_byte].replace(b"\r\n", b"\n").decode("utf-8").strip()
 
 
 def _read_tf_bytes(folder: Path) -> dict[str, bytes]:

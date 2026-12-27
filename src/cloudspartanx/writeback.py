@@ -8,6 +8,7 @@ modifies a newer rule type, or targets a downloaded module.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 from dataclasses import dataclass
@@ -29,6 +30,17 @@ class WritebackResult:
     dst_dir: Path
     changed_files: tuple[str, ...]
     affected_instances: int
+    source_root: Path | None = None
+    code_subdir: str = "."
+
+
+def common_source_root(code_dir: Path, expanded: ExpandedFolder) -> Path:
+    """B3: smallest folder holding code_dir and all of its local module directories."""
+    paths = [Path(code_dir).resolve()]
+    paths.extend(p.resolve() for p in expanded.local_module_dirs)
+    if len(paths) == 1:
+        return paths[0]
+    return Path(os.path.commonpath([str(p) for p in paths])).resolve()
 
 
 def _reverse_block(
@@ -135,8 +147,10 @@ def apply_patch_to_source(
     patch_text: str,
     changed_plain_addresses: list[str],
 ) -> WritebackResult:
-    """Copy ``src_root`` to ``dst_dir`` and apply a flat-folder patch into real source files."""
-    src = Path(src_root).resolve()
+    """Copy common source root to ``dst_dir`` and apply a flat-folder patch to real files."""
+    code_root = Path(src_root).resolve()
+    src = common_source_root(code_root, expanded)
+    code_subdir = code_root.relative_to(src).as_posix() if code_root != src else "."
     dst = Path(dst_dir)
     if dst.exists():
         shutil.rmtree(dst)
@@ -224,4 +238,6 @@ def apply_patch_to_source(
         dst_dir=dst,
         changed_files=tuple(sorted(touched_files)),
         affected_instances=max(1, len(affected_prefixes)),
+        source_root=src,
+        code_subdir=code_subdir,
     )
