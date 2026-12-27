@@ -46,6 +46,13 @@ First run, with the engine's prompt only (`evals/results/ollama-phi4-mini-3.8b.j
 
 Since then the fixer also shows the model the real Terraform code it may change, explains how to answer, and repairs three small format mistakes (`guide.py`). The checker judges the result as before.
 
+Second run, with the real code and guide (`evals/results/ollama-phi4-mini-3.8b-cloudspartanx-guide-1.json`, complete, 13 cases, `ollama:phi4-mini:3.8b`):
+
+- Without notes (`no_notes`): 11 of 13 passed (11 valid first patch, 11 on first try, 1 removed wanted access).
+- With notes (`notes`): 12 of 13 passed (11 valid first patch, 9 on first try, 1 removed wanted access). Without block reasons (`no_reason`): 0 of 2 passed.
+- `notes_against_no_notes.helps` is `true` (`notes`: `[11, -16]` vs `no_notes`: `[10, -10]`), so `RAG_DEFAULT` is set to `True` in `src/cloudspartanx/rag.py`.
+- Some of these cases were used to improve the prompt, and one run per case is a small sample.
+
 ## Design decisions (Phase 3)
 
 - **The notes live in the code, not in Supabase.** The set is small, needs no server, and every change to it is reviewed.

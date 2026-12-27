@@ -19,7 +19,7 @@ from core.domain.resource import Resource
 from cloudspartanx.knowledge import NOTES, Note
 
 # Set by the comparison in evals/results: on only if the notes helped a real model.
-RAG_DEFAULT: Final = False
+RAG_DEFAULT: Final = True
 TOP_NOTES: Final = 3
 _K1: Final = 1.2
 _B: Final = 0.75
