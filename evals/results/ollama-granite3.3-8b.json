@@ -1,0 +1,54 @@
+{
+  "model": "ollama:granite3.3:8b",
+  "runs": [],
+  "summary": {
+    "arms": {
+      "no_notes": {
+        "runs": 0,
+        "valid_first_patch": 0,
+        "passed": 0,
+        "passed_on_first_try": 0,
+        "removed_wanted_access": 0
+      },
+      "notes": {
+        "runs": 0,
+        "valid_first_patch": 0,
+        "passed": 0,
+        "passed_on_first_try": 0,
+        "removed_wanted_access": 0
+      },
+      "no_reason": {
+        "runs": 0,
+        "valid_first_patch": 0,
+        "passed": 0,
+        "passed_on_first_try": 0,
+        "removed_wanted_access": 0
+      }
+    },
+    "notes_against_no_notes": {
+      "cases": 0,
+      "notes": [
+        0,
+        0
+      ],
+      "no_notes": [
+        0,
+        0
+      ],
+      "helps": false
+    },
+    "reason_against_no_reason": {
+      "cases": 0,
+      "no_notes": [
+        0,
+        0
+      ],
+      "no_reason": [
+        0,
+        0
+      ],
+      "helps": false
+    }
+  },
+  "complete": false
+}
