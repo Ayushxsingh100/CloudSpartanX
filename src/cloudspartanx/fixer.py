@@ -139,12 +139,35 @@ def _rule_covers_port_22(protocol: str | None, from_port: int | None, to_port: i
     return from_port <= 22 <= to_port
 
 
-def check_ssh_extra_guard(folder: Path, sg_address: str) -> tuple[bool, list[str]]:
-    """Extra guard (fact 7) on a Terraform folder for one security group.
+def _rule_sig(rule: Any) -> str:
+    return json.dumps(rule.core_json(), sort_keys=True, separators=(",", ":"))
 
-    Port-22 ingress on sg_address may only allow security-group references or CIDR ranges
-    fully inside 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 or fc00::/7.
-    Anything else, including any unknown/indeterminate value, is a Block.
+
+def _is_private_ssh_22_only(rule: Any) -> bool:
+    if rule.protocol is None or rule.protocol.upper() != "TCP":
+        return False
+    if rule.from_port != 22 or rule.to_port != 22:
+        return False
+    if rule.prefix_list_ids:
+        return False
+    for cidr in (*rule.ipv4_sources, *rule.ipv6_sources):
+        if not _cidr_fully_inside_allowed(cidr):
+            return False
+    return True
+
+
+def check_ssh_extra_guard(
+    folder: Path, sg_address: str, *, old_dir: Path | None = None
+) -> tuple[bool, list[str]]:
+    """Extra guard across all security groups (Part B).
+
+    A fix may only remove or narrow access. When ``old_dir`` is provided, compare
+    every security group in ``old_dir`` against ``folder`` and block if:
+    - a new security group is created;
+    - an ingress rule is added or changed unless it is on ``sg_address``, TCP/22 only,
+      and from private ranges (RFC1918 / fc00::/7) or security groups only;
+    - an egress rule is added or changed;
+    - any rule's target group or source is unknown/indeterminate/unsupported.
     """
     norm = normalize_directory(Path(folder), now=_NOW)
     if norm.resources is None:
@@ -156,6 +179,7 @@ def check_ssh_extra_guard(folder: Path, sg_address: str) -> tuple[bool, list[str
     if group_rules is None:
         return False, [f"security group {sg_address} not found in candidate folder"]
 
+    # Check port-22 SSH rules on the finding's security group
     for rule in (*group_rules.ingress, *group_rules.unresolved_direction):
         if rule.direction is None:
             violations.append(f"{rule.source_address}: rule direction is unknown")
@@ -181,6 +205,62 @@ def check_ssh_extra_guard(folder: Path, sg_address: str) -> tuple[bool, list[str
                     f"{rule.source_address}: SSH allowed from {cidr} "
                     "(outside allowed private ranges)"
                 )
+
+    if old_dir is None:
+        return not violations, violations
+
+    old_norm = normalize_directory(Path(old_dir), now=_NOW)
+    if old_norm.resources is None:
+        return False, ["cannot parse old Terraform folder for extra guard"]
+
+    old_sgs = {
+        r.address for r in old_norm.resources if r.resource_type == "aws_security_group"
+    }
+    new_sgs = {
+        r.address for r in norm.resources if r.resource_type == "aws_security_group"
+    }
+    for created_sg in sorted(new_sgs - old_sgs):
+        violations.append(f"new security group created: {created_sg}")
+
+    old_index = index_rules(old_norm.resources)
+    for target_sg, grp in sorted(index.items()):
+        old_grp = old_index.get(target_sg)
+        old_ingress = {_rule_sig(r) for r in old_grp.ingress} if old_grp else set()
+        old_egress = {_rule_sig(r) for r in old_grp.egress} if old_grp else set()
+
+        for rule in (*grp.ingress, *grp.egress, *grp.unresolved_direction):
+            if target_sg.startswith(("UNRESOLVED:", "EXTERNAL:")):
+                violations.append(
+                    f"{rule.source_address}: target security group is unknown ({target_sg})"
+                )
+                continue
+            if rule.direction is None or not rule.determinate or rule.unsupported:
+                problems = ", ".join(rule.problems) if rule.problems else "unknown direction"
+                violations.append(
+                    f"{rule.source_address}: rule is indeterminate or unsupported ({problems})"
+                )
+                continue
+
+        for rule in grp.ingress:
+            if _rule_sig(rule) in old_ingress:
+                continue
+            if target_sg != sg_address:
+                violations.append(
+                    f"{rule.source_address}: adds/changes ingress rule on {target_sg} "
+                    f"(only {sg_address} may be narrowed)"
+                )
+            elif not _is_private_ssh_22_only(rule):
+                violations.append(
+                    f"{rule.source_address}: adds/changes non-private or non-TCP/22 "
+                    f"ingress rule on {target_sg}"
+                )
+
+        for rule in grp.egress:
+            if _rule_sig(rule) in old_egress:
+                continue
+            violations.append(
+                f"{rule.source_address}: adds or widens egress rule on {target_sg}"
+            )
 
     return not violations, violations
 
@@ -577,8 +657,10 @@ def run_fix_loop(
             reasons.append(reason)
             continue
 
-        # Extra guard (fact 7): SSH port 22 must be private or SG reference only
-        guard_ok, guard_violations = check_ssh_extra_guard(cand_dir, sg_address)
+        # Extra guard (Part B): compare all security groups; only allow removing or narrowing
+        guard_ok, guard_violations = check_ssh_extra_guard(
+            cand_dir, sg_address, old_dir=code_path
+        )
         if not guard_ok:
             reason = "SSH extra guard blocked candidate: " + "; ".join(guard_violations)
             tries.append(

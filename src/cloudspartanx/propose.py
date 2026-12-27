@@ -132,7 +132,9 @@ def propose_fix(
             f"re-check did not pass ({recheck.outcome}): {'; '.join(recheck.reasons)}"
         )
 
-    guard_ok, guard_violations = check_ssh_extra_guard(new_path, fix_result.target_sg_address)
+    guard_ok, guard_violations = check_ssh_extra_guard(
+        new_path, fix_result.target_sg_address, old_dir=old_path
+    )
     if not guard_ok:
         raise ProposalRefusedError(
             "SSH extra guard failed on re-check: " + "; ".join(guard_violations)
