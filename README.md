@@ -37,7 +37,11 @@ CloudSpartanX finds security problems in AWS infrastructure, proposes a fix in t
 
 ## Notes evaluation (Step 8)
 
-- Model evaluation result: **NOT RUN / incomplete** (details in `evals/results/`). `RAG_DEFAULT` in `src/cloudspartanx/rag.py` stays `False`; pass `--notes` to opt in.
+- Model: `ollama:phi4-mini:3.8b` (complete run, 13 cases × 3 arms, saved in `evals/results/ollama-phi4-mini-3.8b.json`).
+- Without notes (`no_notes`): 0 of 13 passed, 0 valid first patch, 3 removed wanted access.
+- With notes (`notes`): 0 of 13 passed, 0 valid first patch, 3 removed wanted access.
+- Without block reasons (`no_reason`): 0 of 13 passed, 0 valid first patch, 3 removed wanted access.
+- Decision: `notes_against_no_notes.helps` is `false`, so `RAG_DEFAULT` in `src/cloudspartanx/rag.py` stays `False`. Pass `--notes` to opt in.
 - 13 cases with one run each are a small sample.
 
 ## Design decisions (Phase 3)
