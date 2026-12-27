@@ -27,7 +27,7 @@ GEMINI_FREE_TIER_WARNING: Final = (
 class GeminiProvider:
     name = "gemini"
 
-    def __init__(self, *, model: str, api_key: str | None = None, timeout: float = 60.0) -> None:
+    def __init__(self, *, model: str, api_key: str | None = None, timeout: float = 120.0) -> None:
         self.model = model
         key = api_key if api_key is not None else os.environ.get("GEMINI_API_KEY", "")
         if not key:
@@ -44,10 +44,8 @@ class GeminiProvider:
         payload: dict[str, Any] = {
             "systemInstruction": {"parts": [{"text": call.system}]},
             "contents": [{"role": "user", "parts": [{"text": call.task}]}],
-            "generationConfig": {
-                "responseMimeType": "application/json",
-                "temperature": call.config.temperature,
-            },
+            # Newer Gemini models no longer take temperature or top_p, so neither is sent.
+            "generationConfig": {"responseMimeType": "application/json"},
         }
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(

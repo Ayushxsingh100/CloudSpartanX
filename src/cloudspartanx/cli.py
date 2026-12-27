@@ -72,6 +72,7 @@ def _cmd_fix(args: argparse.Namespace) -> int:
         return 3
     try:
         from cloudspartanx.fixer import PASS, run_fix_loop, save_fix_artifact
+        from cloudspartanx.rag import RAG_DEFAULT
 
         code_dir = Path(args.code)
         mirror = Path(args.mirror) if args.mirror else None
@@ -80,6 +81,7 @@ def _cmd_fix(args: argparse.Namespace) -> int:
             args.address,
             model_spec=args.model,
             mirror_dir=mirror,
+            rag=RAG_DEFAULT if args.notes is None else args.notes,
         )
         for t in result.tries:
             append_event(
@@ -89,12 +91,18 @@ def _cmd_fix(args: argparse.Namespace) -> int:
                     "attempt": t.attempt,
                     "model": t.model,
                     "prompt_version": t.prompt_version,
+                    "documents": list(t.documents),
                     "result": t.result,
                     "reason": t.reason,
                 },
                 path=DEFAULT_HISTORY_PATH,
             )
         artifact_dir = save_fix_artifact(result, code_dir, address=args.address)
+        append_event(
+            "fix_saved",
+            {"fix_id": artifact_dir.name, "address": args.address, "outcome": result.outcome},
+            path=DEFAULT_HISTORY_PATH,
+        )
         print(result.format_plain())
         print(f"Fix artifact saved to: {artifact_dir}")
         return 0 if result.outcome == PASS else 1
@@ -209,10 +217,63 @@ def _cmd_demo(args: argparse.Namespace) -> int:
 
         mirror = Path(args.mirror) if args.mirror else None
         hist = Path(args.history) if args.history else DEFAULT_HISTORY_PATH
-        result = run_demo(modules=bool(args.modules), mirror_dir=mirror, history_path=hist)
+        result = run_demo(
+            modules=bool(args.modules),
+            mirror_dir=mirror,
+            history_path=hist,
+            export_path=Path(args.export) if args.export else None,
+        )
         for line in result.output_lines:
             print(line)
         return 0 if result.verify_result.trusted else 1
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
+def _cmd_export(args: argparse.Namespace) -> int:
+    try:
+        from cloudspartanx.export import add_second_scan, read_events, write_export
+
+        fix_dir = Path(args.fix)
+        run = json.loads((fix_dir / "run.json").read_text(encoding="utf-8"))
+        add_second_scan(run, fix_dir.resolve().name, read_events(DEFAULT_HISTORY_PATH))
+        out = write_export(run, Path(args.out))
+        print(f"Run exported to: {out} (status: {run['status']})")
+        return 0
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
+def _cmd_eval(args: argparse.Namespace) -> int:
+    try:
+        from cloudspartanx.evaluate import load_cases, run_eval
+        from cloudspartanx.fixer import default_terraform_validate, make_provider
+
+        if args.model == "scripted":
+            raise ValueError("the AI tests need a real model: ollama:<model> or gemini:<model>")
+        cases_file = Path(args.cases)
+        safe_name = "".join(c if c.isalnum() or c in ".-" else "-" for c in args.model)
+        out = Path(args.out) if args.out else Path("evals") / "results" / f"{safe_name}.json"
+        pause = args.pause
+        if pause is None:
+            pause = 7.0 if args.model.startswith("gemini:") else 0.0
+        doc = run_eval(
+            load_cases(cases_file),
+            out,
+            repo_root=Path(args.repo_root),
+            model_spec=args.model,
+            make=lambda: make_provider(args.model)[0],
+            terraform_validate=default_terraform_validate(
+                Path(args.mirror) if args.mirror else None
+            ),
+            pause=pause,
+        )
+        print(json.dumps(doc["summary"], indent=2))
+        if not doc["complete"]:
+            print("Not complete: run the same command again later to continue.")
+        return 0 if doc["complete"] else 2
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 3
@@ -248,6 +309,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_fix.add_argument("--mirror", help="Path to hashicorp/aws 6.53.0 provider mirror")
     p_fix.add_argument("--fake", action="store_true", help="Use simulated mode (Phase 1)")
+    p_fix.add_argument(
+        "--notes",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Show documentation notes to the model (RAG)",
+    )
     p_fix.set_defaults(func=_cmd_fix)
 
     p_prop = sub.add_parser("propose", help="Re-verify a fix and prepare a pull request")
@@ -280,7 +347,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_demo.add_argument("--mirror", help="Path to hashicorp/aws 6.53.0 provider mirror")
     p_demo.add_argument("--history", help="Path to history.jsonl")
+    p_demo.add_argument("--export", help="Path to write the run for the dashboard (JSON)")
     p_demo.set_defaults(func=_cmd_demo)
+
+    p_exp = sub.add_parser("export", help="Write a saved fix as a file for the dashboard")
+    p_exp.add_argument("--fix", required=True, help="Saved fix (.cloudspartanx/fixes/<id>)")
+    p_exp.add_argument("--out", default="run.json", help="Path of the JSON file")
+    p_exp.set_defaults(func=_cmd_export)
+
+    p_eval = sub.add_parser("eval", help="Test the fixer with a real model, with and without notes")
+    p_eval.add_argument("--model", required=True, help="ollama:<model> or gemini:<model>")
+    p_eval.add_argument("--cases", default="evals/cases.json", help="Path to the cases file")
+    p_eval.add_argument("--repo-root", default=".", help="Folder that holds demo/")
+    p_eval.add_argument("--out", help="Result file; finished runs in it are not repeated")
+    p_eval.add_argument("--mirror", help="Path to hashicorp/aws 6.53.0 provider mirror")
+    p_eval.add_argument("--pause", type=float, help="Seconds to wait before each model call")
+    p_eval.set_defaults(func=_cmd_eval)
 
     return parser
 

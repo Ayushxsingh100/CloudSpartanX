@@ -5,10 +5,12 @@ from __future__ import annotations
 import shutil
 import tempfile
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from moto import mock_aws
 
+from cloudspartanx.export import build_export, write_export
 from cloudspartanx.fake_aws import simulated_deploy
 from cloudspartanx.fixer import PASS, FixResult, TerraformValidateFn, run_fix_loop
 from cloudspartanx.history import append_event
@@ -41,6 +43,7 @@ def run_demo(
     mirror_dir: Path | None = None,
     history_path: Path | None = None,
     simulate_deploy_after_merge: bool = True,
+    export_path: Path | None = None,
 ) -> DemoResult:
     """Run the full loop in one process on a temporary copy of demo/terraform(-modules)."""
     source_dir = Path(demo_dir) if demo_dir else _default_demo_dir(modules=modules)
@@ -151,7 +154,7 @@ def run_demo(
                 deployed2.session, deployed2.state_path, fix_result.target_sg_address
             )
             say(verify_result.format_plain())
-            append_event(
+            scan_event = append_event(
                 "second_scan",
                 {
                     "trusted": verify_result.trusted,
@@ -159,6 +162,26 @@ def run_demo(
                     "reasons": verify_result.reasons,
                 },
                 path=hist,
+            )
+
+        if export_path is not None:
+            write_export(
+                build_export(
+                    fix_result=fix_result,
+                    address=target.address,
+                    report=fix_result.winning_report,
+                    diff_text=proposal.diff,
+                    second_scan=scan_event,
+                    created_at=datetime.now(UTC).isoformat(timespec="seconds"),
+                    finding={
+                        "type": target.finding.finding_type,
+                        "severity": target.finding.severity,
+                        "file": target.file,
+                        "line": target.line,
+                        "description": target.finding.description,
+                    },
+                ),
+                export_path,
             )
 
         return DemoResult(
