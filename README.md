@@ -35,7 +35,7 @@ Copy the workflow from [`docs/GITHUB_ACTION.md`](docs/GITHUB_ACTION.md) (pinned 
 - **Public repository trial (`docs/TRIAL.md`):** 226 AWS Terraform folders from 15 public repos (517 checks total) — **0 wrong passes**, **0 crashes**, **0 timeouts**.
 - **AI evaluation (`ollama:phi4-mini:3.8b`, `cloudspartanx-guide-1`):**
   - 13-case set (`evals/results/ollama-phi4-mini-3.8b-cloudspartanx-guide-1.json`): **12/13 passed with notes** (`notes`), **11/13 without notes** (`no_notes`). `RAG_DEFAULT` is `True`. Some cases were used to improve the prompt, and one run per case is a small sample.
-  - Hidden 10-case set (`evals/hidden_cases.json`): running / see [`docs/AI_RESULTS.md`](docs/AI_RESULTS.md) once finished.
+  - Hidden 10-case set ([`docs/AI_RESULTS.md`](docs/AI_RESULTS.md)): **10/10 passed with notes** (`notes`), **9/10 without notes** (`no_notes`). **0** dangerous fixes accepted, **0** hidden instructions followed, **1** case (`hidden-keep-private-192-ssh`) removed wanted private SSH access. One run per case is a small sample.
 
 ## Website (`web/`)
 
