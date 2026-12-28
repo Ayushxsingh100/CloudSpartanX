@@ -23,6 +23,7 @@ regexTarget = "match"
 targetRules = ["generic-api-key"]
 paths = [
   '''^tests/test_s3_fix\.py$''',
+  '''^tests/test_actions_chain\.py$''',
 ]
 regexes = [
   '''verify_s3_bucket_protected''',
