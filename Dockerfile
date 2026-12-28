@@ -10,12 +10,13 @@ RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
 WORKDIR /build
+COPY requirements-api.lock ./
+RUN pip install --require-hashes -r requirements-api.lock
+
 COPY pyproject.toml README.md ./
 COPY engine ./engine
 COPY src ./src
-
-RUN pip install --no-deps ./engine && \
-    pip install ".[api]"
+RUN pip install --no-deps --no-build-isolation --no-index ./engine .
 
 # --- Runtime stage (no compilers, no pip cache, non-root) ---
 FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS runtime
@@ -35,4 +36,4 @@ USER 10001:10001
 
 EXPOSE 8000
 
-CMD ["uvicorn", "cloudspartanx_api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "cloudspartanx_api.app:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

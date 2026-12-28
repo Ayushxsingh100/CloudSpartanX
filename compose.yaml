@@ -29,6 +29,7 @@ services:
     mem_limit: 512m
 
   migrate:
+    image: csx-phase6-app
     build:
       context: .
       dockerfile: Dockerfile
@@ -63,9 +64,7 @@ services:
     restart: "no"
 
   api:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: csx-phase6-app
     environment:
       CSX_DATABASE_URL: postgresql://csx_api:${CSX_DB_API_PASSWORD}@db:5432/${CSX_DB_NAME:-cloudspartanx}
       CSX_CORS_ORIGINS: ${CSX_CORS_ORIGINS:-}
@@ -89,16 +88,14 @@ services:
       - ALL
     mem_limit: 512m
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3).read()"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3).read()"]
       interval: 10s
       timeout: 5s
       retries: 5
     restart: unless-stopped
 
   worker:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: csx-phase6-app
     command: ["python", "-m", "cloudspartanx_api.worker"]
     environment:
       CSX_DATABASE_URL: postgresql://csx_worker:${CSX_DB_WORKER_PASSWORD}@db:5432/${CSX_DB_NAME:-cloudspartanx}
@@ -115,6 +112,11 @@ services:
     cap_drop:
       - ALL
     mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, sys, time; sys.exit(time.time() - os.path.getmtime('/tmp/csx-worker-alive') > 300)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
 
 networks:

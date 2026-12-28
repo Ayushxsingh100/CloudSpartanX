@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import re
-from pathlib import PurePosixPath
 from typing import Any, Final, Literal
 
 from core.domain.redaction import Redactor
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from cloudspartanx_api.config import MAX_JOB_FILES, MAX_JOB_TOTAL_BYTES, TOKEN_MAX_DAYS
 
@@ -25,14 +24,29 @@ _WINDOWS_RESERVED: Final = frozenset(
         *(f"LPT{i}" for i in range(1, 10)),
     }
 )
-_DRIVE_RE: Final = re.compile(r"^[A-Za-z]:")
+# One part of a file path: plain letters, digits, "_", "-", "." and spaces inside the name.
+_NAME_PART_RE: Final = re.compile(r"[A-Za-z0-9_-](?:[A-Za-z0-9_. -]{0,98}[A-Za-z0-9_-])?")
+_ACCOUNT_RE: Final = re.compile(r"(?<![0-9A-Za-z])\d{12}(?![0-9A-Za-z])")
+_EMAIL_RE: Final = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def has_nul(value: Any) -> bool:
+    """PostgreSQL cannot store the NUL character."""
+    if isinstance(value, str):
+        return "\0" in value
+    if isinstance(value, dict):
+        return any(has_nul(k) or has_nul(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(has_nul(v) for v in value)
+    return False
 
 
 def redact_and_scrub(value: Any) -> Any:
-    """Redact secrets and strip local filesystem paths recursively."""
+    """Redact secrets, AWS account numbers, email addresses and local paths."""
     redacted = Redactor().redact(value).payload
     if isinstance(redacted, str):
-        return _LOCAL_PATH_RE.sub("<path>", redacted)
+        text = _LOCAL_PATH_RE.sub("<path>", redacted)
+        return _EMAIL_RE.sub("<email>", _ACCOUNT_RE.sub("<account>", text))
     if isinstance(redacted, dict):
         return {k: redact_and_scrub(v) for k, v in redacted.items()}
     if isinstance(redacted, list):
@@ -49,29 +63,37 @@ def validate_tf_bundle(files: dict[str, str], label: str) -> dict[str, str]:
     seen_lower: set[str] = set()
     total = 0
     for name, content in files.items():
-        if not name or "\\" in name or "\0" in name or _DRIVE_RE.match(name):
-            raise ValueError(f"invalid file name in {label}: {name!r}")
-        if name.startswith("/") or not name.endswith(".tf"):
-            raise ValueError(f"file must be relative and end in .tf: {name!r}")
-        parts = PurePosixPath(name).parts
-        if any(p in ("", ".", "..") for p in parts):
-            raise ValueError(f"path traversal not allowed in {label}: {name!r}")
+        parts = name.split("/")
+        if len(name) > 200 or not name.endswith(".tf"):
+            raise ValueError(f"file name in {label} must be short and end in .tf")
+        if not all(_NAME_PART_RE.fullmatch(p) for p in parts):
+            raise ValueError(f"file name not allowed in {label}")
         for part in parts:
-            stem = part.split(".", 1)[0].upper()
+            stem = part.split(".", 1)[0].rstrip().upper()
             if stem in _WINDOWS_RESERVED:
-                raise ValueError(f"reserved Windows name not allowed: {name!r}")
+                raise ValueError(f"reserved Windows name in {label}")
         low = name.lower()
         if low in seen_lower:
-            raise ValueError(f"case-insensitive duplicate file name: {name!r}")
+            raise ValueError(f"two names in {label} differ only in upper and lower case")
         seen_lower.add(low)
         total += len(content.encode("utf-8"))
         if total > MAX_JOB_TOTAL_BYTES:
             raise ValueError(f"{label} exceeds {MAX_JOB_TOTAL_BYTES} bytes")
+    folders = {low.rsplit("/", i)[0] for low in seen_lower for i in range(1, low.count("/") + 1)}
+    if folders & seen_lower:
+        raise ValueError(f"a name in {label} is used for a file and for a folder")
     return files
 
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_nul(cls, data: Any) -> Any:
+        if has_nul(data):
+            raise ValueError("NUL characters are not allowed")
+        return data
 
 
 class CreateTokenRequest(StrictModel):

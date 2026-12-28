@@ -27,6 +27,11 @@ class Principal:
     read_only: bool = False
     auth_kind: str = "token"  # "token" | "jwt"
 
+    @property
+    def limited(self) -> bool:
+        """A token for one project or for reading only cannot manage the account."""
+        return self.read_only or self.scoped_project_id is not None
+
 
 def generate_api_token() -> tuple[str, str]:
     """Return (plain_token_shown_once, sha256_hex_digest)."""

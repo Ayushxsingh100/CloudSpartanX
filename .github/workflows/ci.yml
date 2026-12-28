@@ -82,23 +82,18 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
-      - name: Build image and validate compose config
+      - name: Start the containers
         run: |
-          docker build -t csx-phase6-api:ci .
-          python - <<'PY'
-          import secrets, pathlib
-          pathlib.Path(".env").write_text(
-              "\n".join([
-                  f"CSX_DB_OWNER_PASSWORD={secrets.token_urlsafe(18)}",
-                  f"CSX_DB_API_PASSWORD={secrets.token_urlsafe(18)}",
-                  f"CSX_DB_WORKER_PASSWORD={secrets.token_urlsafe(18)}",
-                  "CSX_DB_NAME=cloudspartanx",
-              ]) + "\n",
-              encoding="utf-8",
-          )
-          PY
-          docker compose -p csx-phase6 config >/dev/null
-          rm -f .env
+          python3 tools/dev_env.py
+          docker compose -p csx-phase6 up --build -d --wait --wait-timeout 180
+      - name: Send a safe and a dangerous check
+        run: python3 tools/compose_smoke.py
+      - name: Show the logs
+        if: failure()
+        run: docker compose -p csx-phase6 logs --tail 50
+      - name: Stop and remove
+        if: always()
+        run: docker compose -p csx-phase6 down -v
 
   web:
     name: web

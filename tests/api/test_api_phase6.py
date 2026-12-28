@@ -8,6 +8,8 @@ import secrets
 import subprocess
 import sys
 import urllib.parse
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -25,7 +27,7 @@ from cloudspartanx_api.auth import (
     verify_supabase_jwt,
 )
 from cloudspartanx_api.config import Settings
-from cloudspartanx_api.db import append_audit_event, connect, verify_audit_chain
+from cloudspartanx_api.db import append_audit_event, connect, user_tx, verify_audit_chain
 from cloudspartanx_api.schemas import UploadRunRequest, redact_and_scrub, validate_tf_bundle
 from cloudspartanx_api.worker import (
     claim_next_job,
@@ -158,8 +160,12 @@ def test_schemas_reject_unknown_fields_and_redact_secrets() -> None:
         UploadRunRequest.model_validate(payload)
 
     scrubbed = redact_and_scrub(
-        {"msg": "leak at C:\\Users\\alice\\secret.tf and /home/alice/key.pem"}
+        {
+            "msg": "leak at C:\\Users\\alice\\secret.tf and /home/alice/key.pem "
+            "in 123456789012 by alice@example.com"
+        }
     )
+    assert "123456789012" not in scrubbed["msg"]
     assert "alice" not in scrubbed["msg"]
     assert "<path>" in scrubbed["msg"]
 
@@ -173,6 +179,17 @@ def test_tf_bundle_rejects_traversal_and_non_tf() -> None:
         validate_tf_bundle({"CON.tf": "x"}, "old_files")
     with pytest.raises(ValueError):
         validate_tf_bundle({"Main.tf": "a", "main.tf": "b"}, "old_files")
+    for names in (
+        ["main.tf", "./main.tf"],
+        ["a//x.tf", "a/x.tf"],
+        ["a.tf", "a.tf/b.tf"],
+        [".terraform/x.tf"],
+        ["CON .tf"],
+        ["a\n.tf"],
+        ["C:x.tf"],
+    ):
+        with pytest.raises(ValueError):
+            validate_tf_bundle(dict.fromkeys(names, "x"), "new_files")
     assert validate_tf_bundle({"envs/prod/main.tf": "resource {}"}, "old_files")
 
 
@@ -286,6 +303,30 @@ def test_rls_blocks_without_user_id_and_across_projects(pg_env: dict[str, str]) 
         cur.execute("SELECT count(*) AS n FROM projects WHERE id = %s", (pid,))
         assert int(cur.fetchone()["n"]) == 1
 
+    # Bob cannot let himself in, read accounts or tokens, or fake a server result
+    import psycopg
+
+    with connect(pg_env["api"]) as conn, user_tx(conn, u2) as cur:
+        cur.execute("SELECT count(*) AS n FROM users")
+        assert int(cur.fetchone()["n"]) == 1
+        cur.execute("SELECT count(*) AS n FROM api_tokens WHERE user_id = %s", (u1,))
+        assert int(cur.fetchone()["n"]) == 0
+    for user, statement in (
+        (u2, "INSERT INTO members (project_id, user_id, role) VALUES (%(p)s, %(u)s, 'owner')"),
+        (
+            u1,
+            "INSERT INTO runs (project_id, source, status, payload) "
+            "VALUES (%(p)s, 'server_check', 'pass', '{}')",
+        ),
+        (u1, "SELECT csx_append_audit(%(p)s, gen_random_uuid(), 'a.fake', '')"),
+    ):
+        with (
+            connect(pg_env["api"]) as conn,
+            pytest.raises(psycopg.Error),
+            user_tx(conn, user) as cur,
+        ):
+            cur.execute(statement, {"p": pid, "u": user})
+
 
 def test_runtime_roles_least_privilege_and_audit_immutable(pg_env: dict[str, str]) -> None:
     import psycopg
@@ -384,6 +425,11 @@ def test_tokens_create_list_revoke_and_scope_limits(pg_env: dict[str, str]) -> N
         ).status_code
         == 403
     )
+    # A limited token sees and revokes only itself
+    seen = client.get("/v1/tokens", headers=roh).json()["items"]
+    assert [t["id"] for t in seen] == [ro["id"]]
+    main_id = client.get("/v1/tokens", headers=h).json()["items"][-1]["id"]
+    assert client.delete(f"/v1/tokens/{main_id}", headers=roh).status_code == 404
 
 
 def test_projects_crud_and_non_member_404(pg_env: dict[str, str]) -> None:
@@ -418,6 +464,27 @@ def test_members_rbac_and_last_owner_conflict_409(pg_env: dict[str, str]) -> Non
         ).status_code
         == 409
     )
+    # Two owners who demote each other at the same moment: one owner always stays
+    for _ in range(5):
+        race = client.post("/v1/projects", json={"name": "race"}, headers=h1).json()["id"]
+        url = f"/v1/projects/{race}/members/"
+        client.put(url + u2, json={"user_id": u2, "role": "owner"}, headers=h1)
+        with ThreadPoolExecutor(2) as pool:
+            list(
+                pool.map(
+                    lambda who, url=url: client.put(
+                        url + who[0], json={"user_id": who[0], "role": "viewer"}, headers=who[1]
+                    ),
+                    [(u1, h1), (u2, h2)],
+                )
+            )
+        members = client.get(f"/v1/projects/{race}/members", headers=h1).json()["items"]
+        assert [m["role"] for m in members].count("owner") >= 1
+    nobody = str(uuid.uuid4())
+    unknown = {"user_id": nobody, "role": "viewer"}
+    url = f"/v1/projects/{pid}/members/{nobody}"
+    assert client.put(url, json=unknown, headers=h1).status_code == 404
+
     # Add viewer
     assert (
         client.put(
@@ -461,6 +528,7 @@ def test_runs_upload_source_paging_filters_and_idempotency(pg_env: dict[str, str
     assert r1.status_code == 201
     assert r1.json()["source"] == "uploaded"
     assert r1.json()["reported_status"] == "trusted"
+    assert r1.json()["status"] == "claim"
 
     # Same key + same payload replays 201 with same id
     r1_dup = client.post(
@@ -470,6 +538,26 @@ def test_runs_upload_source_paging_filters_and_idempotency(pg_env: dict[str, str
     )
     assert r1_dup.status_code == 201
     assert r1_dup.json()["id"] == r1.json()["id"]
+
+    # Same key at the same moment gives one run
+    with ThreadPoolExecutor(6) as pool:
+        answers = list(
+            pool.map(
+                lambda _: client.post(
+                    f"/v1/projects/{pid}/runs",
+                    json=same_payload,
+                    headers={**h1, "Idempotency-Key": "k2"},
+                ),
+                range(6),
+            )
+        )
+    assert len({a.json()["id"] for a in answers}) == 1
+    # A deleted run leaves no copy behind the key
+    second = answers[0].json()["id"]
+    assert client.delete(f"/v1/projects/{pid}/runs/{second}", headers=h1).status_code == 204
+    with connect(pg_env["owner"]) as conn, conn.cursor() as cur:
+        cur.execute("SELECT response_body FROM idempotency_keys WHERE idem_key = 'k2'")
+        assert cur.fetchone()["response_body"] == {"id": second}
 
     # Same key + different payload returns 409
     r1_bad = client.post(
@@ -514,6 +602,9 @@ def test_error_format_problem_json_and_body_size_limit_413(pg_env: dict[str, str
     assert r413.status_code == 413
     assert r413.headers["content-type"].startswith("application/problem+json")
 
+    nul = client.post("/v1/projects", json={"name": "a\0b"}, headers=h1)
+    assert nul.status_code == 422
+
 
 def test_rate_limit_returns_429_with_retry_after(pg_env: dict[str, str]) -> None:
     from cloudspartanx_api.app import ApiError, _check_rate_limit
@@ -554,6 +645,42 @@ def test_worker_claims_executes_creates_server_check_and_deletes_inputs(
     with connect(pg_env["owner"]) as conn, conn.cursor() as cur:
         cur.execute("SELECT count(*) AS n FROM job_inputs WHERE job_id = %s", (jid,))
         assert int(cur.fetchone()["n"]) == 0
+        # The worker writes into the same chain as the API
+        assert verify_audit_chain(cur, pid)
+        assert verify_audit_chain(cur, None)
+
+    # Not checked says what was not checked
+    broken = {"main.tf": 'module "x" {\n  source = "./gone"\n}\n'}
+    jid = client.post(
+        f"/v1/projects/{pid}/checks", json={"old_files": old_files, "new_files": broken}, headers=h1
+    ).json()["id"]
+    assert run_once(pg_env["worker"]) is True
+    result = client.get(f"/v1/projects/{pid}/jobs/{jid}", headers=h1).json()["result"]
+    assert result["outcome"] == "NOT_CHECKED" and result["not_checked"]
+
+
+def test_worker_timeout_fails_after_three_tries_and_retry_needs_the_files(
+    pg_env: dict[str, str],
+) -> None:
+    _, t1 = create_user(pg_env["owner"], "wk-retry")
+    client = _make_client(pg_env["api"])
+    h1 = {"Authorization": f"Bearer {t1}"}
+    pid = client.post("/v1/projects", json={"name": "wr"}, headers=h1).json()["id"]
+    files = {
+        "old_files": _tf_bundle(FIXTURES / "baseline"),
+        "new_files": _tf_bundle(FIXTURES / "patch_safe"),
+    }
+    jid = client.post(f"/v1/projects/{pid}/checks", json=files, headers=h1).json()["id"]
+    for _ in range(3):
+        assert run_once(pg_env["worker"], timeout_seconds=0) is True
+    url = f"/v1/projects/{pid}/jobs/{jid}"
+    job = client.get(url, headers=h1).json()
+    assert job["status"] == "failed" and job["error"] == "check timed out" and not job["result"]
+    assert client.get(f"/v1/projects/{pid}/runs", headers=h1).json()["items"] == []
+    assert client.post(f"{url}/retry", headers=h1).status_code == 422
+    assert client.post(f"{url}/retry", json=files, headers=h1).status_code == 200
+    assert run_once(pg_env["worker"]) is True
+    assert client.get(url, headers=h1).json()["result"]["outcome"] == "PASS"
 
 
 def test_worker_cancel_deletes_inputs_and_cleanup_removes_expired(pg_env: dict[str, str]) -> None:

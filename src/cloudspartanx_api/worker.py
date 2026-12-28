@@ -12,7 +12,9 @@ import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
+
+import psycopg
 
 from cloudspartanx_api.config import (
     JOB_CLEANUP_INTERVAL_SECONDS,
@@ -23,6 +25,7 @@ from cloudspartanx_api.config import (
 from cloudspartanx_api.db import append_audit_event, connect
 from cloudspartanx_api.schemas import redact_and_scrub
 
+HEARTBEAT_FILE: Final = Path(tempfile.gettempdir()) / "csx-worker-alive"
 _STRIPPED_ENV_KEYS = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "PYTHONIOENCODING")
 
 _CHECK_RUNNER_CODE = """
@@ -36,6 +39,7 @@ report = check_folders(old_dir, new_dir)
 out = {
     "outcome": report.outcome,
     "reasons": list(report.reasons),
+    "not_checked": list(report.not_checked),
     "existing_problems": list(report.existing_problems),
     "rules": [
         {
@@ -100,10 +104,13 @@ def run_check_subprocess(
 
 
 def cleanup_expired_inputs(database_url: str) -> int:
-    """Delete ephemeral job_inputs rows whose TTL has expired."""
+    """Delete job files, idempotency keys and rate limit rows that are past their time."""
     with connect(database_url) as conn, conn.transaction(), conn.cursor() as cur:
         cur.execute("DELETE FROM job_inputs WHERE expires_at <= now()")
-        return int(cur.rowcount or 0)
+        deleted = int(cur.rowcount or 0)
+        cur.execute("DELETE FROM idempotency_keys WHERE expires_at <= now()")
+        cur.execute("DELETE FROM rate_limits WHERE window_start < now() - interval '1 hour'")
+        return deleted
 
 
 def claim_next_job(database_url: str) -> dict[str, Any] | None:
@@ -336,13 +343,22 @@ def main() -> int:
     if not db_url:
         print("Error: CSX_DATABASE_URL is required", file=sys.stderr)
         return 1
-    last_cleanup = 0.0
+    last_cleanup: float | None = None
     while True:
-        now = time.monotonic()
-        if (now - last_cleanup) >= JOB_CLEANUP_INTERVAL_SECONDS:
-            cleanup_expired_inputs(db_url)
-            last_cleanup = now
-        if not run_once(db_url):
+        try:
+            if last_cleanup is None or (
+                time.monotonic() - last_cleanup >= JOB_CLEANUP_INTERVAL_SECONDS
+            ):
+                cleanup_expired_inputs(db_url)
+                last_cleanup = time.monotonic()
+            worked = run_once(db_url)
+            HEARTBEAT_FILE.touch()
+        except psycopg.Error as exc:
+            # The database may restart. The lease gives an open job back after a minute.
+            print(json.dumps({"event": "worker_error", "type": type(exc).__name__}), flush=True)
+            worked = False
+            time.sleep(4.0)
+        if not worked:
             time.sleep(1.0)
 
 

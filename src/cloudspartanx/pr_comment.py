@@ -14,6 +14,8 @@ import urllib.request
 from typing import Any, Final
 
 MAX_COMMENT_CHARS: Final = 60_000
+_ACTIONS_LOGIN: Final = "github-actions[bot]"
+_MAX_COMMENT_PAGES: Final = 20
 _MD_SPECIAL: Final = re.compile(r"([\\`*_{}\[\]()#+\-.!|>@])")
 _MARKER_RE: Final = re.compile(
     r"<!--\s*cloudspartanx:folder=([a-f0-9]{16})\s+sha=([a-f0-9]{7,40})\s*-->"
@@ -27,7 +29,8 @@ def folder_marker_id(code_path: str) -> str:
 def escape_comment_text(text: str) -> str:
     """Escape HTML, Markdown control chars, and @mentions so PR code cannot ping or inject."""
     single_line = " ".join(str(text).replace("\r", " ").replace("\n", " ").split())
-    return _MD_SPECIAL.sub(r"\\\1", html.escape(single_line, quote=True))
+    escaped = _MD_SPECIAL.sub(r"\\\1", html.escape(single_line, quote=True))
+    return escaped.replace(":", "&#58;")  # no automatic links
 
 
 def build_comment_body(
@@ -47,7 +50,7 @@ def build_comment_body(
         f"<!-- cloudspartanx:folder={marker_id} sha={safe_sha.lower()} -->",
         f"### CloudSpartanX Check: {escape_comment_text(headline)}",
         "",
-        f"- **Folder:** `{escape_comment_text(code_path)}`",
+        f"- **Folder:** {escape_comment_text(code_path)}",
         f"- **Commit:** `{safe_sha[:7].lower()}`",
         # Reserved for Phase 10 cost estimate section.
     ]
@@ -102,6 +105,19 @@ def _github_request(
         return json.loads(raw) if raw else None
 
 
+def _own_login(call: Any, base: str, token: str) -> str:
+    """The account of the token. The workflow's own token may not ask GitHub who it is."""
+    try:
+        login = str((call(f"{base}/user", token=token, method="GET") or {}).get("login", ""))
+    except urllib.error.HTTPError as exc:
+        if exc.code not in (401, 403):
+            raise
+        return _ACTIONS_LOGIN
+    if not login:
+        raise RuntimeError("could not determine token account login")
+    return login
+
+
 def upsert_pr_comment(
     *,
     api_url: str,
@@ -111,7 +127,6 @@ def upsert_pr_comment(
     code_path: str,
     commit_sha: str,
     body: str,
-    commit_order: list[str] | None = None,
     requester: Any | None = None,
 ) -> str:
     """Create or update the bot's own PR comment for ``code_path``.
@@ -121,45 +136,32 @@ def upsert_pr_comment(
     """
     call = requester or _github_request
     base = api_url.rstrip("/")
-    me = call(f"{base}/user", token=token, method="GET")
-    own_login = str(me.get("login", "")).strip()
-    if not own_login:
-        raise RuntimeError("could not determine token account login")
+    pull = call(f"{base}/repos/{repo}/pulls/{pr_number}", token=token, method="GET") or {}
+    head = str((pull.get("head") or {}).get("sha", "")).lower()
+    if head and head != commit_sha.lower():
+        return "skipped_stale"  # a newer commit has its own run
 
-    comments_url = f"{base}/repos/{repo}/issues/{pr_number}/comments?per_page=100"
-    comments = call(comments_url, token=token, method="GET") or []
+    own_login = _own_login(call, base, token)
     marker_id = folder_marker_id(code_path)
-
     existing: dict[str, Any] | None = None
-    existing_sha = ""
-    for comment in comments:
-        author = str((comment.get("user") or {}).get("login", ""))
-        if author != own_login:
-            continue
-        cbody = str(comment.get("body", ""))
-        m = _MARKER_RE.search(cbody)
-        if m and m.group(1) == marker_id:
-            existing = comment
-            existing_sha = m.group(2).lower()
+    for page in range(1, _MAX_COMMENT_PAGES + 1):
+        comments = (
+            call(
+                f"{base}/repos/{repo}/issues/{pr_number}/comments?per_page=100&page={page}",
+                token=token,
+                method="GET",
+            )
+            or []
+        )
+        for comment in comments:
+            if str((comment.get("user") or {}).get("login", "")) != own_login:
+                continue
+            m = _MARKER_RE.search(str(comment.get("body", "")))
+            if m and m.group(1) == marker_id:
+                existing = comment
+                break
+        if existing is not None or len(comments) < 100:
             break
-
-    # Stale-run guard: if we know commit order and existing comment is for a newer commit, skip
-    if existing is not None and commit_order:
-        norm = [c.lower() for c in commit_order]
-        cur = commit_sha.lower()
-        cur_idx = next(
-            (i for i, c in enumerate(norm) if c.startswith(cur) or cur.startswith(c)), -1
-        )
-        old_idx = next(
-            (
-                i
-                for i, c in enumerate(norm)
-                if c.startswith(existing_sha) or existing_sha.startswith(c)
-            ),
-            -1,
-        )
-        if cur_idx != -1 and old_idx != -1 and cur_idx < old_idx:
-            return "skipped_stale"
 
     if existing is not None:
         cid = existing["id"]

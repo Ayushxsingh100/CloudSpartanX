@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import urllib.error
 from typing import Any
 
 from cloudspartanx.pr_comment import (
@@ -12,7 +13,7 @@ from cloudspartanx.pr_comment import (
 
 
 def _fake_github(
-    existing: list[dict[str, Any]], login: str = "github-actions[bot]"
+    existing: list[dict[str, Any]], head: str, *, login: str = "github-actions[bot]"
 ) -> tuple[Any, list[tuple[str, str, Any]]]:
     calls: list[tuple[str, str, Any]] = []
 
@@ -20,9 +21,14 @@ def _fake_github(
         del token
         calls.append((method, url, payload))
         if method == "GET" and url.endswith("/user"):
+            if login == "github-actions[bot]":  # GitHub refuses this to the workflow's token
+                raise urllib.error.HTTPError(url, 403, "Forbidden", {}, None)  # type: ignore
             return {"login": login}
+        if method == "GET" and "/pulls/" in url:
+            return {"head": {"sha": head}}
         if method == "GET" and "/issues/" in url and "/comments" in url:
-            return existing
+            page = int(url.rsplit("page=", 1)[1])
+            return existing[(page - 1) * 100 : page * 100]
         return {"id": 99}
 
     return requester, calls
@@ -37,7 +43,7 @@ def test_pr_comment_creates_updates_and_ignores_other_accounts() -> None:
     )
     # Other user's comment with the same marker must NOT be updated
     other_comment = {"id": 10, "user": {"login": "attacker"}, "body": body1}
-    req, calls = _fake_github([other_comment])
+    req, calls = _fake_github([other_comment], "aaaa111")
     result = upsert_pr_comment(
         api_url="https://api.github.com",
         repo="o/r",
@@ -50,10 +56,11 @@ def test_pr_comment_creates_updates_and_ignores_other_accounts() -> None:
     )
     assert result == "created"
     assert any(m == "POST" and u.endswith("/issues/1/comments") for m, u, _ in calls)
+    assert not any(m == "PATCH" for m, _, _ in calls)
 
     # Own bot comment with matching marker IS updated in place
     own_comment = {"id": 42, "user": {"login": "github-actions[bot]"}, "body": body1}
-    req2, calls2 = _fake_github([other_comment, own_comment])
+    req2, calls2 = _fake_github([other_comment] * 150 + [own_comment], "bbbb222")
     result2 = upsert_pr_comment(
         api_url="https://api.github.com",
         repo="o/r",
@@ -79,6 +86,7 @@ def test_pr_comment_escapes_mentions_html_and_skips_stale_commit() -> None:
     assert "\\@admin" in body
     assert "<script>" not in body
     assert "[link]" not in body
+    assert "https:" not in body
     assert "\n# h" not in body
 
     newer = build_comment_body(
@@ -87,7 +95,9 @@ def test_pr_comment_escapes_mentions_html_and_skips_stale_commit() -> None:
         headline="PASS",
         reasons=[],
     )
-    req, calls = _fake_github([{"id": 7, "user": {"login": "github-actions[bot]"}, "body": newer}])
+    req, calls = _fake_github(
+        [{"id": 7, "user": {"login": "github-actions[bot]"}, "body": newer}], "bbbb222"
+    )
     res = upsert_pr_comment(
         api_url="https://api.github.com",
         repo="o/r",
@@ -96,7 +106,6 @@ def test_pr_comment_escapes_mentions_html_and_skips_stale_commit() -> None:
         code_path="infra",
         commit_sha="aaaa111",
         body=body,
-        commit_order=["aaaa111", "bbbb222"],
         requester=req,
     )
     assert res == "skipped_stale"

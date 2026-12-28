@@ -8,10 +8,11 @@ import base64
 import hashlib
 import json
 import logging
+import re
 import sys
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 import jwt
 import psycopg
@@ -40,7 +41,7 @@ from cloudspartanx_api.config import (
     RATE_LIMIT_WINDOW_SECONDS,
     Settings,
 )
-from cloudspartanx_api.db import append_audit_event, connect, user_tx
+from cloudspartanx_api.db import append_audit_event, connect, tx_lock, user_tx
 from cloudspartanx_api.schemas import (
     CreateProjectRequest,
     CreateTokenRequest,
@@ -50,6 +51,8 @@ from cloudspartanx_api.schemas import (
     UploadRunRequest,
     redact_and_scrub,
 )
+
+_REQUEST_ID_RE: Final = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 logger = logging.getLogger("cloudspartanx_api")
 if not logger.handlers:
@@ -127,6 +130,19 @@ def _decode_cursor(cursor: str | None) -> tuple[datetime, str] | None:
         data = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
         return datetime.fromisoformat(data["t"]), str(uuid.UUID(data["i"]))
     except Exception as exc:
+        raise ApiError(400, "invalid_cursor", "Invalid pagination cursor") from exc
+
+
+def _encode_seq(seq: int) -> str:
+    return base64.urlsafe_b64encode(str(seq).encode("ascii")).decode("ascii").rstrip("=")
+
+
+def _decode_seq(cursor: str | None) -> int | None:
+    if not cursor:
+        return None
+    try:
+        return int(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode("ascii")[:18])
+    except ValueError as exc:
         raise ApiError(400, "invalid_cursor", "Invalid pagination cursor") from exc
 
 
@@ -215,6 +231,8 @@ def _read_idempotency(
     idem_key: str,
     request_hash: str,
 ) -> tuple[int, dict[str, Any]] | None:
+    # The same key at the same moment: the second request waits here and then finds the answer.
+    tx_lock(cur, "idempotency", user_id, project_id, idem_key)
     cur.execute(
         """
         SELECT request_hash, status_code, response_body, expires_at
@@ -276,6 +294,24 @@ def _save_idempotency(
     )
 
 
+def _insert_job_input(
+    cur: psycopg.Cursor[Any], job_id: str, project_id: str, body: StartCheckRequest
+) -> None:
+    cur.execute(
+        """
+        INSERT INTO job_inputs (job_id, project_id, old_files, new_files, expires_at)
+        VALUES (%s, %s, %s::jsonb, %s::jsonb, now() + make_interval(secs => %s))
+        """,
+        (
+            job_id,
+            project_id,
+            json.dumps(body.old_files),
+            json.dumps(body.new_files),
+            JOB_INPUT_TTL_SECONDS,
+        ),
+    )
+
+
 def _format_run(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": str(row["id"]),
@@ -325,7 +361,9 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
 
     @app.middleware("http")
     async def request_guard_middleware(request: Request, call_next: Any) -> Response:
-        req_id = request.headers.get("X-Request-Id", "").strip() or str(uuid.uuid4())
+        req_id = request.headers.get("X-Request-Id", "").strip()
+        if not _REQUEST_ID_RE.fullmatch(req_id):
+            req_id = str(uuid.uuid4())
         request.state.request_id = req_id
 
         # Streaming body size limit (1 MB) before parsing
@@ -363,14 +401,19 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             request._body = body  # noqa: SLF001
 
         start = datetime.now(UTC)
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            # Never let the server print the error: a database error can hold the sent content.
+            _log_json("unhandled_error", request_id=req_id, error_type=type(exc).__name__)
+            response = _problem(500, "internal_error", "Internal server error", "", req_id)
         elapsed_ms = int((datetime.now(UTC) - start).total_seconds() * 1000)
         response.headers["X-Request-Id"] = req_id
         _log_json(
             "http_request",
             request_id=req_id,
             method=request.method,
-            path=request.url.path,
+            path=getattr(request.scope.get("route"), "path", "unmatched"),
             status=response.status_code,
             ms=elapsed_ms,
         )
@@ -402,10 +445,12 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         title = str(exc.detail) if exc.status_code in (404, 405) else "Request failed"
         return _problem(exc.status_code, code, title, "", req_id)
 
-    @app.exception_handler(Exception)
-    async def handle_unexpected(request: Request, exc: Exception) -> JSONResponse:
+    @app.exception_handler(psycopg.Error)
+    async def handle_database_error(request: Request, exc: psycopg.Error) -> JSONResponse:
         req_id = getattr(request.state, "request_id", str(uuid.uuid4()))
-        _log_json("unhandled_error", request_id=req_id, error_type=type(exc).__name__)
+        _log_json("database_error", request_id=req_id, error_type=type(exc).__name__)
+        if isinstance(exc, psycopg.OperationalError):
+            return _problem(503, "unavailable", "Service unavailable", "", req_id)
         return _problem(500, "internal_error", "Internal server error", "", req_id)
 
     def _require_db() -> str:
@@ -429,23 +474,17 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
 
         if raw_token.startswith("csx_"):
             digest = hash_token(raw_token)
-            _check_rate_limit(db_url, f"tok:{digest[:16]}", limit=RATE_LIMIT_PER_TOKEN)
             with connect(db_url) as conn, conn.transaction(), conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT id, user_id, project_id, read_only, expires_at, revoked_at
-                    FROM api_tokens
-                    WHERE token_hash = %s
-                    """,
-                    (digest,),
-                )
+                cur.execute("SELECT * FROM csx_find_token(%s)", (digest,))
                 row = cur.fetchone()
             if (
                 row is None
                 or row["revoked_at"] is not None
                 or row["expires_at"] <= datetime.now(UTC)
             ):
+                _check_rate_limit(db_url, f"ip:{client_ip}", limit=RATE_LIMIT_PER_IP)
                 raise ApiError(401, "invalid_token", "Invalid or expired token")
+            _check_rate_limit(db_url, f"tok:{row['id']}", limit=RATE_LIMIT_PER_TOKEN)
             return Principal(
                 user_id=str(row["user_id"]),
                 token_id=str(row["id"]),
@@ -458,25 +497,18 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         _check_rate_limit(db_url, f"ip:{client_ip}", limit=RATE_LIMIT_PER_IP)
         try:
             claims = verify_supabase_jwt(raw_token, cfg, jwks_key=jwt_test_key)
-        except jwt.InvalidTokenError as exc:
+        except jwt.PyJWTError as exc:
             raise ApiError(401, "invalid_token", "Invalid or expired token") from exc
         sub = str(claims.get("sub", "")).strip()
         if not sub:
             raise ApiError(401, "invalid_token", "Invalid token subject")
-        display_name = str(
-            claims.get("name") or claims.get("user_metadata", {}).get("name") or "GitHub User"
-        )[:120]
+        meta = claims.get("user_metadata")
+        name = claims.get("name") or (meta.get("name") if isinstance(meta, dict) else None)
+        display_name = str(name or "").replace("\0", "").strip()[:120]
+        if not display_name or "@" in display_name:  # never keep an email address
+            display_name = "GitHub User"
         with connect(db_url) as conn, conn.transaction(), conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO users (provider, provider_subject, display_name)
-                VALUES ('supabase', %s, %s)
-                ON CONFLICT (provider, provider_subject) DO UPDATE
-                  SET display_name = EXCLUDED.display_name
-                RETURNING id
-                """,
-                (sub, display_name),
-            )
+            cur.execute("SELECT csx_sign_in(%s, %s) AS id", (sub.replace("\0", ""), display_name))
             row = cur.fetchone()
             assert row is not None
             user_id = str(row["id"])
@@ -520,10 +552,16 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
 
     @app.delete("/v1/me", status_code=204)
     def delete_me(principal: Principal = Depends(get_principal)) -> Response:
-        if principal.read_only or principal.scoped_project_id is not None:
+        if principal.limited:
             raise ApiError(403, "forbidden", "Forbidden")
         db_url = _require_db()
         with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            cur.execute(
+                "SELECT project_id, role FROM members WHERE user_id = %s",
+                (principal.user_id,),
+            )
+            for pid in sorted(str(m["project_id"]) for m in cur.fetchall()):
+                tx_lock(cur, "members", pid)
             cur.execute(
                 "SELECT project_id, role FROM members WHERE user_id = %s",
                 (principal.user_id,),
@@ -561,15 +599,9 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         body: CreateTokenRequest,
         principal: Principal = Depends(get_principal),
     ) -> dict[str, Any]:
-        if principal.read_only and not body.read_only:
-            raise ApiError(403, "forbidden", "Read-only token cannot mint write tokens")
-        scoped_pid: str | None = None
-        if body.project_id is not None:
-            scoped_pid = _parse_uuid(body.project_id)
-        if principal.scoped_project_id is not None:
-            if scoped_pid is not None and scoped_pid != principal.scoped_project_id:
-                raise ApiError(403, "forbidden", "Forbidden")
-            scoped_pid = principal.scoped_project_id
+        if principal.limited:
+            raise ApiError(403, "forbidden", "A limited token cannot create tokens")
+        scoped_pid = _parse_uuid(body.project_id) if body.project_id is not None else None
 
         db_url = _require_db()
         plain, digest = generate_api_token()
@@ -607,16 +639,17 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
 
     @app.get("/v1/tokens")
     def list_tokens(principal: Principal = Depends(get_principal)) -> dict[str, Any]:
+        own_only = principal.token_id if principal.limited else None
         db_url = _require_db()
         with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
             cur.execute(
                 """
                 SELECT id, label, project_id, read_only, expires_at, revoked_at, created_at
                 FROM api_tokens
-                WHERE user_id = %s
+                WHERE user_id = %s AND (%s::uuid IS NULL OR id = %s::uuid)
                 ORDER BY created_at DESC, id DESC
                 """,
-                (principal.user_id,),
+                (principal.user_id, own_only, own_only),
             )
             rows = cur.fetchall()
         return {
@@ -640,6 +673,8 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         principal: Principal = Depends(get_principal),
     ) -> Response:
         tid = _parse_uuid(token_id)
+        if principal.limited and tid != principal.token_id:
+            raise ApiError(404, "not_found", "Not found")
         db_url = _require_db()
         with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
             cur.execute(
@@ -669,7 +704,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         body: CreateProjectRequest,
         principal: Principal = Depends(get_principal),
     ) -> dict[str, Any]:
-        if principal.read_only or principal.scoped_project_id is not None:
+        if principal.limited:
             raise ApiError(403, "forbidden", "Forbidden")
         db_url = _require_db()
         pid = str(uuid.uuid4())
@@ -865,6 +900,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             raise ApiError(400, "invalid_request", "Body user_id must match path")
         db_url = _require_db()
         with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            tx_lock(cur, "members", pid)
             _require_project_access(cur, principal, pid, action="admin")
             current = _get_member_role(cur, pid, uid)
             if current == "owner" and body.role != "owner":
@@ -876,6 +912,16 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                     raise ApiError(
                         409, "last_owner", "Conflict", "Project must keep at least one owner."
                     )
+            if current is None:
+                # The database refuses an unknown user. Say so instead of failing.
+                try:
+                    with cur.connection.transaction():
+                        cur.execute(
+                            "INSERT INTO members (project_id, user_id, role) VALUES (%s, %s, %s)",
+                            (pid, uid, body.role),
+                        )
+                except psycopg.errors.ForeignKeyViolation as exc:
+                    raise ApiError(404, "not_found", "Not found", "Unknown user.") from exc
             cur.execute(
                 """
                 INSERT INTO members (project_id, user_id, role)
@@ -911,6 +957,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         uid = _parse_uuid(member_user_id)
         db_url = _require_db()
         with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            tx_lock(cur, "members", pid)
             _require_project_access(cur, principal, pid, action="admin")
             current = _get_member_role(cur, pid, uid)
             if current is None:
@@ -939,7 +986,9 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
     def upload_run(
         project_id: str,
         body: UploadRunRequest,
-        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        idempotency_key: str | None = Header(
+            default=None, alias="Idempotency-Key", min_length=1, max_length=128
+        ),
         principal: Principal = Depends(get_principal),
     ) -> Response:
         pid = _parse_uuid(project_id)
@@ -951,21 +1000,32 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             if idempotency_key:
                 cached = _read_idempotency(cur, principal.user_id, pid, idempotency_key, req_hash)
                 if cached is not None:
-                    return JSONResponse(status_code=cached[0], content=cached[1])
+                    # Only the ID is kept with the key, so a deleted run is really gone.
+                    cur.execute(
+                        """
+                        SELECT id, project_id, source, reported_status, status, severity,
+                          payload, created_at
+                        FROM runs WHERE project_id = %s AND id = %s
+                        """,
+                        (pid, cached[1]["id"]),
+                    )
+                    first = cur.fetchone()
+                    if first is None:
+                        raise ApiError(404, "not_found", "Not found", "The run was deleted.")
+                    return JSONResponse(status_code=cached[0], content=_format_run(first))
             clean_payload = redact_and_scrub(raw_payload)
-            severity = str(body.finding.severity)[:32]
+            severity = str(clean_payload["finding"]["severity"])[:32]
             reported_status = body.status
             cur.execute(
                 """
                 INSERT INTO runs
                   (project_id, source, reported_status, status, severity, payload, created_by)
-                VALUES (%s, 'uploaded', %s, %s, %s, %s::jsonb, %s)
+                VALUES (%s, 'uploaded', %s, 'claim', %s, %s::jsonb, %s)
                 RETURNING id, project_id, source, reported_status, status, severity,
                   payload, created_at
                 """,
                 (
                     pid,
-                    reported_status,
                     reported_status,
                     severity,
                     json.dumps(clean_payload),
@@ -984,7 +1044,13 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             )
             if idempotency_key:
                 _save_idempotency(
-                    cur, principal.user_id, pid, idempotency_key, req_hash, 201, result
+                    cur,
+                    principal.user_id,
+                    pid,
+                    idempotency_key,
+                    req_hash,
+                    201,
+                    {"id": result["id"]},
                 )
         return JSONResponse(status_code=201, content=result)
 
@@ -992,6 +1058,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
     def list_runs(
         project_id: str,
         status: str | None = Query(default=None),
+        reported_status: str | None = Query(default=None),
         severity: str | None = Query(default=None),
         since: datetime | None = Query(default=None),
         until: datetime | None = Query(default=None),
@@ -1007,6 +1074,9 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         if status:
             where.append("status = %s")
             params.append(status)
+        if reported_status:
+            where.append("reported_status = %s")
+            params.append(reported_status)
         if severity:
             where.append("severity = %s")
             params.append(severity)
@@ -1096,7 +1166,9 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
     def start_check(
         project_id: str,
         body: StartCheckRequest,
-        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        idempotency_key: str | None = Header(
+            default=None, alias="Idempotency-Key", min_length=1, max_length=128
+        ),
         principal: Principal = Depends(get_principal),
     ) -> Response:
         pid = _parse_uuid(project_id)
@@ -1120,20 +1192,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             job_row = cur.fetchone()
             assert job_row is not None
             job_id = str(job_row["id"])
-            expires_at = datetime.now(UTC) + timedelta(seconds=JOB_INPUT_TTL_SECONDS)
-            cur.execute(
-                """
-                INSERT INTO job_inputs (job_id, project_id, old_files, new_files, expires_at)
-                VALUES (%s, %s, %s::jsonb, %s::jsonb, %s)
-                """,
-                (
-                    job_id,
-                    pid,
-                    json.dumps(body.old_files),
-                    json.dumps(body.new_files),
-                    expires_at,
-                ),
-            )
+            _insert_job_input(cur, job_id, pid, body)
             result = _format_job(job_row)
             append_audit_event(
                 cur,
@@ -1272,6 +1331,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
     def retry_job(
         project_id: str,
         job_id: str,
+        body: StartCheckRequest,
         principal: Principal = Depends(get_principal),
     ) -> dict[str, Any]:
         pid = _parse_uuid(project_id)
@@ -1279,11 +1339,11 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         db_url = _require_db()
         with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
             _require_project_access(cur, principal, pid, action="write_ops")
-            # job_inputs has no SELECT grant for csx_api; rely on status/error message only
+            # The files were deleted when the job failed, so the caller sends them again.
             cur.execute(
                 """
                 UPDATE jobs
-                SET status = 'queued', error = NULL, lease_token = NULL,
+                SET status = 'queued', attempts = 0, error = NULL, lease_token = NULL,
                     lease_expires_at = NULL, updated_at = now()
                 WHERE project_id = %s AND id = %s AND status = 'failed'
                 RETURNING id, project_id, kind, status, attempts, max_attempts,
@@ -1298,6 +1358,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 if existing is None:
                     raise ApiError(404, "not_found", "Not found")
                 raise ApiError(409, "invalid_state", "Conflict", "Only failed jobs can be retried.")
+            _insert_job_input(cur, jid, pid, body)
             append_audit_event(
                 cur,
                 project_id=pid,
@@ -1316,13 +1377,13 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         principal: Principal = Depends(get_principal),
     ) -> dict[str, Any]:
         pid = _parse_uuid(project_id)
-        decoded = _decode_cursor(cursor)
+        decoded = _decode_seq(cursor)
         db_url = _require_db()
         where = ["project_id = %s"]
         params: list[Any] = [pid]
         if decoded is not None:
-            where.append("(created_at, id) < (%s, %s)")
-            params.extend([decoded[0], decoded[1]])
+            where.append("seq < %s")
+            params.append(decoded)
         params.append(limit + 1)
         sql = f"""
             SELECT id, seq, project_id, actor_id, action, target_id,
@@ -1338,11 +1399,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             rows = cur.fetchall()
         has_more = len(rows) > limit
         page = rows[:limit]
-        next_cursor = (
-            _encode_cursor(page[-1]["created_at"], str(page[-1]["id"]))
-            if has_more and page
-            else None
-        )
+        next_cursor = _encode_seq(int(page[-1]["seq"])) if has_more and page else None
         return {
             "items": [
                 {

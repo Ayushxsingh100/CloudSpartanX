@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC
 from typing import Any, Final
 
 import psycopg
@@ -28,9 +28,9 @@ def user_tx(conn: psycopg.Connection[Any], user_id: str) -> Iterator[psycopg.Cur
         yield cur
 
 
-def _chain_lock_key(project_id: str | None) -> int:
-    raw = (project_id or "__global__").encode("utf-8")
-    return int.from_bytes(hashlib.sha256(raw).digest()[:8], "big", signed=True)
+def tx_lock(cur: psycopg.Cursor[Any], *parts: str) -> None:
+    """Take a lock on a name until the transaction ends."""
+    cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (":".join(parts),))
 
 
 def append_audit_event(
@@ -40,79 +40,39 @@ def append_audit_event(
     actor_id: str | None,
     action: str,
     target_id: str = "",
-) -> dict[str, Any]:
-    """Append one hash-chained event to audit_events under a per-project advisory lock."""
-    cur.execute("SELECT pg_advisory_xact_lock(%s)", (_chain_lock_key(project_id),))
-    if project_id is None:
-        cur.execute(
-            "SELECT event_hash FROM audit_events WHERE project_id IS NULL ORDER BY seq DESC LIMIT 1"
-        )
-    else:
-        cur.execute(
-            "SELECT event_hash FROM audit_events WHERE project_id = %s ORDER BY seq DESC LIMIT 1",
-            (project_id,),
-        )
-    prev_row = cur.fetchone()
-    prev_hash = str(prev_row["event_hash"]) if prev_row else GENESIS_HASH
-
-    material = json.dumps(
-        {
-            "project_id": project_id,
-            "actor_id": actor_id,
-            "action": action,
-            "target_id": target_id,
-            "prev_hash": prev_hash,
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    event_hash = hashlib.sha256(material).hexdigest()
-
+) -> None:
+    """Add one event. The database function takes the lock and builds the hash chain."""
     cur.execute(
-        """
-        INSERT INTO audit_events (project_id, actor_id, action, target_id, prev_hash, event_hash)
-        VALUES (%s, %s, %s, %s, %s, %s)
-        """,
-        (project_id, actor_id, action, target_id, prev_hash, event_hash),
+        "SELECT csx_append_audit(%s::uuid, %s::uuid, %s, %s)",
+        (project_id, actor_id, action, target_id),
     )
-    return {
-        "project_id": project_id,
-        "actor_id": actor_id,
-        "action": action,
-        "target_id": target_id,
-        "prev_hash": prev_hash,
-        "event_hash": event_hash,
-    }
 
 
-def verify_audit_chain(cur: psycopg.Cursor[Any], project_id: str) -> bool:
-    """Verify the SHA-256 hash chain for a single project's audit events."""
+def verify_audit_chain(cur: psycopg.Cursor[Any], project_id: str | None) -> bool:
+    """Compute the hash chain of one project again. Without a project, the account events."""
     cur.execute(
         """
-        SELECT project_id, actor_id, action, target_id, prev_hash, event_hash
+        SELECT project_id, actor_id, action, target_id, prev_hash, event_hash, created_at
         FROM audit_events
-        WHERE project_id = %s
+        WHERE project_id IS NOT DISTINCT FROM %s::uuid
         ORDER BY seq ASC
         """,
         (project_id,),
     )
     expected_prev = GENESIS_HASH
     for row in cur.fetchall():
-        if row["prev_hash"] != expected_prev:
-            return False
-        material = json.dumps(
-            {
-                "project_id": str(row["project_id"]) if row["project_id"] else None,
-                "actor_id": str(row["actor_id"]) if row["actor_id"] else None,
-                "action": row["action"],
-                "target_id": row["target_id"],
-                "prev_hash": row["prev_hash"],
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-        computed = hashlib.sha256(material).hexdigest()
-        if computed != row["event_hash"]:
+        material = "\n".join(
+            [
+                str(row["project_id"] or ""),
+                str(row["actor_id"] or ""),
+                row["action"],
+                row["target_id"],
+                row["created_at"].astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f"),
+                expected_prev,
+            ]
+        )
+        computed = hashlib.sha256(material.encode("utf-8")).hexdigest()
+        if row["prev_hash"] != expected_prev or row["event_hash"] != computed:
             return False
         expected_prev = computed
     return True

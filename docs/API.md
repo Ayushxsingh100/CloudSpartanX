@@ -13,7 +13,7 @@ The CloudSpartanX API wraps the deterministic Terraform check engine in a FastAP
 py -3.12 tools/dev_env.py
 
 # 2. Build and start PostgreSQL, migrations, API, and worker
-docker compose -p csx-phase6 up --build -d
+docker compose -p csx-phase6 up --build -d --wait
 
 # 3. Create the first local user and print its one-time csx_ API token
 docker compose -p csx-phase6 run --rm migrate python -m cloudspartanx_api.admin create-user --name "local-admin"
@@ -37,15 +37,39 @@ $project = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/v1/projects
 Invoke-RestMethod http://127.0.0.1:8000/v1/projects -Headers $headers
 ```
 
+## Start a check
+
+Send the old and the new `.tf` files. The answer comes from a background job.
+
+```powershell
+$old = @{ "main.tf" = (Get-Content -Raw .\old\main.tf) }
+$new = @{ "main.tf" = (Get-Content -Raw .\new\main.tf) }
+$body = @{ old_files = $old; new_files = $new } | ConvertTo-Json -Depth 4
+$url = "http://127.0.0.1:8000/v1/projects/$($project.id)"
+
+$job = Invoke-RestMethod -Method Post -Uri "$url/checks" -Headers $headers `
+  -ContentType "application/json" -Body $body
+Start-Sleep 5
+(Invoke-RestMethod "$url/jobs/$($job.id)" -Headers $headers).result
+```
+
+The server sees only the files you send. If a `.tfvars` file sets a value, the check does not know it, so compare such a folder with `cloudspartanx check` on your computer instead.
+
+After a failed job, `POST .../jobs/{id}/retry` needs the same two sets of files again, because they were deleted.
+
+To try everything at once, run `py -3.12 tools/compose_smoke.py`. It adds one user and one project.
+
 ## Stop
 
 ```powershell
 docker compose -p csx-phase6 down
 ```
 
+To delete all data too, add `-v`.
+
 ## Security notes
 
-- Uploaded runs are stored with `source: "uploaded"` and `reported_status` as a claim; server-executed checks are stored with `source: "server_check"`.
+- Uploaded runs are stored with `source: "uploaded"`, `status: "claim"` and the sent status in `reported_status`; server-executed checks are stored with `source: "server_check"`.
 - Terraform files submitted to `POST /v1/projects/{id}/checks` are stored only until the job ends (at most 1 hour), then deleted.
 - Errors return `application/problem+json` with a stable `code` and `request_id` — never SQL, paths, tracebacks, or request bodies.
 - Runtime roles (`csx_api`, `csx_worker`) own nothing, cannot bypass RLS, and cannot update or delete `audit_events`.
