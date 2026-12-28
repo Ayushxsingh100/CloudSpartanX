@@ -18,6 +18,10 @@ inputs:
     description: "Git ref for the head version (default: the merge result of the pull request)"
     required: false
     default: ""
+  download-modules:
+    description: "Validate and download Terraform modules before checking (default: false)"
+    required: false
+    default: "false"
 
 runs:
   using: "composite"
@@ -44,6 +48,7 @@ runs:
         # For a pull request, github.sha is the merge result and its first parent is the base.
         CSX_BASE_REF: ${{ inputs.base-ref || (github.event_name == 'pull_request' && format('{0}^1', github.sha)) || '' }}
         CSX_HEAD_REF: ${{ inputs.head-ref || github.sha }}
+        CSX_DOWNLOAD_MODULES: ${{ inputs.download-modules }}
       run: |
         set -euo pipefail
         tmp_base="$(mktemp -d)"
