@@ -26,7 +26,7 @@ def test_second_look_unknown_resource_and_not_asked_read_never_say_none() -> Non
     assert impact["impact_level"] == "unknown"
     assert impact["complete"] is False
     assert any("not found" in r for r in impact["incomplete_reasons"])
-    assert any("not_asked" in r for r in impact["incomplete_reasons"])
+    assert any("incomplete reads: ec2:instances" in r for r in impact["incomplete_reasons"])
 
 
 def test_second_look_guard_ingress_missing_ports_fails_closed() -> None:
