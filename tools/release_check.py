@@ -6,7 +6,6 @@ Runs without AI models and without any real AWS account.
 from __future__ import annotations
 
 import json
-import sys
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
