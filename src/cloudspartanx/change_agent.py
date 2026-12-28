@@ -126,5 +126,8 @@ def plan_change_request(
 
     return ChangePlan(
         status="question",
-        message="Please specify whether to change instance count or instance type (e.g. 'set count to 4').",
+        message=(
+            "Please specify whether to change instance count or instance type "
+            "(e.g. 'set count to 4')."
+        ),
     )
