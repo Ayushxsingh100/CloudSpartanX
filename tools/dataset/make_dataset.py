@@ -236,14 +236,16 @@ def build_dataset(seed: int = DEFAULT_SEED) -> dict[str, list[dict[str, Any]]]:
 
     for gid in all_groups:
         rows = groups[gid]
-        if gid.startswith(("refuse:", "question:")):
-            # Ensure >= 40 refused/question rules in test
-            test.extend(rows)
-        elif gid.startswith("gpu:") and int(gid.split(":")[1]) >= 15:
-            test.extend(rows)
-        elif gid.startswith("backup:") and int(gid.split(":")[1]) >= 18:
-            test.extend(rows)
-        elif gid.startswith("port:") and int(gid.split(":")[1]) in (22, 3389, 5432, 3306, 6379):
+        is_test = (
+            gid.startswith(("refuse:", "question:"))
+            or (gid.startswith("gpu:") and int(gid.split(":")[1]) >= 15)
+            or (gid.startswith("backup:") and int(gid.split(":")[1]) >= 18)
+            or (
+                gid.startswith("port:")
+                and int(gid.split(":")[1]) in (22, 3389, 5432, 3306, 6379)
+            )
+        )
+        if is_test:
             test.extend(rows)
         elif len(val) < 40:
             val.extend(rows)
