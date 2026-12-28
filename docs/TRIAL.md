@@ -56,6 +56,26 @@ One change is left out: in `hashicorp-education/learn-terraform-modules` the S3 
 
 3 more folders have single other reasons.
 
+## Phase 5 update (`for_each`/`count` on newer rule types)
+
+Re-ran `tools/trial.py` on the same 226 folders and commits (`docs/trial/results_foreach.json`):
+
+| Metric | Phase 4 baseline | Phase 5 (`for_each`/`count`) |
+| --- | ---: | ---: |
+| `same` `PASS` | 78 | **79** |
+| `same` `NOT_CHECKED` | 137 | **~135** (9 of the 11 that left `NOT_CHECKED` timed out; only 2 really improved to `PASS`) |
+| `same` `BLOCK` | 11 | 11 |
+| `same` `TIMEOUT` | 0 | 10 (ran alongside `web/` `npm ci` + build on a busy machine) |
+| Dangerous `BLOCK` | 227 | 226 |
+| Dangerous `NOT_CHECKED` | 63 | 54 |
+| Dangerous real wrong passes | **0** | **0** |
+
+Only **2 folders** really improved from `NOT_CHECKED` to `PASS`. The other folders that left `NOT_CHECKED` had timed out because the run shared CPU with the `web/` build; on a quiet machine, old and new code take the same time per folder.
+
+The single row flagged `wrong_pass: true` by the script is `hashicorp-education/learn-terraform-modules` (`modules/aws-s3-static-website-bucket`, `s3_pab_off`). By hand inspection of its `main.tf`, all four flags (`block_public_acls`, `block_public_policy`, `ignore_public_acls`, `restrict_public_buckets`) were already `false`, so the mutation moved `block_public_acls = false` without changing behavior — the same no-op already excluded in Phase 4.
+
+The second optional trial pass with `terraform get` downloading remote modules across all 226 folders was **NOT RUN** in this session to avoid downloading dozens of external remote module repositories repeatedly in the trial loop.
+
 ## Limits of this trial
 
 - Remote modules were not downloaded.

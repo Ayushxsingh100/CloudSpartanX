@@ -547,15 +547,62 @@ class _Flattener:
                 rtype, rname = b.labels[0].value, b.labels[1].value
                 if rtype in NEW_RULE_TYPES:
                     di = NEW_RULE_TYPES[rtype]
+                    rattrs = {a.name: a for a in b.body.items if isinstance(a, Attribute)}
+                    real_base = f"{mp}{rtype}.{rname}"
+                    if "count" in rattrs or "for_each" in rattrs:
+                        kind = "count" if "count" in rattrs else "for_each"
+                        pkey = f"rule_{pre}{rname}"
+                        self.probe[pkey] = (kind, rattrs[kind].expr, n)
+                        self.probe_src[pkey] = render_src(rattrs[kind].expr, n)
+                        if pkey not in self.keys:
+                            continue
+                        resolved_keys = self.keys[pkey]
+                        if resolved_keys is None:
+                            self.opaque[real_base] = (
+                                "newer security group rule has unknown count/for_each"
+                            )
+                            continue
+                        for key in resolved_keys:
+                            seg = _key_tag(key)
+                            disp_seg = _format_instance_segment(rname, key)
+                            plain_addr = f"aws_security_group_rule.{pre}{rname}{seg}__new{di}"
+                            real_addr = f"{mp}{rtype}.{disp_seg}"
+                            if kind == "count":
+                                inst_repl = {("count", "index"): str(key)}
+                            else:
+                                fe_src = render_src(rattrs["for_each"].expr, n)
+                                inst_repl = {
+                                    ("each", "key"): json.dumps(key),
+                                    ("each", "value"): f"({fe_src})[{json.dumps(key)}]",
+                                }
+                            text = self._render_new_rule(
+                                b,
+                                n,
+                                pre,
+                                f"{rname}{seg}",
+                                di,
+                                real_addr,
+                                render_src,
+                                inst_repl=inst_repl,
+                            )
+                            emit(
+                                plain_addr,
+                                text,
+                                n,
+                                b.range.start_line,
+                                real_addr,
+                                plain_type="aws_security_group_rule",
+                                orig_type=rtype,
+                            )
+                        continue
                     plain_addr = f"aws_security_group_rule.{pre}{rname}__new{di}"
-                    real_addr = f"{mp}{rtype}.{rname}"
-                    text = self._render_new_rule(b, n, pre, rname, di, real_addr, render_src)
+                    text = self._render_new_rule(b, n, pre, rname, di, real_base, render_src)
                     emit(
                         plain_addr,
                         text,
                         n,
                         b.range.start_line,
-                        real_addr,
+                        real_base,
                         plain_type="aws_security_group_rule",
                         orig_type=rtype,
                     )
@@ -787,15 +834,29 @@ class _Flattener:
         direction: str,
         real_addr: str,
         render_src: Any,
+        *,
+        inst_repl: dict[tuple[str, str], str] | None = None,
     ) -> str:
         lines = [f'  type = "{direction}"']
         attrs = {a.name: a for a in b.body.items if isinstance(a, Attribute)}
+        has_from_port = False
+        has_to_port = False
         for k, a in attrs.items():
+            if k in ("count", "for_each", "depends_on"):
+                continue
             if k not in _NEW_RULE_ALLOWED_ARGS:
                 self.unsupported_rule_args.append(f"{real_addr}.{k}")
                 continue
-            expr = render_src(a.expr, n)
-            if k == "ip_protocol":
+            expr = render_src(a.expr, n, (), inst_repl)
+            if expr.strip() == "null":
+                continue
+            if k == "from_port":
+                has_from_port = True
+                lines.append(f"  {k} = {expr}")
+            elif k == "to_port":
+                has_to_port = True
+                lines.append(f"  {k} = {expr}")
+            elif k == "ip_protocol":
                 lines.append(f"  protocol = {expr}")
             elif k == "cidr_ipv4":
                 lines.append(f"  cidr_blocks = [{expr}]")
@@ -809,11 +870,11 @@ class _Flattener:
                 continue
             else:
                 lines.append(f"  {k} = {expr}")
-        if "from_port" not in attrs and "to_port" not in attrs:
+        if not has_from_port and not has_to_port:
             lines.extend(["  from_port = 0", "  to_port = 0"])
         for item in b.body.items:
             if isinstance(item, Block):
-                lines.append("  " + render_src(item, n))
+                lines.append("  " + render_src(item, n, (), inst_repl))
         return (
             f'resource "aws_security_group_rule" "{pre}{rname}__new{direction}" {{\n'
             + "\n".join(lines)

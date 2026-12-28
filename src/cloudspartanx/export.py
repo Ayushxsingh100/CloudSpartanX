@@ -76,6 +76,7 @@ def build_export(
     second_scan: dict[str, Any] | None,
     created_at: str,
     finding: dict[str, Any] | None = None,
+    ai_explanation: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Build the export. ``finding`` may add type, severity, file, line and description."""
     scan = second_scan["data"] if second_scan else None
@@ -127,6 +128,8 @@ def build_export(
             else None
         ),
     }
+    if ai_explanation is not None:
+        doc["ai_explanation"] = dict(ai_explanation)
     return _clean(Redactor().redact(doc).payload)
 
 

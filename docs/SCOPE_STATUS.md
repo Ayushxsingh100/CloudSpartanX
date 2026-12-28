@@ -13,9 +13,9 @@
 | 5 | Pull request and second scan | Done | `src/cloudspartanx/propose.py`, `verify.py`, `demo.py`, `tests/test_loop.py`, `tests/test_propose_review.py` |
 | 6 | Module support | Done | `src/cloudspartanx/expand.py`, `writeback.py`, `source_copy.py`, `tests/test_modules.py`, `tests/test_phase2_final.py` |
 | 7 | S3, IAM, newer SG rule types and more rules | Done | `src/cloudspartanx/rules.py`, `tests/test_new_rules.py`, `tests/test_rules.py`, `tests/test_scan_s3_iam.py` |
-| 8 | RAG and the AI tests | Done | RAG was better by one case in each set, a small sample (`docs/AI_RESULTS.md`). `src/cloudspartanx/rag.py` (`RAG_DEFAULT = True`), `knowledge.py`, `evaluate.py`, `evals/results/ollama-phi4-mini-3.8b-cloudspartanx-guide-1.json` |
-| 9 | Dashboard, login and demo mode | Done | Static Next.js app in `web/`, `web/data/demo-run.json`, `web/supabase/schema.sql`, `docs/GO_LIVE.md` |
-| 10 | Real-world trial | Partly | Public repo trial done (226 folders, 0 wrong passes, 61% of them Not checked, `docs/TRIAL.md`). Real-account AWS scan and outside user feedback are still open (`docs/AWS_SETUP.md`, `docs/USER_TRIAL.md`). |
+| 8 | RAG and the AI tests | Partly | Good fixes: 9/10 (`notes`) and 8/10 (`no_notes`) on hidden 10-case set; 11/13 and 10/13 on 13-case set (`docs/AI_RESULTS.md`). Replay set runs on every PR (`tests/test_replay.py`). Retry 8-case model run is `NOT RUN`. |
+| 9 | Dashboard, login and demo mode | Done | Static Next.js 16 app online at `https://cloud-spartan-x.vercel.app/`, daily `site-check.yml`, `web/supabase/schema.sql`, `docs/GO_LIVE.md` |
+| 10 | Real-world trial | Partly | Public repo trial done (226 folders, 0 real wrong passes, 126 `NOT_CHECKED` after `for_each`, `docs/TRIAL.md`). Real-account AWS scan and outside user feedback are still open (`docs/AWS_SETUP.md`, `docs/USER_TRIAL.md`). |
 
 ## First version table
 
@@ -29,4 +29,4 @@
 | Users | Simple login | Done | GitHub PKCE OAuth via Supabase in `web/app/login/page.tsx` (not online yet, needs the setup in `docs/GO_LIVE.md`) |
 | Dashboard | Findings, fixes, proof, history | Done | `web/app/runs/page.tsx`, `web/app/runs/view/page.tsx`, `export.py` |
 | Demo | One-click demo with sample account and code | Done | `web/app/page.tsx` with recorded run walkthrough and Pyodide browser checker |
-| Operations | Basic logs and error alerts | Open | Append-only hash-chained `history.jsonl` exists; hosted error alerts not yet wired |
+| Operations | Basic logs and error alerts | Done | Structured `--log json` (`slog.py`), one-issue alert & HTTPS webhook (`alerts.py`), and daily `site-check.yml` |

@@ -38,6 +38,8 @@ from core.promotion.commit import PromotionContext
 from core.promotion.policy import stateful_full_policy
 from core.terraform_model.config import ParseStatus, load_configuration
 from core.terraform_model.hcl.ast import Attribute, Block, Expression
+from core.terraform_model.hcl.errors import HclLimitError, HclSyntaxError
+from core.terraform_model.hcl.parser import parse_file
 from core.terraform_model.normalization import normalize_directory
 from core.terraform_model.normalize import (
     NAMING_FIELDS,
@@ -55,6 +57,7 @@ from cloudspartanx.rules import (
     is_product_managed_type,
     normalize_for_rules,
 )
+from cloudspartanx.source_copy import is_private_or_generated
 
 PASS: Final = "PASS"
 BLOCK: Final = "BLOCK"
@@ -530,26 +533,89 @@ def _policy_docs_only_used_by_judged(old_dir: Path, new_dir: Path) -> set[str]:
     }
 
 
+def _changed_other_files(old_dir: Path, new_dir: Path) -> list[str]:
+    """Changed files that no rule reads, such as ``terraform.tfvars``.
+
+    State files, ``.env`` and our own output are not Terraform code and are left out of a fix.
+    """
+    seen: list[dict[str, bytes]] = []
+    for base in (old_dir, new_dir):
+        files: dict[str, bytes] = {}
+        for p in sorted(base.rglob("*")):
+            rel = p.relative_to(base)
+            if not p.is_file() or is_private_or_generated(rel.parts):
+                continue
+            if rel.name.lower().endswith((".tf", ".md")):
+                continue
+            files[rel.as_posix()] = p.read_bytes()
+        seen.append(files)
+    old_files, new_files = seen
+    return [
+        f"changed file not judged: {rel}"
+        for rel in sorted(set(old_files) | set(new_files))
+        if old_files.get(rel) != new_files.get(rel)
+    ]
+
+
+def _variable_file_values(folder: Path) -> dict[str, str]:
+    """Variables that a ``.tfvars`` file of this folder sets, with the name of the file."""
+    found: dict[str, str] = {}
+    for p in sorted(folder.iterdir()):
+        name = p.name.lower()
+        if not p.is_file() or not name.endswith((".tfvars", ".tfvars.json")):
+            continue
+        try:
+            text = p.read_bytes().replace(b"\r\n", b"\n").decode("utf-8")
+            if name.endswith(".json"):
+                names = list(json.loads(text))
+            else:
+                names = [i.name for i in parse_file(text, p.name).items if isinstance(i, Attribute)]
+        except (UnicodeDecodeError, ValueError, TypeError, HclSyntaxError, HclLimitError):
+            names = ["*"]
+        for var in names:
+            found[var] = p.name
+    return found
+
+
+def _values_from_variable_files(
+    old_dir: Path, new_dir: Path, old_flat: Path, new_flat: Path
+) -> list[str]:
+    """Used variables whose real value is in a ``.tfvars`` file.
+
+    The rules read only the default of a variable. When the code changes, a default that a
+    ``.tfvars`` file replaces must never lead to a Pass.
+    """
+
+    def tf_files(folder: Path) -> dict[str, bytes]:
+        return {
+            p.relative_to(folder).as_posix(): p.read_bytes().replace(b"\r\n", b"\n")
+            for p in folder.rglob("*.tf")
+            if p.is_file() and ".terraform" not in p.relative_to(folder).parts
+        }
+
+    if tf_files(old_dir) == tf_files(new_dir) and tf_files(old_flat) == tf_files(new_flat):
+        return []
+    items: set[str] = set()
+    for folder in (old_dir, new_dir):
+        values = _variable_file_values(folder)
+        if not values:
+            continue
+        text = b"\n".join(_read_tf_bytes(folder).values()).decode("utf-8", errors="replace")
+        for var, file_name in values.items():
+            if var == "*":
+                items.add(f"variable file could not be read: {file_name}")
+            elif re.search(rf"\bvar\s*\.\s*{re.escape(var)}(?![\w-])", text):
+                items.add(f"value of var.{var} comes from {file_name}, which is not judged")
+    return sorted(items)
+
+
 def _diff_unjudged(old_dir: Path, new_dir: Path) -> tuple[list[str], bool]:
     """Return (not_checked_items, touched_network_resource)."""
     not_checked: list[str] = []
     touched_network = False
 
     # 1. Check non-.tf changed files (ignoring .md files and .terraform/)
-    old_files: dict[str, bytes] = {}
-    new_files: dict[str, bytes] = {}
-    for base, target in ((old_dir, old_files), (new_dir, new_files)):
-        for p in sorted(base.rglob("*")):
-            if not p.is_file() or ".terraform" in p.parts:
-                continue
-            rel = p.relative_to(base).as_posix()
-            if rel.lower().endswith((".tf", ".md")):
-                continue
-            target[rel] = p.read_bytes()
-
-    for rel in sorted(set(old_files) | set(new_files)):
-        if old_files.get(rel) != new_files.get(rel):
-            not_checked.append(f"changed file not judged: {rel}")
+    not_checked.extend(_changed_other_files(old_dir, new_dir))
 
     # 2. Parse HCL in both folders
     old_res, old_blocks, old_vl, _, old_errs = _snapshot_folder(old_dir)
@@ -992,6 +1058,9 @@ def check_folders(old_dir: Path, new_dir: Path) -> CheckReport:
 
         if old_exp.has_transforms or new_exp.has_transforms:
             report.not_checked.extend(_collect_expand_not_checked(old_exp, new_exp))
+            # The expanded folders hold only .tf files, so compare the others in the real ones.
+            report.not_checked.extend(_changed_other_files(old_raw, new_raw))
+        report.not_checked.extend(_values_from_variable_files(old_raw, new_raw, old_path, new_path))
 
         _check_effective_folders(old_path, new_path, report)
         _translate_report(report, old_exp, new_exp)

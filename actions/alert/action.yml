@@ -1,0 +1,47 @@
+name: "CloudSpartanX Alert"
+description: "Keep one alert issue up to date after a scan, and optionally call a webhook."
+
+inputs:
+  findings-file:
+    description: "Path to the findings JSON file; it may be missing when the scan failed"
+    required: true
+  scan-outcome:
+    description: "The outcome output of the scan action; empty counts as a failed scan"
+    required: false
+    default: ""
+  webhook-url:
+    description: "Optional HTTPS address that gets counts only (store it as a secret)"
+    required: false
+    default: ""
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v6
+      with:
+        python-version: "3.12"
+
+    - name: Install CloudSpartanX from repository root
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        REPO_ROOT="$ACTION_PATH/../.."
+        python -I -m pip install --no-deps -e "$REPO_ROOT/engine"
+        python -I -m pip install -e "$REPO_ROOT"
+
+    - name: Open, update, or close the single alert issue
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+        CSX_ALERT_WEBHOOK: ${{ inputs.webhook-url }}
+        CSX_FINDINGS_FILE: ${{ inputs.findings-file }}
+        CSX_SCAN_OUTCOME: ${{ inputs.scan-outcome || 'error' }}
+        CSX_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        python -I -m cloudspartanx.alerts \
+          --findings "$CSX_FINDINGS_FILE" \
+          --run-url "$CSX_RUN_URL" \
+          --scan-outcome "$CSX_SCAN_OUTCOME"

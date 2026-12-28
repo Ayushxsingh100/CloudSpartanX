@@ -1,0 +1,87 @@
+name: "CloudSpartanX Read-Only Scan"
+description: "Run a read-only AWS scan using GitHub OIDC credentials and emit a masked findings file."
+
+inputs:
+  code:
+    description: "Path to the Terraform folder relative to repository root"
+    required: true
+  region:
+    description: "AWS region to scan"
+    required: true
+  state-file:
+    description: "Path to a local Terraform state file (mutually exclusive with state-s3)"
+    required: false
+    default: ""
+  state-s3:
+    description: "S3 URI (s3://bucket/key) of the Terraform state file"
+    required: false
+    default: ""
+  findings-out:
+    description: "Output path for the masked findings JSON file"
+    required: false
+    default: "cloudspartanx-findings.json"
+
+outputs:
+  outcome:
+    description: "Scan exit code: 0 clean, 2 not_checked, 3 tool_error"
+    value: ${{ steps.scan.outputs.outcome }}
+  findings-file:
+    description: "Path to the masked cloudspartanx-findings-1 JSON file"
+    value: ${{ steps.scan.outputs.findings-file }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v6
+      with:
+        python-version: "3.12"
+
+    - name: Install CloudSpartanX from repository root
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        REPO_ROOT="$ACTION_PATH/../.."
+        python -I -m pip install --no-deps -e "$REPO_ROOT/engine"
+        python -I -m pip install -e "$REPO_ROOT"
+
+    - name: Run read-only scan and write masked findings
+      id: scan
+      shell: bash
+      env:
+        CSX_CODE: ${{ inputs.code }}
+        CSX_REGION: ${{ inputs.region }}
+        CSX_STATE_FILE: ${{ inputs.state-file }}
+        CSX_STATE_S3: ${{ inputs.state-s3 }}
+        CSX_FINDINGS_OUT: ${{ inputs.findings-out }}
+        GH_TOKEN: ${{ github.token }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+        state_args=()
+        if [ -n "$CSX_STATE_S3" ]; then
+          state_args=(--state-s3 "$CSX_STATE_S3")
+        elif [ -n "$CSX_STATE_FILE" ]; then
+          state_args=(--state "$CSX_STATE_FILE")
+        fi
+
+        set +e
+        python -I -m cloudspartanx.cli scan \
+          --code "$CSX_CODE" \
+          --aws \
+          --region "$CSX_REGION" \
+          "${state_args[@]}" \
+          --findings-out "$CSX_FINDINGS_OUT"
+        rc=$?
+        set -e
+
+        echo "findings-file=$CSX_FINDINGS_OUT" >> "$GITHUB_OUTPUT"
+        if [ "$rc" -eq 0 ]; then
+          echo "outcome=success" >> "$GITHUB_OUTPUT"
+        elif [ "$rc" -eq 2 ]; then
+          echo "outcome=not_checked" >> "$GITHUB_OUTPUT"
+        else
+          echo "outcome=error" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+        fi

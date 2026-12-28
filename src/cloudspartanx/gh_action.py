@@ -85,11 +85,37 @@ def run_action_check(
     not_checked_mode: str = "fail",
     code_path: str = ".",
     summary_path: Path | None = None,
+    download_modules_flag: bool = False,
 ) -> int:
     """Compare old_dir against new_dir, write summary if requested, and return exit code."""
     mode = not_checked_mode.strip().lower()
     if mode not in ("fail", "warn"):
         raise ValueError(f"invalid not-checked mode {not_checked_mode!r}; use 'fail' or 'warn'")
+
+    if download_modules_flag and new_dir is not None and Path(new_dir).is_dir():
+        try:
+            from cloudspartanx.modules_dl import download_modules
+
+            new_dir = download_modules(Path(new_dir))
+            if old_dir is not None and Path(old_dir).is_dir():
+                old_dir = download_modules(Path(old_dir))
+        except Exception as exc:
+            report = CheckReport(
+                outcome=NOT_CHECKED,
+                old_dir=str(old_dir or ""),
+                new_dir=str(new_dir or ""),
+                old_hash="",
+                new_hash="",
+                rules=[],
+                not_checked=[f"module download refused or failed: {exc}"],
+                reasons=[f"module download refused or failed: {exc}"],
+            )
+            summary = format_job_summary(report, code_path=code_path, not_checked_mode=mode)
+            if summary_path is not None:
+                with Path(summary_path).open("a", encoding="utf-8") as fh:
+                    fh.write(summary)
+            print(summary)
+            return 0 if mode == "warn" else 1
 
     if new_dir is None or not Path(new_dir).is_dir():
         report = CheckReport(
@@ -141,6 +167,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     code_path = os.environ.get("CSX_CODE", ".")
     not_checked_mode = os.environ.get("CSX_NOT_CHECKED", "fail")
     summary_raw = os.environ.get("GITHUB_STEP_SUMMARY", "")
+    dl_mods = os.environ.get("CSX_DOWNLOAD_MODULES", "").strip().lower() == "true"
 
     old_dir = Path(old_raw) if old_raw else None
     new_dir = Path(new_raw) if new_raw else None
@@ -151,6 +178,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         not_checked_mode=not_checked_mode,
         code_path=code_path,
         summary_path=summary_path,
+        download_modules_flag=dl_mods,
     )
 
 
