@@ -576,6 +576,26 @@ def _cmd_findings(args: argparse.Namespace) -> int:
         return 3
 
 
+def _cmd_impact(args: argparse.Namespace) -> int:
+    try:
+        from datetime import UTC, datetime
+
+        from cloudspartanx.dep_graph import build_graph, compute_impact, format_what_this_touches
+        from cloudspartanx.snapshot import load_snapshot
+
+        snap = load_snapshot(Path(args.snapshot))
+        graph = build_graph(snap)
+        impact = compute_impact(graph, args.resource, snapshot=snap, now=datetime.now(UTC))
+        if args.json:
+            print(json.dumps(impact, indent=2))
+        else:
+            print(format_what_this_touches(impact))
+        return 0
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cloudspartanx",
@@ -725,6 +745,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_find.add_argument("--type", dest="finding_type", help="Filter by finding type")
     p_find.add_argument("--json", action="store_true", help="Output JSON")
     p_find.set_defaults(func=_cmd_findings)
+
+    p_imp = sub.add_parser("impact", help="Show what depends on a resource in a snapshot")
+    p_imp.add_argument("--snapshot", required=True, help="Path to cloudspartanx-snapshot-1 JSON")
+    p_imp.add_argument("--resource", required=True, help="Resource key")
+    p_imp.add_argument("--json", action="store_true", help="Output JSON")
+    p_imp.set_defaults(func=_cmd_impact)
 
     return parser
 

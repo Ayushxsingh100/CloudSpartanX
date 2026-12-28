@@ -16,7 +16,7 @@ import tempfile
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 from cloudspartanx.checker import PASS, CheckReport, check_folders
 from cloudspartanx.fixer import FixResult, check_ssh_extra_guard
@@ -73,6 +73,7 @@ def _format_pr_body(
     recheck: CheckReport,
     diff_text: str,
     ai_explanation: dict[str, str] | None = None,
+    impact: dict[str, Any] | None = None,
 ) -> str:
     tries_count = len(fix_result.tries)
     proven_lines = [
@@ -100,6 +101,11 @@ def _format_pr_body(
             f"- Change: {ai_explanation.get('change', '')}\n"
             f"- Proof: {ai_explanation.get('proof', '')}\n"
         )
+    impact_section = ""
+    if impact:
+        from cloudspartanx.dep_graph import format_what_this_touches
+
+        impact_section = "\n" + format_what_this_touches(impact) + "\n"
     return (
         f"## What was wrong\n\n{problem_summary}\n\n"
         f"## What changes\n\n```diff\n{diff_text.strip()}\n```\n\n"
@@ -111,7 +117,8 @@ def _format_pr_body(
         f"- Model: {model_line}\n"
         f"- Tries: {tries_count}\n"
         f"{try_history}\n"
-        f"{ai_section}\n"
+        f"{ai_section}"
+        f"{impact_section}\n"
         f"> A person must review, merge, and deploy this pull request. "
         f"The fix becomes **trusted** only after a second AWS scan confirms the problem is gone.\n"
     )

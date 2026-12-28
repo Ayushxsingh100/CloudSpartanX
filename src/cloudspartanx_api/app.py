@@ -2075,6 +2075,57 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 )
         return Response(status_code=204)
 
+    # --- /v1/projects/{id}/graph & /impact (Phase 8D) ---
+    @app.get("/v1/projects/{project_id}/graph")
+    def get_graph(
+        project_id: str,
+        snapshot_id: str = Query(...),
+        resource: str = Query(...),
+        depth: int = Query(default=2, ge=1, le=6),
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        from cloudspartanx.dep_graph import build_graph, subgraph_around
+
+        pid = _parse_uuid(project_id)
+        sid = _parse_uuid(snapshot_id)
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="read")
+            cur.execute(
+                "SELECT payload FROM snapshots WHERE project_id = %s AND id = %s",
+                (pid, sid),
+            )
+            row = cur.fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "Not found")
+        graph = build_graph(row["payload"])
+        return subgraph_around(graph, resource, depth=depth)
+
+    @app.get("/v1/projects/{project_id}/impact")
+    def get_impact(
+        project_id: str,
+        snapshot_id: str = Query(...),
+        resource: str = Query(...),
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        from cloudspartanx.dep_graph import build_graph, compute_impact
+
+        pid = _parse_uuid(project_id)
+        sid = _parse_uuid(snapshot_id)
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="read")
+            cur.execute(
+                "SELECT payload FROM snapshots WHERE project_id = %s AND id = %s",
+                (pid, sid),
+            )
+            row = cur.fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "Not found")
+        snap = row["payload"]
+        graph = build_graph(snap)
+        return compute_impact(graph, resource, snapshot=snap, now=datetime.now(UTC))
+
     return app
 
 
