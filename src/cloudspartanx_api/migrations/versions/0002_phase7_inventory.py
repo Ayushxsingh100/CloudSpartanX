@@ -153,6 +153,7 @@ CREATE POLICY suppressions_api_update ON suppressions FOR UPDATE TO csx_api
 GRANT SELECT, INSERT, DELETE ON snapshots, resources TO csx_api;
 GRANT SELECT, INSERT, UPDATE ON findings, suppressions TO csx_api;
 GRANT SELECT, INSERT ON finding_events TO csx_api;
+GRANT USAGE, SELECT ON SEQUENCE finding_events_seq_seq TO csx_api;
 """
 
 DOWN_SQL = """
