@@ -92,11 +92,13 @@ _StrictSafeLoader.add_constructor(
 )
 
 
-def _compose_no_alias(self: _StrictSafeLoader, _anchor: Any) -> Any:
-    raise PolicyRejectedError("YAML aliases are not allowed")
+def _compose_node_no_alias(self: _StrictSafeLoader, parent: Any, index: Any) -> Any:
+    if self.check_event(yaml.AliasEvent):
+        raise PolicyRejectedError("YAML aliases are not allowed")
+    return yaml.SafeLoader.compose_node(self, parent, index)
 
 
-_StrictSafeLoader.compose_alias = _compose_no_alias  # type: ignore[method-assign]
+_StrictSafeLoader.compose_node = _compose_node_no_alias  # type: ignore[method-assign]
 
 
 def load_policy_yaml(text: str) -> dict[str, Any]:

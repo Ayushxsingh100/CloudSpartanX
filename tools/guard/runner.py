@@ -16,7 +16,7 @@ MAX_POLICY_BYTES = 1_000_000
 MAX_RESOURCES = 5_000
 
 
-def _forbid_aws_call(self: Any, operation_name: str, _api_params: Any) -> None:
+def _forbid_aws_call(_self: Any, operation_name: str, _api_params: Any) -> None:
     raise RuntimeError(f"AWS calls are forbidden in guard runner: {operation_name}")
 
 
