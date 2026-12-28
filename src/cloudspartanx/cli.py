@@ -29,38 +29,66 @@ def _cmd_check(args: argparse.Namespace) -> int:
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
-    if not args.fake:
-        print("Error: real AWS is not supported yet", file=sys.stderr)
+    if bool(args.fake) == bool(args.aws):
+        print("Error: give exactly one of --fake or --aws", file=sys.stderr)
         return 3
     try:
-        from moto import mock_aws
-
-        from cloudspartanx.fake_aws import simulated_deploy
         from cloudspartanx.scan import format_scan_plain, match_findings, scan_aws
         from cloudspartanx.state_map import load_state_map
 
         code_dir = Path(args.code)
-        with mock_aws():
-            deployed = simulated_deploy(code_dir)
-            scan = scan_aws(deployed.session)
-            state_path = Path(args.state) if args.state else deployed.state_path
-            smap = load_state_map(state_path)
+        if args.fake:
+            from moto import mock_aws
+
+            from cloudspartanx.fake_aws import simulated_deploy
+
+            with mock_aws():
+                deployed = simulated_deploy(code_dir)
+                scan = scan_aws(deployed.session)
+                state_path = Path(args.state) if args.state else deployed.state_path
+                smap = load_state_map(state_path)
+                matched, warnings = match_findings(scan, smap, code_dir)
+            banner = "Simulated deploy completed (fake AWS via moto)."
+        else:
+            if not args.state:
+                raise ValueError("--state is required with --aws")
+            from cloudspartanx.aws_session import (
+                account_last4_and_region,
+                create_read_only_session,
+            )
+
+            session = create_read_only_session(profile=args.profile, region=args.region)
+            last4, region = account_last4_and_region(session)
+            banner = f"Scanning AWS account ...{last4} (region: {region}, read-only)."
+            scan = scan_aws(session, allow_real_aws=True)
+            smap = load_state_map(Path(args.state))
             matched, warnings = match_findings(scan, smap, code_dir)
+
+        from cloudspartanx.aws_session import mask_accounts
+
         if args.json:
             Path(args.json).write_text(
-                json.dumps(
-                    {
-                        "findings": [m.to_dict() for m in matched],
-                        "warnings": warnings,
-                    },
-                    indent=2,
+                mask_accounts(
+                    json.dumps(
+                        {
+                            "findings": [m.to_dict() for m in matched],
+                            "warnings": warnings,
+                            "not_checked": scan.not_checked,
+                        },
+                        indent=2,
+                    )
                 )
                 + "\n",
                 encoding="utf-8",
             )
-        print("Simulated deploy completed (fake AWS via moto).")
-        print(format_scan_plain(matched, warnings))
-        return 0
+        print(banner)
+        if scan.not_checked:
+            print("Not checked:")
+            for item in scan.not_checked:
+                print(mask_accounts(f"  - {item}"))
+        extra = [w for w in warnings if w not in scan.not_checked]
+        print(mask_accounts(format_scan_plain(matched, extra, scan.not_checked)))
+        return 2 if scan.not_checked else 0
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 3
@@ -180,20 +208,34 @@ def _cmd_propose(args: argparse.Namespace) -> int:
 
 
 def _cmd_verify(args: argparse.Namespace) -> int:
-    if not args.fake:
-        print("Error: real AWS is not supported yet", file=sys.stderr)
+    if bool(args.fake) == bool(args.aws):
+        print("Error: give exactly one of --fake or --aws", file=sys.stderr)
         return 3
     try:
-        from moto import mock_aws
-
-        from cloudspartanx.fake_aws import simulated_deploy
         from cloudspartanx.verify import verify_fix
 
         code_dir = Path(args.code)
-        with mock_aws():
-            deployed = simulated_deploy(code_dir)
-            state_path = Path(args.state) if args.state else deployed.state_path
-            result = verify_fix(deployed.session, state_path, args.sg)
+        if args.fake:
+            from moto import mock_aws
+
+            from cloudspartanx.fake_aws import simulated_deploy
+
+            with mock_aws():
+                deployed = simulated_deploy(code_dir)
+                state_path = Path(args.state) if args.state else deployed.state_path
+                result = verify_fix(deployed.session, state_path, args.sg)
+        else:
+            if not args.state:
+                raise ValueError("--state is required with --aws")
+            from cloudspartanx.aws_session import (
+                account_last4_and_region,
+                create_read_only_session,
+            )
+
+            session = create_read_only_session(profile=args.profile, region=args.region)
+            last4, region = account_last4_and_region(session)
+            print(f"Verifying AWS account ...{last4} (region: {region}, read-only).")
+            result = verify_fix(session, Path(args.state), args.sg, allow_real_aws=True)
         append_event(
             "second_scan",
             {
@@ -305,10 +347,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_check.add_argument("--json", help="Optional path to write the JSON report")
     p_check.set_defaults(func=_cmd_check)
 
-    p_scan = sub.add_parser("scan", help="Scan fake AWS and match findings to Terraform code")
+    p_scan = sub.add_parser("scan", help="Scan AWS and match findings to Terraform code")
     p_scan.add_argument("--code", required=True, help="Path to the Terraform code folder")
     p_scan.add_argument("--fake", action="store_true", help="Use in-process simulated AWS (moto)")
-    p_scan.add_argument("--state", help="Optional path to a Terraform state file")
+    p_scan.add_argument("--aws", action="store_true", help="Read-only scan of an AWS account")
+    p_scan.add_argument("--profile", help="AWS profile name for --aws")
+    p_scan.add_argument("--region", help="AWS region for --aws")
+    p_scan.add_argument("--state", help="Path to a Terraform state file (required with --aws)")
     p_scan.add_argument("--json", help="Optional path to write the JSON findings")
     p_scan.set_defaults(func=_cmd_scan)
 
@@ -349,7 +394,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_ver.add_argument("--code", required=True, help="Deployed Terraform folder")
     p_ver.add_argument("--sg", required=True, help="Target aws_security_group address")
     p_ver.add_argument("--fake", action="store_true", help="Use in-process simulated AWS (moto)")
-    p_ver.add_argument("--state", help="Optional path to a Terraform state file")
+    p_ver.add_argument("--aws", action="store_true", help="Read-only verify against an AWS account")
+    p_ver.add_argument("--profile", help="AWS profile name for --aws")
+    p_ver.add_argument("--region", help="AWS region for --aws")
+    p_ver.add_argument("--state", help="Path to a Terraform state file (required with --aws)")
     p_ver.set_defaults(func=_cmd_verify)
 
     p_demo = sub.add_parser("demo", help="Run the full loop on a copy of demo/terraform")

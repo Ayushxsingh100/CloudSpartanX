@@ -1,12 +1,13 @@
 """Read-only AWS scanner and ID-only matcher to Terraform code.
 
-In Phase 1, scan_aws refuses to run unless moto is active in this process so a real AWS
-account can never be touched by accident.
+scan_aws runs only while moto is active in this process, or on a session whose read-only guard
+refuses every call that is not on a fixed list.
 """
 
 from __future__ import annotations
 
 import ipaddress
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,6 +19,7 @@ from core.terraform_model.hcl.ast import Block
 from core.terraform_model.normalization import normalize_directory
 from core.terraform_model.security_rules import ORIGIN_INLINE, index_rules
 
+from cloudspartanx.aws_session import has_read_only_guard
 from cloudspartanx.expand import expand_folder
 from cloudspartanx.fake_aws import is_moto_active
 from cloudspartanx.rules import BLOCK as RULE_BLOCK
@@ -133,6 +135,7 @@ class ScanResult:
     inventory: Inventory
     findings: list[Finding] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    not_checked: list[str] = field(default_factory=list)
 
 
 def _paginate(client: Any, op_name: str, key: str, **kwargs: Any) -> list[Any]:
@@ -231,28 +234,47 @@ def _groups_reaching_db(
     return reaching
 
 
-def scan_aws(session: boto3.Session) -> ScanResult:
-    """Read-only scan of AWS resources using Describe calls with paginators.
+def scan_aws(session: boto3.Session, *, allow_real_aws: bool = False) -> ScanResult:
+    """Read-only scan of AWS resources using Describe/List/Get calls with paginators.
 
-    Refuses to run unless moto is active in this process.
+    Refuses to run unless moto is active in this process, or ``allow_real_aws=True``
+    with the read-only ``before-call`` guard installed on ``session``.
     """
-    if not is_moto_active(session):
+    if allow_real_aws:
+        if not has_read_only_guard(session):
+            raise RealAwsRefusedError("read-only AWS guard is not installed on session")
+    elif not is_moto_active(session):
         raise RealAwsRefusedError("real AWS is not supported yet (moto is not active)")
+
+    scan_warnings: list[str] = []
+    not_checked: list[str] = []
+
+    def _unread(message: str) -> None:
+        scan_warnings.append(message)
+        not_checked.append(message)
+
+    def _safe_paginate(client: Any, service: str, op_name: str, key: str) -> list[dict[str, Any]]:
+        try:
+            return _paginate(client, op_name, key)
+        except Exception as exc:
+            msg = f"{service}:{op_name} could not be read ({type(exc).__name__})"
+            scan_warnings.append(msg)
+            not_checked.append(msg)
+            return []
 
     ec2 = session.client("ec2")
     rds = session.client("rds")
 
-    vpcs = _paginate(ec2, "describe_vpcs", "Vpcs")
-    subnets = _paginate(ec2, "describe_subnets", "Subnets")
-    route_tables = _paginate(ec2, "describe_route_tables", "RouteTables")
-    igws = _paginate(ec2, "describe_internet_gateways", "InternetGateways")
-    reservations = _paginate(ec2, "describe_instances", "Reservations")
+    vpcs = _safe_paginate(ec2, "ec2", "describe_vpcs", "Vpcs")
+    subnets = _safe_paginate(ec2, "ec2", "describe_subnets", "Subnets")
+    route_tables = _safe_paginate(ec2, "ec2", "describe_route_tables", "RouteTables")
+    igws = _safe_paginate(ec2, "ec2", "describe_internet_gateways", "InternetGateways")
+    reservations = _safe_paginate(ec2, "ec2", "describe_instances", "Reservations")
     instances = [inst for res in reservations for inst in res.get("Instances", [])]
-    sgs = _paginate(ec2, "describe_security_groups", "SecurityGroups")
-    sg_rules = _paginate(ec2, "describe_security_group_rules", "SecurityGroupRules")
-    dbs = _paginate(rds, "describe_db_instances", "DBInstances")
-    db_subnet_groups = _paginate(rds, "describe_db_subnet_groups", "DBSubnetGroups")
-    scan_warnings: list[str] = []
+    sgs = _safe_paginate(ec2, "ec2", "describe_security_groups", "SecurityGroups")
+    sg_rules = _safe_paginate(ec2, "ec2", "describe_security_group_rules", "SecurityGroupRules")
+    dbs = _safe_paginate(rds, "rds", "describe_db_instances", "DBInstances")
+    db_subnet_groups = _safe_paginate(rds, "rds", "describe_db_subnet_groups", "DBSubnetGroups")
     findings: list[Finding] = []
 
     instances_by_sg: dict[str, list[str]] = {}
@@ -300,7 +322,9 @@ def scan_aws(session: boto3.Session) -> ScanResult:
         resp = s3.list_buckets()
         bucket_names = [str(b["Name"]) for b in resp.get("Buckets") or [] if b.get("Name")]
     except Exception as exc:
-        scan_warnings.append(f"could not list S3 buckets: {type(exc).__name__}")
+        msg = f"s3:list_buckets could not be read ({type(exc).__name__})"
+        scan_warnings.append(msg)
+        not_checked.append(msg)
 
     for bname in bucket_names:
         unprotected = False
@@ -319,14 +343,10 @@ def scan_aws(session: boto3.Session) -> ScanResult:
             if code in ("NoSuchPublicAccessBlockConfiguration", "NoSuchBucket"):
                 unprotected = True
             else:
-                scan_warnings.append(
-                    f"could not read public access block for bucket {bname}: {code}"
-                )
+                _unread(f"could not read public access block for bucket {bname}: {code}")
                 continue
         except Exception as exc:
-            scan_warnings.append(
-                f"could not read public access block for bucket {bname}: {type(exc).__name__}"
-            )
+            _unread(f"could not read public access block for bucket {bname}: {type(exc).__name__}")
             continue
 
         if not unprotected:
@@ -342,9 +362,9 @@ def scan_aws(session: boto3.Session) -> ScanResult:
         except s3.exceptions.ClientError as exc:
             code = exc.response.get("Error", {}).get("Code", "")
             if code not in ("NoSuchBucketPolicy", "NoSuchBucket"):
-                scan_warnings.append(f"could not read bucket policy for {bname}: {code}")
+                _unread(f"could not read bucket policy for {bname}: {code}")
         except Exception as exc:
-            scan_warnings.append(f"could not read bucket policy for {bname}: {type(exc).__name__}")
+            _unread(f"could not read bucket policy for {bname}: {type(exc).__name__}")
 
         findings.append(
             Finding(
@@ -393,9 +413,9 @@ def scan_aws(session: boto3.Session) -> ScanResult:
                             )
                         )
                 except Exception as exc:
-                    scan_warnings.append(f"could not read IAM policy {arn}: {type(exc).__name__}")
+                    _unread(f"could not read IAM policy {arn}: {type(exc).__name__}")
     except Exception as exc:
-        scan_warnings.append(f"could not list IAM policies: {type(exc).__name__}")
+        _unread(f"iam:list_policies could not be read ({type(exc).__name__})")
 
     for list_op, list_key, name_key, inline_op, inline_kw, get_op in (
         ("list_roles", "Roles", "RoleName", "list_role_policies", "RoleName", "get_role_policy"),
@@ -412,7 +432,7 @@ def scan_aws(session: boto3.Session) -> ScanResult:
         try:
             owners = _paginate(iam, list_op, list_key)
         except Exception as exc:
-            scan_warnings.append(f"could not call {list_op}: {type(exc).__name__}")
+            _unread(f"could not call {list_op}: {type(exc).__name__}")
             continue
         for owner in owners:
             oname = str(owner.get(name_key, ""))
@@ -421,9 +441,7 @@ def scan_aws(session: boto3.Session) -> ScanResult:
             try:
                 pnames = _paginate(iam, inline_op, "PolicyNames", **{inline_kw: oname})
             except Exception as exc:
-                scan_warnings.append(
-                    f"could not list inline policies for {oname}: {type(exc).__name__}"
-                )
+                _unread(f"could not list inline policies for {oname}: {type(exc).__name__}")
                 continue
             for pname in pnames:
                 inline_id = f"{oname}:{pname}"
@@ -448,9 +466,7 @@ def scan_aws(session: boto3.Session) -> ScanResult:
                             )
                         )
                 except Exception as exc:
-                    scan_warnings.append(
-                        f"could not read inline policy {inline_id}: {type(exc).__name__}"
-                    )
+                    _unread(f"could not read inline policy {inline_id}: {type(exc).__name__}")
 
     inventory = Inventory(
         vpcs=tuple(vpcs),
@@ -467,7 +483,12 @@ def scan_aws(session: boto3.Session) -> ScanResult:
         iam_inline_ids=tuple(iam_inline_ids),
     )
 
-    return ScanResult(inventory=inventory, findings=findings, warnings=scan_warnings)
+    return ScanResult(
+        inventory=inventory,
+        findings=findings,
+        warnings=scan_warnings,
+        not_checked=not_checked,
+    )
 
 
 def _code_locations(code_dir: Path) -> dict[str, tuple[str, int]]:
@@ -661,14 +682,20 @@ def match_findings(
     return matched, warnings
 
 
-def format_scan_plain(matched: list[MatchedFinding], warnings: list[str]) -> str:
+def format_scan_plain(
+    matched: list[MatchedFinding], warnings: list[str], not_checked: Sequence[str] = ()
+) -> str:
     lines: list[str] = []
     if warnings:
         lines.append("Warnings:")
         for w in warnings:
             lines.append(f"  - {w}")
     if not matched:
-        lines.append("No findings.")
+        lines.append(
+            "Not checked: a part of the account could not be read, so problems may be missing."
+            if not_checked
+            else "No findings."
+        )
         return "\n".join(lines)
     lines.append(f"Findings ({len(matched)}):")
     for m in matched:

@@ -169,6 +169,7 @@ def summarize(runs: list[dict[str, Any]]) -> dict[str, Any]:
             "valid_first_patch": sum(r["valid_first_patch"] for r in rows),
             "passed": sum(r["passed"] for r in rows),
             "passed_on_first_try": sum(r["passed_on_try"] == 1 for r in rows),
+            "good_fixes": sum(_score(r)[0] for r in rows),
             "removed_wanted_access": sum(r["kept_other_access"] is False for r in rows),
         }
 

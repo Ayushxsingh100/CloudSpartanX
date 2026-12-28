@@ -1,0 +1,40 @@
+name: User trial feedback
+description: Share feedback from the 15-minute CloudSpartanX trial
+title: "[Feedback] "
+labels: ["feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for trying CloudSpartanX!
+        **Warning:** Do **not** paste Terraform code, state files, AWS account numbers, or secrets here.
+  - type: textarea
+    id: clear_purpose
+    attributes:
+      label: 1. Was it clear what CloudSpartanX does and what it does not do?
+    validations:
+      required: true
+  - type: textarea
+    id: results_clear
+    attributes:
+      label: 2. Were the three results (Pass, Block, Not checked) easy to understand?
+    validations:
+      required: true
+  - type: textarea
+    id: surprises
+    attributes:
+      label: 3. Did anything in the demo surprise you, break, or look confusing?
+    validations:
+      required: false
+  - type: textarea
+    id: trust_action
+    attributes:
+      label: 4. Would you trust running cloudspartanx check in GitHub Actions on a test repo? Why or why not?
+    validations:
+      required: true
+  - type: textarea
+    id: next_improvement
+    attributes:
+      label: 5. What one thing should we improve next?
+    validations:
+      required: false
