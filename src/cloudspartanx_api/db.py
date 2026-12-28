@@ -72,14 +72,17 @@ def append_audit_event(
         """
         INSERT INTO audit_events (project_id, actor_id, action, target_id, prev_hash, event_hash)
         VALUES (%s, %s, %s, %s, %s, %s)
-        RETURNING id, seq, project_id, actor_id, action, target_id,
-          prev_hash, event_hash, created_at
         """,
         (project_id, actor_id, action, target_id, prev_hash, event_hash),
     )
-    row = cur.fetchone()
-    assert row is not None
-    return dict(row)
+    return {
+        "project_id": project_id,
+        "actor_id": actor_id,
+        "action": action,
+        "target_id": target_id,
+        "prev_hash": prev_hash,
+        "event_hash": event_hash,
+    }
 
 
 def verify_audit_chain(cur: psycopg.Cursor[Any], project_id: str) -> bool:

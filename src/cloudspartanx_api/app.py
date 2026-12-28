@@ -672,18 +672,21 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         if principal.read_only or principal.scoped_project_id is not None:
             raise ApiError(403, "forbidden", "Forbidden")
         db_url = _require_db()
+        pid = str(uuid.uuid4())
         with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            # Generate UUID upfront and avoid RETURNING before the owner membership row exists,
+            # because PostgreSQL checks the SELECT RLS policy on INSERT ... RETURNING.
             cur.execute(
-                "INSERT INTO projects (name) VALUES (%s) RETURNING id, name, created_at",
-                (body.name,),
+                "INSERT INTO projects (id, name) VALUES (%s, %s)",
+                (pid, body.name),
             )
-            proj = cur.fetchone()
-            assert proj is not None
-            pid = str(proj["id"])
             cur.execute(
                 "INSERT INTO members (project_id, user_id, role) VALUES (%s, %s, 'owner')",
                 (pid, principal.user_id),
             )
+            cur.execute("SELECT id, name, created_at FROM projects WHERE id = %s", (pid,))
+            proj = cur.fetchone()
+            assert proj is not None
             append_audit_event(
                 cur,
                 project_id=pid,
