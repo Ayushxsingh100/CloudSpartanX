@@ -1,0 +1,18 @@
+# Security Summary (Phase 14B)
+
+## Protected
+
+- **Engine isolation:** `engine/` is untouched and only decides Pass / Block / Not checked. Unknown values never become Pass.
+- **Read-only AWS allowlist:** `src/cloudspartanx/aws_session.py` enforces a `before-call` allowlist of `Describe`/`List`/`Get` settings calls only.
+- **No secrets stored:** Lambda `Environment` variables are dropped immediately on read. Account IDs are stored as HMAC-SHA256 keyed hash + last 4 digits. API tokens are stored as SHA-256 hashes (max 90 days) and never placed in `localStorage`.
+- **Database isolation:** PostgreSQL Row Level Security enforces project membership and role rules with `SET LOCAL app.user_id`. `audit_events` and `finding_events` are append-only.
+- **Guard policy allowlist:** Custom YAML loader rejects aliases and duplicate keys; forbids `actions`, `mode`, `vars`, `query`, `value_from`, and backtracking regexes. `tools/guard/runner.py` disables `BaseClient._make_api_call` before policy load.
+- **Webhook SSRF defense:** HTTPS only; refuses private, loopback, link-local, multicast, reserved, and cloud metadata IPs (`169.254.169.254`).
+- **CSV injection defense:** `web/lib/platformData.ts` prefixes `=`, `+`, `-`, `@` with `'`.
+
+## Not yet verified / Out of scope
+
+- Real AWS account scanning (`--aws` tested only with `moto` / fakes).
+- Live production hosting, TLS termination, and live Supabase SSO end-to-end.
+- Real AI model runs and adversarial red-teaming against live LLMs.
+- Automated `terraform apply` (not built; see `docs/decisions/0002-apply.md`).
