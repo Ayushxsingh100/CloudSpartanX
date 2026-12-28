@@ -32,6 +32,10 @@ jobs:
           not-checked: fail
 ```
 
+The check compares the target branch with the merge result of the pull request. It never loads Python files from your repository.
+
+Protect the workflow file itself, for example with a `CODEOWNERS` rule. A pull request that changes the workflow can also change or remove the check.
+
 ## Inputs
 
 | Input | Default | Description |

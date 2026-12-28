@@ -64,15 +64,19 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             smap = load_state_map(Path(args.state))
             matched, warnings = match_findings(scan, smap, code_dir)
 
+        from cloudspartanx.aws_session import mask_accounts
+
         if args.json:
             Path(args.json).write_text(
-                json.dumps(
-                    {
-                        "findings": [m.to_dict() for m in matched],
-                        "warnings": warnings,
-                        "not_checked": scan.not_checked,
-                    },
-                    indent=2,
+                mask_accounts(
+                    json.dumps(
+                        {
+                            "findings": [m.to_dict() for m in matched],
+                            "warnings": warnings,
+                            "not_checked": scan.not_checked,
+                        },
+                        indent=2,
+                    )
                 )
                 + "\n",
                 encoding="utf-8",
@@ -81,9 +85,10 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         if scan.not_checked:
             print("Not checked:")
             for item in scan.not_checked:
-                print(f"  - {item}")
-        print(format_scan_plain(matched, warnings))
-        return 0
+                print(mask_accounts(f"  - {item}"))
+        extra = [w for w in warnings if w not in scan.not_checked]
+        print(mask_accounts(format_scan_plain(matched, extra, scan.not_checked)))
+        return 2 if scan.not_checked else 0
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 3

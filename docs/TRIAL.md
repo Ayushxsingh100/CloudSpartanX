@@ -2,24 +2,29 @@
 
 We ran `cloudspartanx check` on **226 AWS Terraform folders** from **15 public repositories** (at most 40 folders per repository, shallow clones, no Terraform commands or repository scripts executed). Raw results without source code are saved in [`docs/trial/results.json`](trial/results.json).
 
+A first run copied each folder on its own. Local modules outside the folder were then missing, and two of the four database changes were not valid Terraform. This page shows the second run, where every check sees the Terraform files of the whole repository.
+
 ## Overall results
 
-Total checks run: **517** (226 same-code + 291 dangerous mutations).
+Checks: **516** (226 with unchanged code and 290 dangerous changes).
 
 - **Wrong passes:** **0**
 - **Crashes:** **0**
 - **Timeouts (60s limit):** **0**
+- **Unchanged code that could not be judged:** **137 of 226 folders (61%)**. This is the main limit of the product today.
 
-| Check | Block | Not checked | Pass | Wrong pass |
-| --- | ---: | ---: | ---: | ---: |
-| `same` (identical old and new) | 11 | 148 | 67 | — |
-| `open_ssh` (add TCP/22 from `0.0.0.0/0`) | 14 | 10 | 0 | **0** |
-| `open_5432` (add TCP/5432 from `0.0.0.0/0`) | 21 | 3 | 0 | **0** |
-| `db_public` (`publicly_accessible = true`) | 0 | 4 | 0 | **0** |
-| `s3_pab_off` (`block_public_acls = false`) | 11 | 2 | 0 | **0** |
-| `iam_admin` (add `*` on `*` IAM policy) | 222 | 4 | 0 | **0** |
+| Check | Block | Not checked | Pass |
+| --- | ---: | ---: | ---: |
+| `same` (identical old and new) | 11 | 137 | 78 |
+| `open_ssh` (add TCP/22 from `0.0.0.0/0`) | 13 | 11 | **0** |
+| `open_5432` (add TCP/5432 from `0.0.0.0/0`) | 20 | 4 | **0** |
+| `db_public` (`publicly_accessible = true`) | 3 | 1 | **0** |
+| `s3_pab_off` (`block_public_acls = false`) | 12 | 0 | **0** |
+| `iam_admin` (add `*` on `*` IAM policy) | 179 | 47 | **0** |
 
-The 11 `same` checks that returned `BLOCK` were pre-existing findings in the upstream folders (for example, `antonputra/tutorials` lessons with `INV-SEC-001` already violated before the change).
+In 11 folders the unchanged code is already blocked because of an older problem. 30 of the 227 blocked dangerous changes are in these folders, so there the Block does not prove that the new danger was found. This is also true for 2 of the 3 blocked `db_public` changes.
+
+One change is left out: in `hashicorp-education/learn-terraform-modules` the S3 protection was already off, so the change did nothing.
 
 ## Repositories tested
 
@@ -41,21 +46,18 @@ The 11 `same` checks that returned `BLOCK` were pre-existing findings in the ups
 | `terraform-aws-modules/terraform-aws-security-group` | `b3c1b2e` | 40 |
 | `terraform-aws-modules/terraform-aws-vpc` | `de96717` | 19 |
 
-## Top 5 reasons for `NOT_CHECKED`
+## Reasons for `NOT_CHECKED` with unchanged code
 
-1. **Local module source escapes boundary** (e.g. `../../` in standalone copied folders with no enclosing `.git` boundary).
-2. **No verifiable resource in baseline** (27 folders contained only variables, outputs, or data blocks).
-3. **`for_each` meta-argument on newer security group rule types** (12 cases reported `unsupported argument on newer security group rule: ...for_each`).
-4. **Engine `INV-SEC-001` unsupported `group.mixed`** (7 cases).
-5. **Downloaded module not fetched** (2 cases reported `is not downloaded, run terraform get first`).
+1. **`for_each` and other unsupported arguments on the newer security group rule types** (41 folders).
+2. **Downloaded module not fetched** (39 folders). `terraform get` was not run.
+3. **Nothing to verify** (27 folders with only variables, outputs, data blocks or unsupported resources).
+4. **A security group that mixes inline rules and separate rules, or a similar case the engine does not support** (17 folders).
+5. **A module with an unknown `count` or `for_each`** (10 folders).
 
-## Code fixes made after trial
-
-None required: there were **0 wrong passes**, **0 crashes**, and **0 timeouts**. We intentionally kept the top `NOT_CHECKED` reasons unchanged during this run so we would not alter checker behavior while the hidden AI evaluation was executing.
+3 more folders have single other reasons.
 
 ## Limits of this trial
 
-- Each folder was copied on its own without its enclosing repository, so relative `../../` module paths were refused as escaping the boundary.
-- Remote modules were not downloaded (`terraform get` was not run).
-- `db_public` was applied to only 4 folders that contained an `aws_db_instance` resource in the leaf folder; all 4 returned `NOT_CHECKED` rather than `PASS`.
-- One-off mutation tests do not replace real pull-request diffs across full multi-folder repositories.
+- Remote modules were not downloaded.
+- Only 4 folders had a database, and only one of them shows clearly that a newly public database is blocked.
+- The dangerous changes are simple and were added by a script. They do not replace real pull requests.

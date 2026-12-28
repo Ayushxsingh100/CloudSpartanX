@@ -14,7 +14,7 @@ from cloudspartanx import fixer
 from cloudspartanx.cli import main
 from cloudspartanx.demo import run_demo
 from cloudspartanx.evaluate import load_cases, run_case, run_eval
-from cloudspartanx.fixer import _scripted_demo_replies
+from cloudspartanx.fixer import _scripted_demo_replies, check_ssh_extra_guard
 from cloudspartanx.guide import code_for, tidy_answer
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -126,8 +126,17 @@ def test_demo_export_holds_the_proof_and_no_local_path(tmp_path: Path) -> None:
     assert str(tmp_path) not in text and "cloudspartanx-demo-" not in text and "sec__" not in text
 
 
-@pytest.mark.parametrize("source", ["[]", "[var.nothing]"])
-def test_rule_left_without_a_source_is_deleted_or_blocked(source: str) -> None:
+@pytest.mark.parametrize(
+    ("case", "source", "passes"),
+    [
+        ("separate-rule", "[]", True),  # nothing else used this rule, so it is deleted
+        ("private-and-public", "[]", False),  # the private range must stay
+        ("private-and-public", "[var.nothing]", False),
+    ],
+)
+def test_rule_left_without_a_source_is_deleted_or_blocked(
+    case: str, source: str, passes: bool
+) -> None:
     empty = f"""resource "aws_security_group_rule" "app_ssh_public" {{
   type              = "ingress"
   protocol          = "tcp"
@@ -139,17 +148,17 @@ def test_rule_left_without_a_source_is_deleted_or_blocked(source: str) -> None:
 """
     model = _Model(*[_reply(empty, [SSH])] * 3)
     run = run_case(
-        CASES["private-and-public"],
+        CASES[case],
         "no_notes",
         repo_root=ROOT,
         model_spec="fake:small:3b",
         provider=model,
         terraform_validate=_terraform_ok,
     )
-    # A deletion is safe here, but it also removes the private access that should stay.
-    assert run["passed"] == (source == "[]")
-    assert run["kept_other_access"] is (False if source == "[]" else None)
+    assert run["passed"] is passes
     assert run["answers"]
+    if case == "private-and-public" and source == "[]":
+        assert "10.0.0.0/8 must stay" in run["tries"][0]["reason"]
 
 
 def test_code_shown_to_the_model_is_in_scope_and_has_no_secret(tmp_path: Path) -> None:
@@ -183,3 +192,31 @@ def test_tidy_answer_repairs_the_format_only() -> None:
     assert tidy_answer("not json") == "not json"
     rule = 'resource "aws_security_group_rule" "x" {\n  cidr_blocks = []\n  self = true\n}\n'
     assert patch(rule, ["aws_security_group_rule.x"]) == rule  # it still has a source
+
+
+def test_fix_may_not_drop_https_or_egress_of_an_inline_group(tmp_path: Path) -> None:
+    def folder(name: str, *blocks: str) -> Path:
+        out = tmp_path / name
+        out.mkdir()
+        (out / "main.tf").write_text(
+            'resource "aws_security_group" "app" {\n  name = "app"\n' + "".join(blocks) + "}\n",
+            encoding="utf-8",
+        )
+        return out
+
+    def block(kind: str, port: int, source: str) -> str:
+        return (
+            f"  {kind} {{\n    from_port = {port}\n    to_port = {port}\n"
+            f'    protocol = "tcp"\n    cidr_blocks = [{source}]\n  }}\n'
+        )
+
+    everyone = '"0.0.0.0/0"'
+    https, out = block("ingress", 443, everyone), block("egress", 443, everyone)
+    old = folder("old", block("ingress", 22, everyone), https, out)
+
+    def allowed(new: Path) -> bool:
+        return check_ssh_extra_guard(new, "aws_security_group.app", old_dir=old)[0]
+
+    assert allowed(folder("good", https, out))
+    assert not allowed(folder("no_https", out))
+    assert not allowed(folder("no_egress", https))

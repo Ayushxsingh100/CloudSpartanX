@@ -183,6 +183,55 @@ def _is_private_ssh_22_only(rule: Any) -> bool:
     return True
 
 
+def _lost_access(old_grp: Any, new_grp: Any) -> list[str]:
+    """Access of the old group, other than public SSH, that the fix takes away."""
+    lost: list[str] = []
+    kept = {_rule_sig(r) for r in (*new_grp.ingress, *new_grp.egress)}
+    ssh_now = [
+        r for r in new_grp.ingress if _rule_covers_port_22(r.protocol, r.from_port, r.to_port)
+    ]
+    for rule in (*old_grp.ingress, *old_grp.egress):
+        if rule.direction == INGRESS and _rule_covers_port_22(
+            rule.protocol, rule.from_port, rule.to_port
+        ):
+            private = [
+                cidr
+                for cidr in (*rule.ipv4_sources, *rule.ipv6_sources)
+                if _cidr_fully_inside_allowed(cidr)
+            ]
+            lost.extend(
+                f"SSH from the private range {cidr} must stay"
+                for cidr in private
+                if not any(
+                    _cidr_covers(wide, cidr)
+                    for r in ssh_now
+                    for wide in (*r.ipv4_sources, *r.ipv6_sources)
+                )
+            )
+            groups = set(rule.source_security_groups)
+            groups -= {g for r in ssh_now for g in r.source_security_groups}
+            lost.extend(
+                f"SSH from the security group {group} must stay" for group in sorted(groups)
+            )
+            if rule.self_reference and not any(r.self_reference for r in ssh_now):
+                lost.append("SSH inside the security group itself must stay")
+        elif _rule_sig(rule) not in kept:
+            lost.append(
+                f"the {str(rule.direction).lower()} rule for {rule.protocol} ports "
+                f"{rule.from_port}-{rule.to_port} must stay as it was"
+            )
+    return lost
+
+
+def _cidr_covers(wide: str, narrow: str) -> bool:
+    try:
+        outer = ipaddress.ip_network(wide, strict=False)
+        inner = ipaddress.ip_network(narrow, strict=False)
+    except ValueError:
+        return False
+    return isinstance(inner, type(outer)) and inner.subnet_of(outer)
+
+
 def check_ssh_extra_guard(
     folder: Path, sg_address: str, *, old_dir: Path | None = None
 ) -> tuple[bool, list[str]]:
@@ -194,6 +243,7 @@ def check_ssh_extra_guard(
     - an ingress rule is added or changed unless it is on ``sg_address``, TCP/22 only,
       and from private ranges (RFC1918 / fc00::/7) or security groups only;
     - an egress rule is added or changed;
+    - ``sg_address`` loses access that is not public SSH, such as HTTPS or SSH from a private range;
     - any rule's target group or source is unknown/indeterminate/unsupported.
     """
     from cloudspartanx.expand import expand_folder
@@ -261,6 +311,11 @@ def check_ssh_extra_guard(
         violations.append(f"new security group created: {cand_exp.real_address(created_sg)}")
 
     old_index = index_rules(old_norm.resources)
+    if plain_sg in old_index:
+        violations.extend(
+            f"{sg_address}: this fix removes access that is not the problem: {item}"
+            for item in _lost_access(old_index[plain_sg], group_rules)
+        )
     for target_sg, grp in sorted(index.items()):
         old_grp = old_index.get(target_sg)
         old_ingress = {_rule_sig(r) for r in old_grp.ingress} if old_grp else set()

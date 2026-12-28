@@ -2,7 +2,7 @@
 
 > **Important:** The `--aws` mode has **never been run against a real AWS account**. It has only been tested against simulated AWS (`moto`) with dummy credentials.
 
-CloudSpartanX only reads AWS metadata using a fixed allowlist of read-only operations enforced by a `before-call` handler in the client session. Any operation not on the list is refused before it leaves your machine.
+CloudSpartanX only reads AWS metadata using a fixed allowlist of read-only operations enforced by a `before-call` handler in the client session. Any operation not on the list is refused before it leaves your machine. The only other calls allowed are those the AWS login itself needs for role and SSO profiles.
 
 ## Minimal read-only IAM policy
 
@@ -37,8 +37,8 @@ Attach this policy to the IAM role or user you use for scanning:
         "rds:DescribeDBInstances",
         "rds:DescribeDBSubnetGroups",
         "s3:GetBucketPolicy",
-        "s3:GetPublicAccessBlock",
-        "s3:ListBuckets",
+        "s3:GetBucketPublicAccessBlock",
+        "s3:ListAllMyBuckets",
         "sts:GetCallerIdentity"
       ],
       "Resource": "*"
@@ -72,9 +72,11 @@ cloudspartanx verify \
   --state infra/envs/prod/terraform.tfstate
 ```
 
-Before scanning, CloudSpartanX prints only the **last 4 digits** of the account ID and the region. It never stores the full account ID.
+Before scanning, CloudSpartanX prints only the **last 4 digits** of the account ID and the region. Account numbers inside ARNs are masked in the output and in the `--json` file. One scan covers one region, and S3 and IAM for the whole account.
 
 ## Example GitHub OIDC trust policy (one repository)
+
+Only workflows on the `main` branch can use this role. Do not widen it to `repo:<ORG>/<REPO>:*`, because then every branch and pull request of the repository could use it.
 
 ```json
 {
@@ -88,10 +90,8 @@ Before scanning, CloudSpartanX prints only the **last 4 digits** of the account 
       "Action": "sts:AssumeRoleWithWebIdentity",
       "Condition": {
         "StringEquals": {
-          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
-        },
-        "StringLike": {
-          "token.actions.githubusercontent.com:sub": "repo:<ORG>/<REPO>:*"
+          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+          "token.actions.githubusercontent.com:sub": "repo:<ORG>/<REPO>:ref:refs/heads/main"
         }
       }
     }
@@ -99,4 +99,4 @@ Before scanning, CloudSpartanX prints only the **last 4 digits** of the account 
 }
 ```
 
-If permissions are missing for any service, CloudSpartanX reports that service as **Not checked** (never as clean) and `verify` reports **NOT TRUSTED**.
+If permissions are missing for any service, CloudSpartanX reports that service as **Not checked** (never as clean), `scan` ends with exit code 2, and `verify` reports **NOT TRUSTED**.

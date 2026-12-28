@@ -11,11 +11,11 @@ inputs:
     required: false
     default: "fail"
   base-ref:
-    description: "Git ref for the base version (defaults to pull_request base SHA)"
+    description: "Git ref for the base version (default: the target branch, as used in the merge result)"
     required: false
     default: ""
   head-ref:
-    description: "Git ref for the head version (defaults to pull_request head SHA)"
+    description: "Git ref for the head version (default: the merge result of the pull request)"
     required: false
     default: ""
 
@@ -32,16 +32,18 @@ runs:
       env:
         ACTION_PATH: ${{ github.action_path }}
       run: |
-        python -m pip install --no-deps -e "$ACTION_PATH/engine"
-        python -m pip install -e "$ACTION_PATH"
+        # -I: never load Python files from the checked out pull request
+        python -I -m pip install --no-deps -e "$ACTION_PATH/engine"
+        python -I -m pip install -e "$ACTION_PATH"
 
     - name: Compare base and head Terraform folders
       shell: bash
       env:
         CSX_CODE: ${{ inputs.code }}
         CSX_NOT_CHECKED: ${{ inputs.not-checked }}
-        CSX_BASE_REF: ${{ inputs.base-ref || github.event.pull_request.base.sha }}
-        CSX_HEAD_REF: ${{ inputs.head-ref || github.event.pull_request.head.sha || github.sha }}
+        # For a pull request, github.sha is the merge result and its first parent is the base.
+        CSX_BASE_REF: ${{ inputs.base-ref || (github.event_name == 'pull_request' && format('{0}^1', github.sha)) || '' }}
+        CSX_HEAD_REF: ${{ inputs.head-ref || github.sha }}
       run: |
         set -euo pipefail
         tmp_base="$(mktemp -d)"
@@ -63,4 +65,4 @@ runs:
         git worktree add --detach "$tmp_head" "$CSX_HEAD_REF" >/dev/null
         export CSX_NEW_DIR="$tmp_head/$CSX_CODE"
 
-        python -m cloudspartanx.gh_action
+        python -I -m cloudspartanx.gh_action

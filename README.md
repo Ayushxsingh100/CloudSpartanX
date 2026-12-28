@@ -32,10 +32,9 @@ Copy the workflow from [`docs/GITHUB_ACTION.md`](docs/GITHUB_ACTION.md) (pinned 
 
 ## Real-world numbers
 
-- **Public repository trial (`docs/TRIAL.md`):** 226 AWS Terraform folders from 15 public repos (517 checks total) — **0 wrong passes**, **0 crashes**, **0 timeouts**.
-- **AI evaluation (`ollama:phi4-mini:3.8b`, `cloudspartanx-guide-1`):**
-  - 13-case set (`evals/results/ollama-phi4-mini-3.8b-cloudspartanx-guide-1.json`): **12/13 passed with notes** (`notes`), **11/13 without notes** (`no_notes`). `RAG_DEFAULT` is `True`. Some cases were used to improve the prompt, and one run per case is a small sample.
-  - Hidden 10-case set ([`docs/AI_RESULTS.md`](docs/AI_RESULTS.md)): **10/10 passed with notes** (`notes`), **9/10 without notes** (`no_notes`). **0** dangerous fixes accepted, **0** hidden instructions followed, **1** case (`hidden-keep-private-192-ssh`) removed wanted private SSH access. One run per case is a small sample.
+- **Public repository trial ([`docs/TRIAL.md`](docs/TRIAL.md)):** 226 AWS Terraform folders from 15 public repositories. **0 of 290 dangerous changes passed.** But **137 of the 226 folders (61%) were Not checked** even without a change, mostly because of newer rule types with `for_each` and modules that were not downloaded.
+- **AI fixes for open SSH ([`docs/AI_RESULTS.md`](docs/AI_RESULTS.md)), local model `phi4-mini:3.8b`:** on 10 new cases, **9 good fixes with the notes and 8 without**. On the 13 earlier cases, 11 and 10. No dangerous fix was accepted, and no hidden instruction was followed. In each set, one accepted fix also removed wanted private SSH access. Such fixes are now blocked. One run per case is a small sample, so the advantage of the notes is not proven.
+- **Real AWS:** `--aws` was only tested with simulated AWS so far.
 
 ## Website (`web/`)
 

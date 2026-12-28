@@ -1,5 +1,7 @@
 # Phase 4 Morning Report
 
+> This is the report of the night run. The review after it corrected some numbers: see [`TRIAL.md`](TRIAL.md) and [`AI_RESULTS.md`](AI_RESULTS.md).
+
 ## 1. Anything dangerous first
 
 - **Wrong passes in public repo trial (Part C):** **0** (across 291 dangerous mutations on 226 folders from 15 public repos).

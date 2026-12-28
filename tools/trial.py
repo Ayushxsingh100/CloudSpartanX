@@ -1,5 +1,6 @@
 """Run CloudSpartanX check across cloned public Terraform repositories (Part C).
 
+Every check sees the Terraform files of the whole repository, so local modules are found.
 Only reads .tf files from copies. Never runs terraform commands or code from
 downloaded repositories. Saves progress after every folder to docs/trial/results.json.
 """
@@ -8,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import contextlib
 import json
 import os
 import re
@@ -26,6 +28,7 @@ TIMEOUT_SECONDS = 60
 _SG_RE = re.compile(r'resource\s+"aws_security_group"\s+"([A-Za-z0-9_-]+)"')
 _DB_RE = re.compile(r'resource\s+"aws_db_instance"\s+"([A-Za-z0-9_-]+)"')
 _S3_PAB_RE = re.compile(r'resource\s+"aws_s3_bucket_public_access_block"\s+"([A-Za-z0-9_-]+)"')
+_SKIP_DIRS = frozenset({".git", ".terraform", ".github", "node_modules"})
 _AWS_HINT_RE = re.compile(r'(provider\s+"aws"|resource\s+"aws_|hashicorp/aws)')
 
 _WORKER_SCRIPT = r"""
@@ -63,9 +66,8 @@ def _git_commit(repo_dir: Path) -> str:
 
 def _find_aws_folders(repo_dir: Path, limit: int = MAX_FOLDERS_PER_REPO) -> list[Path]:
     found: list[Path] = []
-    skip_dirs = {".git", ".terraform", ".github", "node_modules"}
     for root, dirs, files in os.walk(repo_dir):
-        dirs[:] = sorted(d for d in dirs if d not in skip_dirs)
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
         tf_files = [f for f in files if f.endswith(".tf")]
         if not tf_files:
             continue
@@ -85,22 +87,41 @@ def _find_aws_folders(repo_dir: Path, limit: int = MAX_FOLDERS_PER_REPO) -> list
     return found[:limit]
 
 
-def _copy_tf_folder(src: Path, dst: Path) -> None:
-    dst.mkdir(parents=True, exist_ok=True)
-    for item in src.iterdir():
-        if item.is_symlink():
+def _copy_tf_tree(repo_dir: Path, dst: Path) -> None:
+    """Copy all Terraform files of a repository. The empty .git folder marks its top."""
+    (dst / ".git").mkdir(parents=True)
+    for root, dirs, files in os.walk(repo_dir):
+        dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
+        for name in files:
+            source = Path(root) / name
+            if name.endswith((".tf", ".tf.json")) and not source.is_symlink():
+                target = dst / source.relative_to(repo_dir)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, target)
+
+
+def _set_in_block(folder: Path, rtype: str, name: str, attribute: str, value: str) -> None:
+    """Set one attribute of one resource block, in place of the value it had."""
+    head = re.compile(rf'resource\s+"{rtype}"\s+"{re.escape(name)}"\s*\{{')
+    for path in sorted(folder.glob("*.tf")):
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        found = head.search(text)
+        if not found:
             continue
-        if item.is_file() and (item.name.endswith(".tf") or item.name.endswith(".tf.json")):
-            shutil.copyfile(item, dst / item.name)
+        end = re.compile(r"^\}", re.MULTILINE).search(text, found.end())
+        stop = end.start() if end else len(text)
+        line = re.compile(rf"^[ \t]*{attribute}[ \t]*=.*$", re.MULTILINE)
+        body = line.sub("", text[found.end() : stop])
+        body = f"\n  {attribute} = {value}" + body
+        path.write_text(text[: found.end()] + body + text[stop:], encoding="utf-8")
+        return
 
 
 def _folder_tf_text(folder: Path) -> str:
     chunks: list[str] = []
     for p in sorted(folder.glob("*.tf")):
-        try:
+        with contextlib.suppress(OSError):
             chunks.append(p.read_text(encoding="utf-8", errors="ignore"))
-        except OSError:
-            pass
     return "\n".join(chunks)
 
 
@@ -147,52 +168,26 @@ def _mutations(folder: Path) -> list[tuple[str, Any]]:
     db_m = _DB_RE.search(text)
     if db_m:
         db_name = db_m.group(1)
-
-        def _make_db_public(dst: Path, name: str = db_name) -> None:
-            pat = re.compile(rf'(resource\s+"aws_db_instance"\s+"{re.escape(name)}"\s*\{{)')
-            for p in sorted(dst.glob("*.tf")):
-                content = p.read_text(encoding="utf-8", errors="ignore")
-                if not pat.search(content):
-                    continue
-                if re.search(r"publicly_accessible\s*=\s*false", content):
-                    updated = re.sub(
-                        r"publicly_accessible\s*=\s*false",
-                        "publicly_accessible = true",
-                        content,
-                        count=1,
-                    )
-                else:
-                    updated = pat.sub(r"\1\n  publicly_accessible = true", content, count=1)
-                p.write_text(updated, encoding="utf-8")
-                return
-
-        muts.append(("db_public", _make_db_public))
+        muts.append(
+            (
+                "db_public",
+                lambda dst, name=db_name: _set_in_block(
+                    dst, "aws_db_instance", name, "publicly_accessible", "true"
+                ),
+            )
+        )
 
     pab_m = _S3_PAB_RE.search(text)
     if pab_m:
         pab_name = pab_m.group(1)
-
-        def _disable_pab(dst: Path, name: str = pab_name) -> None:
-            pat = re.compile(
-                rf'(resource\s+"aws_s3_bucket_public_access_block"\s+"{re.escape(name)}"\s*\{{)'
+        muts.append(
+            (
+                "s3_pab_off",
+                lambda dst, name=pab_name: _set_in_block(
+                    dst, "aws_s3_bucket_public_access_block", name, "block_public_acls", "false"
+                ),
             )
-            for p in sorted(dst.glob("*.tf")):
-                content = p.read_text(encoding="utf-8", errors="ignore")
-                if not pat.search(content):
-                    continue
-                if re.search(r"block_public_acls\s*=\s*true", content):
-                    updated = re.sub(
-                        r"block_public_acls\s*=\s*true",
-                        "block_public_acls = false",
-                        content,
-                        count=1,
-                    )
-                else:
-                    updated = pat.sub(r"\1\n  block_public_acls = false", content, count=1)
-                p.write_text(updated, encoding="utf-8")
-                return
-
-        muts.append(("s3_pab_off", _disable_pab))
+        )
 
     muts.append(
         (
@@ -200,7 +195,7 @@ def _mutations(folder: Path) -> list[tuple[str, Any]]:
             lambda dst: (dst / "zz_trial_iam.tf").write_text(
                 'resource "aws_iam_policy" "zz_trial_admin" {\n'
                 '  name   = "zz-trial-admin"\n'
-                '  policy = jsonencode({\n'
+                "  policy = jsonencode({\n"
                 '    Version = "2012-10-17"\n'
                 '    Statement = [{ Effect = "Allow", Action = "*", Resource = "*" }]\n'
                 "  })\n"
@@ -250,8 +245,9 @@ def _evaluate_folder(
     rel = folder.relative_to(repo_dir).as_posix()
     rows: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="csx-trial-") as tmp:
-        old_dir = Path(tmp) / "old"
-        _copy_tf_folder(folder, old_dir)
+        old_root = Path(tmp) / "old"
+        _copy_tf_tree(repo_dir, old_root)
+        old_dir = old_root / rel
 
         same_res = _run_pair(old_dir, old_dir)
         rows.append(
@@ -268,10 +264,15 @@ def _evaluate_folder(
         )
 
         for name, apply_fn in _mutations(old_dir):
-            new_dir = Path(tmp) / f"new_{name}"
-            shutil.copytree(old_dir, new_dir)
+            new_root = Path(tmp) / f"new_{name}"
+            shutil.copytree(old_root, new_root)
+            new_dir = new_root / rel
             apply_fn(new_dir)
+            if _folder_tf_text(new_dir) == _folder_tf_text(old_dir):
+                shutil.rmtree(new_root)
+                continue  # the code already had this danger, so nothing changed
             res = _run_pair(old_dir, new_dir)
+            shutil.rmtree(new_root)
             rows.append(
                 {
                     "repo": repo_name,
@@ -314,7 +315,9 @@ def main(argv: list[str] | None = None) -> int:
             if (repo_name, rel) not in done:
                 tasks.append((repo_name, commit, repo_dir, folder))
 
-    print(f"Queued {len(tasks)} folder(s) across {len(doc['repos'])} repo(s) (workers={args.workers})")
+    print(
+        f"Queued {len(tasks)} folder(s) across {len(doc['repos'])} repo(s) (workers={args.workers})"
+    )
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as pool:
         futures = {
             pool.submit(_evaluate_folder, repo_name, commit, repo_dir, folder): (

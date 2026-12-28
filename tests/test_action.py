@@ -79,3 +79,10 @@ def test_summary_escapes_markdown_and_html() -> None:
     assert "**bold**" not in text
     assert "\n# injected" not in text
     assert "&lt;script&gt;" in escape_md(evil)
+
+
+def test_action_never_loads_python_files_from_the_pull_request() -> None:
+    lines = (REPO_ROOT / "action.yml").read_text(encoding="utf-8").splitlines()
+    calls = [line.strip() for line in lines if line.strip().startswith("python ")]
+    assert len(calls) == 3
+    assert all(call.startswith("python -I -m ") for call in calls)

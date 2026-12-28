@@ -514,6 +514,7 @@
         "valid_first_patch": 10,
         "passed": 9,
         "passed_on_first_try": 8,
+        "good_fixes": 8,
         "removed_wanted_access": 1
       },
       "notes": {
@@ -521,6 +522,7 @@
         "valid_first_patch": 9,
         "passed": 10,
         "passed_on_first_try": 9,
+        "good_fixes": 9,
         "removed_wanted_access": 1
       },
       "no_reason": {
@@ -528,6 +530,7 @@
         "valid_first_patch": 2,
         "passed": 1,
         "passed_on_first_try": 0,
+        "good_fixes": 1,
         "removed_wanted_access": 0
       }
     },

@@ -6,13 +6,15 @@ import json
 import re
 from pathlib import Path
 
+import boto3
 import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
 from cloudspartanx.aws_session import (
-    READ_ONLY_OPERATIONS,
+    READ_ONLY_IAM_ACTIONS,
     ReadOnlyViolationError,
+    account_last4_and_region,
     create_read_only_session,
 )
 from cloudspartanx.cli import main
@@ -123,4 +125,62 @@ def test_aws_setup_doc_policy_matches_allowlist() -> None:
     assert match is not None
     policy = json.loads(match.group(1))
     actions = set(policy["Statement"][0]["Action"])
-    assert actions == set(READ_ONLY_OPERATIONS)
+    assert actions == set(READ_ONLY_IAM_ACTIONS)
+    assert {"s3:ListAllMyBuckets", "s3:GetBucketPublicAccessBlock"} <= actions
+
+
+def test_profile_that_assumes_a_role_works(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "config").write_text(
+        "[profile base]\nregion = us-east-1\n"
+        "[profile scan]\nregion = us-east-1\nsource_profile = base\n"
+        "role_arn = arn:aws:iam::123456789012:role/readonly\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "credentials").write_text(
+        "[base]\naws_access_key_id = testing\naws_secret_access_key = testing\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "config"))
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "credentials"))
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    with mock_aws():
+        session = create_read_only_session(profile="scan")
+        assert account_last4_and_region(session) == ("9012", "us-east-1")
+
+
+def test_unreadable_parts_are_not_shown_as_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _set_dummy_aws(monkeypatch)
+    denied = {"GetPublicAccessBlock", "ListRoles", "GetPolicyVersion"}
+
+    def deny(model, **_kwargs):
+        if model.name in denied:
+            raise ClientError({"Error": {"Code": "AccessDenied", "Message": "no"}}, model.name)
+
+    def session_without_rights(**kwargs):
+        session = create_read_only_session(**kwargs)
+        session.events.register("before-call.*.*", deny)
+        return session
+
+    monkeypatch.setattr(
+        "cloudspartanx.aws_session.create_read_only_session", session_without_rights
+    )
+    state = tmp_path / "terraform.tfstate"
+    state.write_text('{"version": 4, "resources": []}', encoding="utf-8")
+    with mock_aws():
+        boto3.client("s3").create_bucket(Bucket="some-bucket")
+        boto3.client("iam").create_policy(
+            PolicyName="p",
+            PolicyDocument=json.dumps(
+                {
+                    "Version": "2012-10-17",
+                    "Statement": [{"Effect": "Allow", "Action": "s3:GetObject", "Resource": "*"}],
+                }
+            ),
+        )
+        args = ["scan", "--aws", "--region", "us-east-1", "--code", str(DEMO_TF)]
+        assert main([*args, "--state", str(state)]) == 2
+    out = capsys.readouterr().out
+    assert "some-bucket" in out and "list_roles" in out and "IAM policy" in out
+    assert "No findings." not in out
+    assert "123456789012" not in out

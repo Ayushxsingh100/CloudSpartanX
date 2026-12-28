@@ -6,6 +6,7 @@ before the call leaves the client.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Final
 
 import boto3
@@ -40,6 +41,32 @@ READ_ONLY_OPERATIONS: Final[frozenset[str]] = frozenset(
     }
 )
 
+# Calls that the AWS login itself makes for role, web identity and SSO profiles. They only hand
+# out temporary credentials and are not part of the scan.
+LOGIN_OPERATIONS: Final[frozenset[str]] = frozenset(
+    {
+        "sts:AssumeRole",
+        "sts:AssumeRoleWithWebIdentity",
+        "sso:GetRoleCredentials",
+        "sso-oidc:CreateToken",
+    }
+)
+
+# Two S3 calls need a permission with another name than the call.
+_IAM_ACTION_NAMES: Final = {
+    "s3:ListBuckets": "s3:ListAllMyBuckets",
+    "s3:GetPublicAccessBlock": "s3:GetBucketPublicAccessBlock",
+}
+READ_ONLY_IAM_ACTIONS: Final[frozenset[str]] = frozenset(
+    _IAM_ACTION_NAMES.get(op, op) for op in READ_ONLY_OPERATIONS
+)
+_ACCOUNT_IN_ARN: Final = re.compile(r"(arn:aws[\w-]*:[\w-]*:[\w-]*:)\d{8}(\d{4})(?=:)")
+
+
+def mask_accounts(text: str) -> str:
+    """Hide the account number in every ARN, except its last 4 digits."""
+    return _ACCOUNT_IN_ARN.sub(r"\1********\2", text)
+
 
 class ReadOnlyViolationError(Exception):
     """Raised when code tries to call an AWS operation not in READ_ONLY_OPERATIONS."""
@@ -49,7 +76,7 @@ def _guard_handler(model: Any, **_kwargs: Any) -> None:
     service = getattr(getattr(model, "service_model", None), "service_name", "")
     op_name = getattr(model, "name", "")
     action = f"{service}:{op_name}"
-    if action not in READ_ONLY_OPERATIONS:
+    if action not in READ_ONLY_OPERATIONS and action not in LOGIN_OPERATIONS:
         raise ReadOnlyViolationError(f"blocked non-read-only AWS call: {action}")
 
 
