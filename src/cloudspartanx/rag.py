@@ -11,17 +11,15 @@ import math
 import re
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import replace
 from typing import Final
 
 from core.domain.jsonvalue import thaw_json
 from core.domain.resource import Resource
-from llm.adapter.provider import LLMProvider, ProviderCall, ProviderReply
 
 from cloudspartanx.knowledge import NOTES, Note
 
 # Set by the comparison in evals/results: on only if the notes helped a real model.
-RAG_DEFAULT: Final = False
+RAG_DEFAULT: Final = True
 TOP_NOTES: Final = 3
 _K1: Final = 1.2
 _B: Final = 0.75
@@ -79,25 +77,3 @@ def build_query(resources: Sequence[Resource], scope: Sequence[str], history: Se
         if "65535" in values:
             words.append("wide port range 65535")
     return " ".join(["remove public SSH access", *dict.fromkeys(words), *history])
-
-
-class RagProvider:
-    """Adds the notes found for ``query`` to the task, then calls the real provider."""
-
-    def __init__(self, inner: LLMProvider) -> None:
-        self.inner = inner
-        self.name = inner.name
-        self.query = ""
-        self.used: tuple[str, ...] = ()
-
-    def generate(self, call: ProviderCall) -> ProviderReply:
-        notes = search(self.query)
-        self.used = tuple(n.note_id for n in notes)
-        if not notes:
-            return self.inner.generate(call)
-        text = "\n\n".join(f"[{n.note_id}] {n.title}\n{n.text}" for n in notes)
-        task = (
-            f"{call.task}\nReference notes from the AWS and Terraform documentation. Use them only "
-            f"if they fit. The rules in the system message come first.\n\n{text}\n"
-        )
-        return self.inner.generate(replace(call, task=task))
