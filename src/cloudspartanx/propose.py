@@ -176,13 +176,18 @@ def propose_fix(
             f"re-check did not pass ({recheck.outcome}): {'; '.join(recheck.reasons)}"
         )
 
-    guard_ok, guard_violations = check_ssh_extra_guard(
-        new_check_dir, fix_result.target_sg_address, old_dir=old_check_dir
+    is_s3 = (
+        fix_result.target_sg_address.startswith("aws_s3_bucket.")
+        or ".aws_s3_bucket." in fix_result.target_sg_address
     )
-    if not guard_ok:
-        raise ProposalRefusedError(
-            "SSH extra guard failed on re-check: " + "; ".join(guard_violations)
+    if not is_s3:
+        guard_ok, guard_violations = check_ssh_extra_guard(
+            new_check_dir, fix_result.target_sg_address, old_dir=old_check_dir
         )
+        if not guard_ok:
+            raise ProposalRefusedError(
+                "SSH extra guard failed on re-check: " + "; ".join(guard_violations)
+            )
 
     dirs = source_dirs(old_path, old_check_dir)
     diff_text = _unified_diff(old_path, new_path, dirs)
@@ -275,13 +280,14 @@ def propose_fix(
                             f"worktree re-check did not pass ({wt_check.outcome}): "
                             f"{'; '.join(wt_check.reasons)}"
                         )
-                    wt_guard_ok, wt_guard_violations = check_ssh_extra_guard(
-                        wt_new_check, fix_result.target_sg_address, old_dir=wt_base_check
-                    )
-                    if not wt_guard_ok:
-                        raise ProposalRefusedError(
-                            "worktree extra guard failed: " + "; ".join(wt_guard_violations)
+                    if not is_s3:
+                        wt_guard_ok, wt_guard_violations = check_ssh_extra_guard(
+                            wt_new_check, fix_result.target_sg_address, old_dir=wt_base_check
                         )
+                        if not wt_guard_ok:
+                            raise ProposalRefusedError(
+                                "worktree extra guard failed: " + "; ".join(wt_guard_violations)
+                            )
                 finally:
                     for tf_dir in copied_mods:
                         if tf_dir.exists():

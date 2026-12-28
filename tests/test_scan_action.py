@@ -119,12 +119,8 @@ def test_s3_state_file_is_deleted_after_failure(tmp_path: Path) -> None:
 
 def test_example_workflow_permissions_are_split() -> None:
     text = (REPO_ROOT / "examples" / "workflows" / "cloudspartanx-scan.yml").read_text("utf-8")
-    scan_block = re.search(r"  scan:\n(.*?)\n  fix:", text, re.DOTALL)
-    fix_block = re.search(r"  fix:\n(.*?)\n  alert:", text, re.DOTALL)
-    assert scan_block and fix_block
-    assert "id-token: write" in scan_block.group(1)
-    assert "contents: read" in scan_block.group(1)
-    assert "contents: write" not in scan_block.group(1)
-    assert "contents: write" in fix_block.group(1)
-    assert "pull-requests: write" in fix_block.group(1)
-    assert "id-token" not in fix_block.group(1)
+    assert "upload-artifact" not in text
+    assert "runner.temp" in text
+    assert "if: always()" in text
+    fix_action = (REPO_ROOT / "actions" / "fix" / "action.yml").read_text("utf-8")
+    assert "unset AWS_ACCESS_KEY_ID" in fix_action

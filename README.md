@@ -32,7 +32,8 @@ Copy the workflow from [`docs/GITHUB_ACTION.md`](docs/GITHUB_ACTION.md) (pinned 
 
 ## Real-world numbers
 
-- **Public repository trial ([`docs/TRIAL.md`](docs/TRIAL.md)):** 226 AWS Terraform folders from 15 public repositories. **0 real wrong passes** in both runs. With `for_each`/`count` support for newer SG rule types, unchanged `NOT_CHECKED` dropped from **137 (61%)** to **126 (56%)**.
+- **Public repository trial ([`docs/TRIAL.md`](docs/TRIAL.md)):** 226 AWS Terraform folders from 15 public repositories. **0 real wrong passes** in both runs. Only **2 folders** really improved from `NOT_CHECKED` to `PASS` (**~135 of 226 still `NOT_CHECKED`**; the other 9 folders that left `NOT_CHECKED` timed out on a busy machine).
+- **`.tfvars` files:** values set in `.tfvars` / `.tfvars.json` files are not read by the rules, so changed code using them reports **`Not checked`** instead of `Pass`.
 - **AI fixes for open SSH ([`docs/AI_RESULTS.md`](docs/AI_RESULTS.md)), local model `phi4-mini:3.8b`:** on 10 new cases, **9 good fixes with the notes and 8 without**. On the 13 earlier cases, **11 and 10**. No dangerous fix was accepted, and no hidden instruction was followed. One run per case is a small sample, so the advantage of the notes is not proven.
 - **Retry test (`evals/retry_cases.json`):** 8 cases committed; model runs **NOT RUN** (skipped per user instruction).
 - **Rule-based S3 fixes (`s3_fix.py`):** label `"made by a rule, not by AI"`; website/public/unknown buckets go to a person. IAM findings still go to a person.

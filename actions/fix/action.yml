@@ -1,5 +1,5 @@
 name: "CloudSpartanX Fixer"
-description: "Propose pull requests for up to 3 open-SSH findings from a validated findings file."
+description: "Propose pull requests for up to 3 fixable findings from a validated findings file."
 
 inputs:
   findings-file:
@@ -24,15 +24,22 @@ runs:
       with:
         python-version: "3.12"
 
-    - name: Install CloudSpartanX from action folder
+    - name: Install Terraform 1.15.8 (wrapper off)
+      uses: hashicorp/setup-terraform@v3
+      with:
+        terraform_version: "1.15.8"
+        terraform_wrapper: false
+
+    - name: Install CloudSpartanX from repository root
       shell: bash
       env:
         ACTION_PATH: ${{ github.action_path }}
       run: |
-        python -I -m pip install --no-deps -e "$ACTION_PATH/engine"
-        python -I -m pip install -e "$ACTION_PATH"
+        REPO_ROOT="$ACTION_PATH/../.."
+        python -I -m pip install --no-deps -e "$REPO_ROOT/engine"
+        python -I -m pip install -e "$REPO_ROOT"
 
-    - name: Install pinned Terraform 1.15.8 and AWS 6.53.0 mirror
+    - name: Prepare AWS 6.53.0 provider mirror
       shell: bash
       run: |
         set -euo pipefail
@@ -51,17 +58,27 @@ runs:
         terraform -chdir="$seed_dir" providers mirror "$mirror_dir"
         echo "CSX_MIRROR=$mirror_dir" >> "$GITHUB_ENV"
 
-    - name: Propose fixes for up to 3 open-SSH findings
+    - name: Propose fixes for up to 3 fixable findings
       shell: bash
       env:
         CSX_FINDINGS_FILE: ${{ inputs.findings-file }}
         CSX_CODE: ${{ inputs.code }}
         CSX_MODEL: ${{ inputs.model }}
         CSX_BASE_BRANCH: ${{ inputs.base-branch }}
+        GH_TOKEN: ${{ github.token }}
+        GITHUB_TOKEN: ${{ github.token }}
+        AWS_ACCESS_KEY_ID: ""
+        AWS_SECRET_ACCESS_KEY: ""
+        AWS_SESSION_TOKEN: ""
+        AWS_PROFILE: ""
+        AWS_SHARED_CREDENTIALS_FILE: ""
       run: |
         set -euo pipefail
-        python -I -m cloudspartanx.cli fix \
-          --code "$CSX_CODE" \
+        unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_SHARED_CREDENTIALS_FILE || true
+        rm -f "$HOME/.aws/credentials" "$HOME/.aws/config" || true
+        python -I -m cloudspartanx.cli fix-findings \
           --findings "$CSX_FINDINGS_FILE" \
+          --code "$CSX_CODE" \
           --model "$CSX_MODEL" \
-          --mirror "$CSX_MIRROR"
+          --mirror "$CSX_MIRROR" \
+          --base-branch "$CSX_BASE_BRANCH"

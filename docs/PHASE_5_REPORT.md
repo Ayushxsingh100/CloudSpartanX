@@ -24,9 +24,9 @@
 | Metric | Phase 4 baseline | Phase 5 (`for_each`/`count`) | Downloaded modules (`terraform get`) |
 | --- | ---: | ---: | --- |
 | `same` `PASS` | 78 | **79** | NOT RUN |
-| `same` `NOT_CHECKED` | 137 | **126** (−11) | NOT RUN |
+| `same` `NOT_CHECKED` | 137 | **~135** (only 2 really improved; 9 timed out) | NOT RUN |
 | `same` `BLOCK` | 11 | 11 | NOT RUN |
-| `same` `TIMEOUT` | 0 | 10 (ran alongside `web/` build) | NOT RUN |
+| `same` `TIMEOUT` | 0 | 10 (busy machine alongside `web/` build) | NOT RUN |
 | Dangerous real wrong passes | **0** | **0** | NOT RUN |
 
 ## 4. Retry numbers (Part F)

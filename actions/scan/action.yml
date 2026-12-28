@@ -20,10 +20,14 @@ inputs:
     description: "Output path for the masked findings JSON file"
     required: false
     default: "cloudspartanx-findings.json"
-  save-history:
-    description: "Save append-only history to cloudspartanx-data branch (private repos only)"
-    required: false
-    default: "false"
+
+outputs:
+  outcome:
+    description: "Scan exit code: 0 clean, 2 not_checked, 3 tool_error"
+    value: ${{ steps.scan.outputs.outcome }}
+  findings-file:
+    description: "Path to the masked cloudspartanx-findings-1 JSON file"
+    value: ${{ steps.scan.outputs.findings-file }}
 
 runs:
   using: "composite"
@@ -33,15 +37,17 @@ runs:
       with:
         python-version: "3.12"
 
-    - name: Install CloudSpartanX from action folder
+    - name: Install CloudSpartanX from repository root
       shell: bash
       env:
         ACTION_PATH: ${{ github.action_path }}
       run: |
-        python -I -m pip install --no-deps -e "$ACTION_PATH/engine"
-        python -I -m pip install -e "$ACTION_PATH"
+        REPO_ROOT="$ACTION_PATH/../.."
+        python -I -m pip install --no-deps -e "$REPO_ROOT/engine"
+        python -I -m pip install -e "$REPO_ROOT"
 
     - name: Run read-only scan and write masked findings
+      id: scan
       shell: bash
       env:
         CSX_CODE: ${{ inputs.code }}
@@ -49,28 +55,33 @@ runs:
         CSX_STATE_FILE: ${{ inputs.state-file }}
         CSX_STATE_S3: ${{ inputs.state-s3 }}
         CSX_FINDINGS_OUT: ${{ inputs.findings-out }}
-        CSX_REPO_PRIVATE: ${{ github.event.repository.private }}
+        GH_TOKEN: ${{ github.token }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
       run: |
         set -euo pipefail
-        tmp_state=""
-        cleanup() {
-          if [ -n "$tmp_state" ] && [ -f "$tmp_state" ]; then
-            rm -f "$tmp_state"
-          fi
-        }
-        trap cleanup EXIT
-
+        state_args=()
         if [ -n "$CSX_STATE_S3" ]; then
-          tmp_state="$(mktemp)"
-          aws s3 cp "$CSX_STATE_S3" "$tmp_state" --region "$CSX_REGION"
-          state_arg="$tmp_state"
-        else
-          state_arg="$CSX_STATE_FILE"
+          state_args=(--state-s3 "$CSX_STATE_S3")
+        elif [ -n "$CSX_STATE_FILE" ]; then
+          state_args=(--state "$CSX_STATE_FILE")
         fi
 
+        set +e
         python -I -m cloudspartanx.cli scan \
           --code "$CSX_CODE" \
           --aws \
           --region "$CSX_REGION" \
-          --state "$state_arg" \
-          --json "$CSX_FINDINGS_OUT"
+          "${state_args[@]}" \
+          --findings-out "$CSX_FINDINGS_OUT"
+        rc=$?
+        set -e
+
+        echo "findings-file=$CSX_FINDINGS_OUT" >> "$GITHUB_OUTPUT"
+        if [ "$rc" -eq 0 ]; then
+          echo "outcome=success" >> "$GITHUB_OUTPUT"
+        elif [ "$rc" -eq 2 ]; then
+          echo "outcome=not_checked" >> "$GITHUB_OUTPUT"
+        else
+          echo "outcome=error" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+        fi
