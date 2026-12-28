@@ -22,7 +22,7 @@ function addFolder(root, folder) {
 
 addFolder(join(repo, "engine"), "core");
 addFolder(join(repo, "engine"), "evidence");
-for (const name of ["__init__", "checker", "expand", "rules"]) {
+for (const name of ["__init__", "checker", "expand", "rules", "source_copy"]) {
   files[`cloudspartanx/${name}.py`] = read(join(repo, "src", "cloudspartanx", `${name}.py`));
 }
 files["driver.py"] = read(join(web, "checker", "driver.py"));

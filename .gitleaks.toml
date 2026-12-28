@@ -18,6 +18,8 @@ paths = [
 
 [[allowlists]]
 description = "False positive on Python import identifier in test_s3_fix.py"
+condition = "AND"
+regexTarget = "match"
 targetRules = ["generic-api-key"]
 paths = [
   '''^tests/test_s3_fix\.py$''',
