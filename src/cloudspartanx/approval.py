@@ -6,7 +6,7 @@ import hashlib
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
 
 APPROVAL_STATES: Final[frozenset[str]] = frozenset(
     {"waiting", "approved", "rejected", "expired", "replaced"}
