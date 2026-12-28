@@ -32,9 +32,11 @@ Copy the workflow from [`docs/GITHUB_ACTION.md`](docs/GITHUB_ACTION.md) (pinned 
 
 ## Real-world numbers
 
-- **Public repository trial ([`docs/TRIAL.md`](docs/TRIAL.md)):** 226 AWS Terraform folders from 15 public repositories. **0 of 290 dangerous changes passed.** But **137 of the 226 folders (61%) were Not checked** even without a change, mostly because of newer rule types with `for_each` and modules that were not downloaded.
-- **AI fixes for open SSH ([`docs/AI_RESULTS.md`](docs/AI_RESULTS.md)), local model `phi4-mini:3.8b`:** on 10 new cases, **9 good fixes with the notes and 8 without**. On the 13 earlier cases, 11 and 10. No dangerous fix was accepted, and no hidden instruction was followed. In each set, one accepted fix also removed wanted private SSH access. Such fixes are now blocked. One run per case is a small sample, so the advantage of the notes is not proven.
-- **Real AWS:** `--aws` was only tested with simulated AWS so far.
+- **Public repository trial ([`docs/TRIAL.md`](docs/TRIAL.md)):** 226 AWS Terraform folders from 15 public repositories. **0 real wrong passes** in both runs. With `for_each`/`count` support for newer SG rule types, unchanged `NOT_CHECKED` dropped from **137 (61%)** to **126 (56%)**.
+- **AI fixes for open SSH ([`docs/AI_RESULTS.md`](docs/AI_RESULTS.md)), local model `phi4-mini:3.8b`:** on 10 new cases, **9 good fixes with the notes and 8 without**. On the 13 earlier cases, **11 and 10**. No dangerous fix was accepted, and no hidden instruction was followed. One run per case is a small sample, so the advantage of the notes is not proven.
+- **Retry test (`evals/retry_cases.json`):** 8 cases committed; model runs **NOT RUN** (skipped per user instruction).
+- **Rule-based S3 fixes (`s3_fix.py`):** label `"made by a rule, not by AI"`; website/public/unknown buckets go to a person. IAM findings still go to a person.
+- **Real AWS:** `--aws` and the scheduled scan/fix actions (`actions/scan/`, `actions/fix/`) were only tested with simulated AWS so far.
 
 ## Website (`web/`)
 
