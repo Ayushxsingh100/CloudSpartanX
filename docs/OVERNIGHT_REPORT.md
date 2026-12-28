@@ -3,8 +3,8 @@
 | Phase | Part | Status | Commit |
 | --- | --- | --- | --- |
 | 7 | 7A–7G (identity, snapshots, diff, lifecycle, risk, extended checks, DB/API/CLI) | DONE | `9f452d6` (PR #8, all 8 CI checks green) |
-| 8 | Dependency map & impact | DONE | PR #9 (checking CI) |
-| 9 | Guard rules (Cloud Custodian in separate venv) | pending | - |
+| 8 | Dependency map & impact | DONE | `c8e8795` (PR #9, all 8 CI checks green) |
+| 9 | Guard rules (Cloud Custodian in separate venv) | DONE | pending |
 | 10 | Change agent, cost check, assistant, MCP, attack tests | pending | - |
 | 12 | Approvals, drift, signed webhook (no apply) | pending | - |
 | 13 | Website pages (`web/`) | pending | - |
