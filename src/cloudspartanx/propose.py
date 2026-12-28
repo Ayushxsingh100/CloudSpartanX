@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import os
 import shutil
 import subprocess
 import tempfile
@@ -147,6 +148,17 @@ def _changed_tf_files(
     return modified, deleted
 
 
+def _commit_identity(repo: Path) -> list[str]:
+    """Git needs a name for a commit. GitHub's runners have none, so use the Actions account."""
+    known = subprocess.run(
+        ["git", "config", "user.email"], cwd=repo, capture_output=True, check=False
+    )
+    if known.returncode == 0 or os.environ.get("GIT_AUTHOR_EMAIL"):
+        return []
+    email = "41898282+github-actions[bot]@users.noreply.github.com"
+    return ["-c", "user.name=github-actions[bot]", "-c", f"user.email={email}"]
+
+
 def propose_fix(
     old_dir: Path,
     new_dir: Path,
@@ -176,17 +188,23 @@ def propose_fix(
             f"re-check did not pass ({recheck.outcome}): {'; '.join(recheck.reasons)}"
         )
 
-    guard_ok, guard_violations = check_ssh_extra_guard(
-        new_check_dir, fix_result.target_sg_address, old_dir=old_check_dir
+    is_s3 = (
+        fix_result.target_sg_address.startswith("aws_s3_bucket.")
+        or ".aws_s3_bucket." in fix_result.target_sg_address
     )
-    if not guard_ok:
-        raise ProposalRefusedError(
-            "SSH extra guard failed on re-check: " + "; ".join(guard_violations)
+    if not is_s3:
+        guard_ok, guard_violations = check_ssh_extra_guard(
+            new_check_dir, fix_result.target_sg_address, old_dir=old_check_dir
         )
+        if not guard_ok:
+            raise ProposalRefusedError(
+                "SSH extra guard failed on re-check: " + "; ".join(guard_violations)
+            )
 
     dirs = source_dirs(old_path, old_check_dir)
     diff_text = _unified_diff(old_path, new_path, dirs)
-    title = f"Fix open SSH on {fix_result.target_sg_address}"
+    problem = "public access" if is_s3 else "open SSH"
+    title = f"Fix {problem} on {fix_result.target_sg_address}"
     body = _format_pr_body(
         problem_summary=problem_summary,
         fix_result=fix_result,
@@ -275,13 +293,14 @@ def propose_fix(
                             f"worktree re-check did not pass ({wt_check.outcome}): "
                             f"{'; '.join(wt_check.reasons)}"
                         )
-                    wt_guard_ok, wt_guard_violations = check_ssh_extra_guard(
-                        wt_new_check, fix_result.target_sg_address, old_dir=wt_base_check
-                    )
-                    if not wt_guard_ok:
-                        raise ProposalRefusedError(
-                            "worktree extra guard failed: " + "; ".join(wt_guard_violations)
+                    if not is_s3:
+                        wt_guard_ok, wt_guard_violations = check_ssh_extra_guard(
+                            wt_new_check, fix_result.target_sg_address, old_dir=wt_base_check
                         )
+                        if not wt_guard_ok:
+                            raise ProposalRefusedError(
+                                "worktree extra guard failed: " + "; ".join(wt_guard_violations)
+                            )
                 finally:
                     for tf_dir in copied_mods:
                         if tf_dir.exists():
@@ -300,7 +319,11 @@ def propose_fix(
                     ]
                     subprocess.run(["git", "rm", "--", *rel_del], cwd=wt_dir, check=True)
 
-                subprocess.run(["git", "commit", "-m", title], cwd=wt_dir, check=True)
+                subprocess.run(
+                    ["git", *_commit_identity(wt_dir), "commit", "-q", "-m", title],
+                    cwd=wt_dir,
+                    check=True,
+                )
                 subprocess.run(
                     ["git", "push", "-u", "origin", created_branch], cwd=wt_dir, check=True
                 )

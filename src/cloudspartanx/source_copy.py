@@ -22,7 +22,7 @@ _SKIPPED_NAMES: Final = (
 )
 
 
-def _is_skipped(parts: tuple[str, ...]) -> bool:
+def is_private_or_generated(parts: tuple[str, ...]) -> bool:
     if ".terraform" in parts:
         return True
     return any(fnmatch.fnmatch(part, pattern) for part in parts for pattern in _SKIPPED_NAMES)
@@ -30,7 +30,11 @@ def _is_skipped(parts: tuple[str, ...]) -> bool:
 
 def ignore_private(_folder: str, names: list[str]) -> set[str]:
     """``shutil.copytree`` filter that keeps downloaded modules but no secrets or state."""
-    return {n for n in names if n != SOURCE_ROOT_MARKER and n != ".terraform" and _is_skipped((n,))}
+    return {
+        n
+        for n in names
+        if n != SOURCE_ROOT_MARKER and n != ".terraform" and is_private_or_generated((n,))
+    }
 
 
 def source_dirs(root: Path, code_dir: Path) -> tuple[str, ...]:
@@ -47,7 +51,7 @@ def source_files(root: Path, dirs: Iterable[str]) -> dict[str, Path]:
     for name in dirs:
         for path in (base / name).rglob("*"):
             rel = path.relative_to(base)
-            if path.is_file() and not _is_skipped(rel.parts):
+            if path.is_file() and not is_private_or_generated(rel.parts):
                 found[rel.as_posix()] = path
     return dict(sorted(found.items()))
 

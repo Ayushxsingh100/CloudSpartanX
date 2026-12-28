@@ -80,6 +80,23 @@ def _guard_handler(model: Any, **_kwargs: Any) -> None:
         raise ReadOnlyViolationError(f"blocked non-read-only AWS call: {action}")
 
 
+def allow_state_object(session: boto3.Session, bucket: str, key: str) -> None:
+    """Let the guarded ``session`` read one S3 object, the Terraform state, and no other."""
+
+    def only_this_object(params: dict[str, Any], **_kwargs: Any) -> None:
+        if (params.get("Bucket"), params.get("Key")) != (bucket, key):
+            raise ReadOnlyViolationError("blocked reading an S3 object other than the state file")
+
+    def guard(model: Any, **kwargs: Any) -> None:
+        if (model.service_model.service_name, model.name) != ("s3", "GetObject"):
+            _guard_handler(model, **kwargs)
+
+    install_read_only_guard(session)
+    session.events.register("before-parameter-build.s3.GetObject", only_this_object)
+    session.events.unregister("before-call.*.*", _guard_handler)
+    session.events.register("before-call.*.*", guard)
+
+
 def install_read_only_guard(session: boto3.Session) -> None:
     """Attach the read-only allowlist guard to ``session`` before any client is created."""
     if getattr(session, "_csx_read_only_guard", False):

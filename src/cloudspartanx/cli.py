@@ -18,7 +18,14 @@ from cloudspartanx.history import DEFAULT_HISTORY_PATH, append_event
 
 def _cmd_check(args: argparse.Namespace) -> int:
     try:
-        report = check_folders(Path(args.old), Path(args.new))
+        old_dir = Path(args.old)
+        new_dir = Path(args.new)
+        if args.download_modules:
+            from cloudspartanx.modules_dl import download_modules
+
+            old_dir = download_modules(old_dir)
+            new_dir = download_modules(new_dir)
+        report = check_folders(old_dir, new_dir)
         if args.json:
             write_report_json(report, Path(args.json))
         print(report.format_plain())
@@ -33,10 +40,29 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         print("Error: give exactly one of --fake or --aws", file=sys.stderr)
         return 3
     try:
+        import os
+        import tempfile
+
+        from cloudspartanx.aws_session import mask_accounts
         from cloudspartanx.scan import format_scan_plain, match_findings, scan_aws
+        from cloudspartanx.scan_action import (
+            build_findings_file,
+            detect_repo_private,
+            download_s3_state,
+            format_scan_summary,
+            parse_s3_uri,
+            write_findings_file,
+        )
         from cloudspartanx.state_map import load_state_map
 
         code_dir = Path(args.code)
+        gh_token = os.environ.get("GH_TOKEN", "") or os.environ.get("GITHUB_TOKEN", "")
+        gh_repo = os.environ.get("GITHUB_REPOSITORY", "")
+        if gh_token and gh_repo:
+            is_private = detect_repo_private(gh_repo, gh_token)
+        else:
+            is_private = os.environ.get("CSX_REPO_PRIVATE", "").lower() == "true"
+
         if args.fake:
             from moto import mock_aws
 
@@ -50,10 +76,13 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 matched, warnings = match_findings(scan, smap, code_dir)
             banner = "Simulated deploy completed (fake AWS via moto)."
         else:
-            if not args.state:
-                raise ValueError("--state is required with --aws")
+            if not args.state and not args.state_s3:
+                raise ValueError("--state or --state-s3 is required with --aws")
+            if args.state and args.state_s3:
+                raise ValueError("give only one of --state or --state-s3")
             from cloudspartanx.aws_session import (
                 account_last4_and_region,
+                allow_state_object,
                 create_read_only_session,
             )
 
@@ -61,11 +90,19 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             last4, region = account_last4_and_region(session)
             banner = f"Scanning AWS account ...{last4} (region: {region}, read-only)."
             scan = scan_aws(session, allow_real_aws=True)
-            smap = load_state_map(Path(args.state))
+            if args.state_s3:
+                allow_state_object(session, *parse_s3_uri(args.state_s3))
+                with tempfile.TemporaryDirectory(prefix="csx-state-") as tmp_dir:
+                    dest = Path(tmp_dir) / "terraform.tfstate"
+                    with download_s3_state(session.client("s3"), args.state_s3, dest) as st:
+                        smap = load_state_map(st)
+            else:
+                smap = load_state_map(Path(args.state))
             matched, warnings = match_findings(scan, smap, code_dir)
 
-        from cloudspartanx.aws_session import mask_accounts
-
+        fdoc = build_findings_file(matched, scan.not_checked, is_private=is_private)
+        if args.findings_out:
+            write_findings_file(fdoc, Path(args.findings_out))
         if args.json:
             Path(args.json).write_text(
                 mask_accounts(
@@ -81,13 +118,16 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 + "\n",
                 encoding="utf-8",
             )
-        print(banner)
-        if scan.not_checked:
-            print("Not checked:")
-            for item in scan.not_checked:
-                print(mask_accounts(f"  - {item}"))
-        extra = [w for w in warnings if w not in scan.not_checked]
-        print(mask_accounts(format_scan_plain(matched, extra, scan.not_checked)))
+        if args.findings_out and not is_private:
+            print(format_scan_summary(fdoc, is_private=False))
+        else:
+            print(banner)
+            if scan.not_checked:
+                print("Not checked:")
+                for item in scan.not_checked:
+                    print(mask_accounts(f"  - {item}"))
+            extra = [w for w in warnings if w not in scan.not_checked]
+            print(mask_accounts(format_scan_plain(matched, extra, scan.not_checked)))
         return 2 if scan.not_checked else 0
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -117,6 +157,30 @@ def _cmd_fix(args: argparse.Namespace) -> int:
             target_address = args.address
         else:
             raise ValueError("either --address or --findings is required")
+        is_s3 = any(
+            tok in target_address
+            for tok in ("aws_s3_bucket.", "aws_s3_bucket_public_access_block.")
+        )
+        if is_s3:
+            from cloudspartanx.fixer import FixResult
+            from cloudspartanx.s3_fix import S3_FIX_LABEL, fix_s3_public_access
+
+            s3_res = fix_s3_public_access(code_dir, target_address)
+            result = FixResult(
+                outcome=s3_res.outcome,
+                model="rule",
+                model_notice=S3_FIX_LABEL,
+                target_sg_address=s3_res.bucket_address,
+                winning_dir=s3_res.fixed_dir,
+                winning_report=s3_res.report,
+                allowed_scope=(s3_res.bucket_address,),
+            )
+            artifact_dir = save_fix_artifact(result, code_dir, address=s3_res.bucket_address)
+            print(f"S3 fix ({S3_FIX_LABEL}): {s3_res.outcome}")
+            for reason in s3_res.reasons:
+                print(f"  - {reason}")
+            print(f"Fix artifact saved to: {artifact_dir}")
+            return 0 if s3_res.outcome == PASS else 1
         result = run_fix_loop(
             code_dir,
             target_address,
@@ -167,6 +231,30 @@ def _cmd_fix(args: argparse.Namespace) -> int:
                     print(f"  {k}: {explained.ai_explanation[k]}")
         print(f"Fix artifact saved to: {artifact_dir}")
         return 0 if result.outcome == PASS else 1
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
+def _cmd_fix_findings(args: argparse.Namespace) -> int:
+    try:
+        from cloudspartanx.scan_action import run_fix_findings
+
+        mirror = Path(args.mirror) if args.mirror else None
+        out = run_fix_findings(
+            Path(args.findings),
+            Path(args.code),
+            model_spec=args.model,
+            mirror_dir=mirror,
+            base_branch=args.base_branch,
+            repo_root=Path(args.repo_root) if args.repo_root else Path.cwd(),
+            open_github_pr=not args.dry_run,
+        )
+        import os
+
+        is_private = os.environ.get("CSX_REPO_PRIVATE", "").lower() == "true"
+        print(out.format_summary(is_private=is_private))
+        return 0
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 3
@@ -223,18 +311,25 @@ def _cmd_propose(args: argparse.Namespace) -> int:
             from cloudspartanx.fixer import make_provider
 
             exp_provider, _, exp_model, _ = make_provider(args.model)
+            old_check_dir = (
+                old_dir / fix_result.code_subdir if fix_result.code_subdir != "." else old_dir
+            )
+            new_check_dir = (
+                new_dir / fix_result.code_subdir if fix_result.code_subdir != "." else new_dir
+            )
+            real_report = check_folders(old_check_dir, new_check_dir)
             facts = build_export(
                 fix_result=fix_result,
                 address=sg,
-                report=None,
+                report=real_report,
                 diff_text="",
                 second_scan=None,
                 created_at="",
                 finding={"description": summary},
             )
-            ai_explanation = generate_explanation(
-                facts, exp_provider, model_name=exp_model
-            ).ai_explanation
+            explained = generate_explanation(facts, exp_provider, model_name=exp_model)
+            print(f"Facts summary: {explained.facts_text}")
+            ai_explanation = explained.ai_explanation
         proposal = propose_fix(
             old_dir,
             new_dir,
@@ -265,9 +360,11 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         print("Error: give exactly one of --fake or --aws", file=sys.stderr)
         return 3
     try:
+        from cloudspartanx.s3_fix import verify_s3_bucket_protected
         from cloudspartanx.verify import verify_fix
 
         code_dir = Path(args.code)
+        is_s3 = args.sg.startswith("aws_s3_bucket.") or ".aws_s3_bucket." in args.sg
         if args.fake:
             from moto import mock_aws
 
@@ -276,7 +373,10 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             with mock_aws():
                 deployed = simulated_deploy(code_dir)
                 state_path = Path(args.state) if args.state else deployed.state_path
-                result = verify_fix(deployed.session, state_path, args.sg)
+                if is_s3:
+                    result = verify_s3_bucket_protected(deployed.session, state_path, args.sg)
+                else:
+                    result = verify_fix(deployed.session, state_path, args.sg)
         else:
             if not args.state:
                 raise ValueError("--state is required with --aws")
@@ -288,7 +388,12 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             session = create_read_only_session(profile=args.profile, region=args.region)
             last4, region = account_last4_and_region(session)
             print(f"Verifying AWS account ...{last4} (region: {region}, read-only).")
-            result = verify_fix(session, Path(args.state), args.sg, allow_real_aws=True)
+            if is_s3:
+                result = verify_s3_bucket_protected(
+                    session, Path(args.state), args.sg, allow_real_aws=True
+                )
+            else:
+                result = verify_fix(session, Path(args.state), args.sg, allow_real_aws=True)
         append_event(
             "second_scan",
             {
@@ -416,6 +521,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--new", required=True, help="Path to the new (candidate) Terraform folder"
     )
     p_check.add_argument("--json", help="Optional path to write the JSON report")
+    p_check.add_argument(
+        "--download-modules",
+        action="store_true",
+        help="Safely download allowlisted modules into temporary copies before checking",
+    )
     p_check.set_defaults(func=_cmd_check)
 
     p_scan = sub.add_parser("scan", help="Scan AWS and match findings to Terraform code")
@@ -425,6 +535,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--profile", help="AWS profile name for --aws")
     p_scan.add_argument("--region", help="AWS region for --aws")
     p_scan.add_argument("--state", help="Path to a Terraform state file (required with --aws)")
+    p_scan.add_argument("--state-s3", help="S3 URI (s3://bucket/key) of the Terraform state file")
+    p_scan.add_argument("--findings-out", help="Write masked cloudspartanx-findings-1 JSON file")
     p_scan.add_argument("--json", help="Optional path to write the JSON findings")
     p_scan.set_defaults(func=_cmd_scan)
 
@@ -449,6 +561,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="Ask the model for a checked plain-text explanation (off by default)",
     )
     p_fix.set_defaults(func=_cmd_fix)
+
+    p_ff = sub.add_parser(
+        "fix-findings", help="Fix up to 3 findings from a cloudspartanx-findings-1 file"
+    )
+    p_ff.add_argument("--findings", required=True, help="Validated findings JSON file")
+    p_ff.add_argument("--code", required=True, help="Path to the Terraform code folder")
+    p_ff.add_argument(
+        "--model", default="scripted", help="scripted, ollama:<model>, gemini:<model>"
+    )
+    p_ff.add_argument("--mirror", help="Path to hashicorp/aws 6.53.0 provider mirror")
+    p_ff.add_argument("--base-branch", default="main", help="Target branch for pull requests")
+    p_ff.add_argument("--repo-root", help="Repository root for pull requests")
+    p_ff.add_argument("--dry-run", action="store_true", help="Do not open GitHub pull requests")
+    p_ff.set_defaults(func=_cmd_fix_findings)
 
     p_prop = sub.add_parser("propose", help="Re-verify a fix and prepare a pull request")
     p_prop.add_argument("--old", required=True, help="Original Terraform folder")

@@ -49,18 +49,28 @@ Protect the workflow file itself, for example with a `CODEOWNERS` rule. A pull r
 
 - **Pass:** every required rule was proven and nothing was left unjudged.
 - **Block:** at least one rule failed. Block always fails the job, even when `not-checked: warn`.
-- **Not checked:** something could not be judged (for example, an unjudged attribute, unknown value, or new unjudged folder).
+- **Not checked:** something could not be judged (for example, an unjudged attribute, unknown value, a value from a `.tfvars` file, or a new unjudged folder).
+
+> **Note on `.tfvars` files:** Terraform rules read only the `default` of each variable. When code changes and uses a variable set in a `.tfvars` or `.tfvars.json` file, `cloudspartanx check` reports **Not checked** so a replaced default can never become a false Pass.
 
 Never use `pull_request_target` with this action.
 
 ## Scheduled scan, fix, and alert workflow
 
-See [`examples/workflows/cloudspartanx-scan.yml`](../examples/workflows/cloudspartanx-scan.yml) for the three-job example using `actions/scan/action.yml` and `actions/fix/action.yml`:
+See [`examples/workflows/cloudspartanx-scan.yml`](../examples/workflows/cloudspartanx-scan.yml) for the scheduled workflow using `actions/scan`, `actions/fix` and `actions/alert`:
 
-- **`scan`** has `id-token: write` and `contents: read` (no code write access). It runs `cloudspartanx scan --aws`, downloads an optional `s3://bucket/key` state file into temp storage and deletes it on exit, and writes a masked findings file.
-- **`fix`** has `contents: write` and `pull-requests: write` (no `id-token`). It validates the findings file strictly, skips addresses with an open PR, and runs `fix` + `propose --github` for at most 3 open-SSH findings.
-- **`alert`** has `contents: read` and `issues: write`.
+- **Public repositories:** workflow artifacts can be downloaded by anyone, so the example runs scan and fix in **one job** with the findings file kept only in `${{ runner.temp }}`. `AWS_*` variables and credential files are cleared before the fix step starts. Only counts are printed in logs, job summaries, issues, and webhooks.
+- **Private repositories:** you may split scan and fix into two jobs and pass the findings file via an artifact with `retention-days: 1`.
+- **Exit codes:** exit code `2` (`Not checked`) does not stop the workflow or lose the findings file; exit code `3` (tool error) skips fixing and still runs the alert step (`if: always()`).
+- **Second scan:** after a person merges and applies a fix pull request, run `cloudspartanx verify --aws` (for SSH or S3) with your state file to mark the fix **Trusted**.
 
-In public repositories (or when visibility is unknown), only counts are printed — never resource addresses. This workflow has **never been run against a real AWS account**.
+Four things to know first:
+
+1. In the repository, open Settings, Actions, General, and allow GitHub Actions to create pull requests.
+2. Keep `infra/envs/prod` and the region in the example equal to your own folder and region.
+3. One open SSH rule in a folder blocks other fixes in that folder, so the S3 fix comes after the SSH fix is merged.
+4. A fix pull request names the open resource. In a public repository everybody can read it, so remove the fix step there if you do not want that.
+
+This workflow has **never been run against a real AWS account**.
 
 Replace every `<FULL_COMMIT_SHA>` placeholder before enabling the workflow.
