@@ -1,0 +1,16 @@
+# CloudSpartanX Overnight Report
+
+| Phase | Part | Status | Commit |
+| --- | --- | --- | --- |
+| 7 | 7A–7G (identity, snapshots, diff, lifecycle, risk, extended checks, DB/API/CLI) | DONE | pending |
+| 8 | Dependency map & impact | pending | - |
+| 9 | Guard rules (Cloud Custodian in separate venv) | pending | - |
+| 10 | Change agent, cost check, assistant, MCP, attack tests | pending | - |
+| 12 | Approvals, drift, signed webhook (no apply) | pending | - |
+| 13 | Website pages (`web/`) | pending | - |
+
+## Notes
+
+- Base commit: `origin/main` at `d0d597c` (PRs #6 and #7 merged).
+- `engine/` and `docs/SCOPE.md` are never modified.
+- No real AWS account, no AI model runs, no Terraform plan/apply/destroy, no merges.

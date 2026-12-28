@@ -70,11 +70,13 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
             with mock_aws():
                 deployed = simulated_deploy(code_dir)
-                scan = scan_aws(deployed.session)
+                scan = scan_aws(deployed.session, include_extended=bool(args.snapshot_out))
                 state_path = Path(args.state) if args.state else deployed.state_path
                 smap = load_state_map(state_path)
                 matched, warnings = match_findings(scan, smap, code_dir)
             banner = "Simulated deploy completed (fake AWS via moto)."
+            account_id_for_snap = "000000000000"
+            region_for_snap = deployed.session.region_name or "us-east-1"
         else:
             if not args.state and not args.state_s3:
                 raise ValueError("--state or --state-s3 is required with --aws")
@@ -89,7 +91,9 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             session = create_read_only_session(profile=args.profile, region=args.region)
             last4, region = account_last4_and_region(session)
             banner = f"Scanning AWS account ...{last4} (region: {region}, read-only)."
-            scan = scan_aws(session, allow_real_aws=True)
+            scan = scan_aws(session, allow_real_aws=True, include_extended=bool(args.snapshot_out))
+            account_id_for_snap = session.client("sts").get_caller_identity().get("Account", "")
+            region_for_snap = region
             if args.state_s3:
                 allow_state_object(session, *parse_s3_uri(args.state_s3))
                 with tempfile.TemporaryDirectory(prefix="csx-state-") as tmp_dir:
@@ -99,6 +103,20 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             else:
                 smap = load_state_map(Path(args.state))
             matched, warnings = match_findings(scan, smap, code_dir)
+
+        if args.snapshot_out:
+            from cloudspartanx.identity import make_account_ref
+            from cloudspartanx.snapshot import build_snapshot, write_snapshot
+
+            acct_ref = make_account_ref(account_id_for_snap)
+            snap = build_snapshot(
+                scan.inventory,
+                account_ref=acct_ref,
+                region=region_for_snap,
+                coverage=scan.coverage,
+                not_checked=scan.not_checked,
+            )
+            write_snapshot(snap, Path(args.snapshot_out))
 
         fdoc = build_findings_file(matched, scan.not_checked, is_private=is_private)
         if args.findings_out:
@@ -502,6 +520,62 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         return 3
 
 
+def _cmd_snapshot_diff(args: argparse.Namespace) -> int:
+    try:
+        from datetime import UTC, datetime
+
+        from cloudspartanx.snapshot import diff_snapshots, load_snapshot
+
+        old_snap = load_snapshot(Path(args.old))
+        new_snap = load_snapshot(Path(args.new))
+        diff = diff_snapshots(old_snap, new_snap, now=datetime.now(UTC))
+        if args.json:
+            print(json.dumps(diff.to_dict(), indent=2))
+        else:
+            d = diff.to_dict()["counts"]
+            print(
+                f"Snapshot state: {diff.state} | "
+                f"added={d['added']} removed={d['removed']} "
+                f"changed={d['changed']} unchanged={d['unchanged']} unknown={d['unknown']}"
+            )
+        return 0
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
+def _cmd_findings(args: argparse.Namespace) -> int:
+    try:
+        data = json.loads(Path(args.file).read_text(encoding="utf-8"))
+        items = data.get("findings") if isinstance(data, dict) else data
+        if not isinstance(items, list):
+            raise ValueError("findings file must contain a list of findings")
+        sev_filter = args.severity.lower() if args.severity else None
+        type_filter = args.finding_type.upper() if args.finding_type else None
+        filtered = []
+        for item in items:
+            f = item.get("finding", item) if isinstance(item, dict) else {}
+            if sev_filter and str(f.get("severity", "")).lower() != sev_filter:
+                continue
+            if type_filter and str(f.get("finding_type", f.get("type", ""))).upper() != type_filter:
+                continue
+            filtered.append(item)
+        if args.json:
+            print(json.dumps({"findings": filtered, "count": len(filtered)}, indent=2))
+        else:
+            print(f"Findings ({len(filtered)}):")
+            for item in filtered:
+                f = item.get("finding", item) if isinstance(item, dict) else {}
+                print(
+                    f"  - [{f.get('severity', '?')}] "
+                    f"{f.get('finding_type', f.get('type', '?'))}: {f.get('description', '')}"
+                )
+        return 0
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cloudspartanx",
@@ -537,6 +611,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--state", help="Path to a Terraform state file (required with --aws)")
     p_scan.add_argument("--state-s3", help="S3 URI (s3://bucket/key) of the Terraform state file")
     p_scan.add_argument("--findings-out", help="Write masked cloudspartanx-findings-1 JSON file")
+    p_scan.add_argument("--snapshot-out", help="Write cloudspartanx-snapshot-1 JSON file")
     p_scan.add_argument("--json", help="Optional path to write the JSON findings")
     p_scan.set_defaults(func=_cmd_scan)
 
@@ -635,6 +710,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("--mirror", help="Path to hashicorp/aws 6.53.0 provider mirror")
     p_eval.add_argument("--pause", type=float, help="Seconds to wait before each model call")
     p_eval.set_defaults(func=_cmd_eval)
+
+    p_snap = sub.add_parser("snapshot", help="Work with local snapshot files (no server)")
+    snap_sub = p_snap.add_subparsers(dest="snapshot_command", required=True)
+    p_snap_diff = snap_sub.add_parser("diff", help="Compare two snapshot JSON files")
+    p_snap_diff.add_argument("--old", required=True, help="Path to the older snapshot JSON file")
+    p_snap_diff.add_argument("--new", required=True, help="Path to the newer snapshot JSON file")
+    p_snap_diff.add_argument("--json", action="store_true", help="Output JSON")
+    p_snap_diff.set_defaults(func=_cmd_snapshot_diff)
+
+    p_find = sub.add_parser("findings", help="List and filter findings from a local JSON file")
+    p_find.add_argument("--file", required=True, help="Path to a findings JSON file")
+    p_find.add_argument("--severity", help="Filter by severity (High, Medium, Low)")
+    p_find.add_argument("--type", dest="finding_type", help="Filter by finding type")
+    p_find.add_argument("--json", action="store_true", help="Output JSON")
+    p_find.set_defaults(func=_cmd_findings)
 
     return parser
 
