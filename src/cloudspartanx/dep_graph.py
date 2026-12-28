@@ -145,17 +145,7 @@ def build_graph(
         rtype = str(rec.get("resource_type") or "")
         attrs = rec.get("attributes") if isinstance(rec.get("attributes"), dict) else {}
 
-        if svc == "ec2" and rtype == "subnet" and attrs.get("vpc_id"):
-            _add_edge(
-                edges,
-                edge_keys,
-                from_key=str(src_key),
-                to_key=_ref_key("ec2", "vpc", str(attrs["vpc_id"])),
-                edge_type="in_vpc",
-                source="aws",
-                confidence="confirmed",
-            )
-        elif svc == "ec2" and rtype == "route_table" and attrs.get("vpc_id"):
+        if svc == "ec2" and rtype in ("subnet", "route_table") and attrs.get("vpc_id"):
             _add_edge(
                 edges,
                 edge_keys,
