@@ -360,9 +360,11 @@ def compute_impact(
         rev_adj.setdefault(edge["to"], []).append(edge)
 
     incomplete_reasons: list[str] = []
+    if resource_key not in nodes_by_key:
+        incomplete_reasons.append(f"resource not found in graph: {resource_key}")
     if snapshot is not None:
         cov = snapshot.get("coverage") if isinstance(snapshot.get("coverage"), dict) else {}
-        bad_reads = sorted(k for k, v in cov.items() if v in ("partial", "failed"))
+        bad_reads = sorted(k for k, v in cov.items() if v in ("partial", "failed", "not_asked"))
         if bad_reads:
             incomplete_reasons.append(f"incomplete reads: {', '.join(bad_reads)}")
         if now is not None:

@@ -72,12 +72,12 @@ def _match_filter(flt: dict[str, Any], res: dict[str, Any], *, now: datetime) ->
         for p in perms:
             fp = p.get("FromPort")
             tp = p.get("ToPort")
+            proto = str(p.get("IpProtocol", "")).lower()
             cidrs = [c.get("CidrIp") for c in (p.get("IpRanges") or [])]
-            port_hit = not wanted_ports or (
-                fp is not None
-                and tp is not None
-                and any(int(fp) <= w <= int(tp) for w in wanted_ports)
-            )
+            if proto in ("-1", "all") or fp is None or tp is None:
+                port_hit = True  # fail closed when protocol is ALL or ports are absent
+            else:
+                port_hit = not wanted_ports or any(int(fp) <= w <= int(tp) for w in wanted_ports)
             cidr_hit = not wanted_cidr or wanted_cidr in cidrs
             if port_hit and cidr_hit:
                 return True
