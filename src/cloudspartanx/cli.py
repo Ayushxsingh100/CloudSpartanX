@@ -306,6 +306,18 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         return 3
 
 
+def _cmd_modules(args: argparse.Namespace) -> int:
+    try:
+        from cloudspartanx.modules_dl import download_modules
+
+        out = download_modules(Path(args.code))
+        print(f"Modules downloaded in isolated copy: {out}")
+        return 0
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
 def _cmd_demo(args: argparse.Namespace) -> int:
     try:
         from cloudspartanx.demo import run_demo
@@ -390,6 +402,12 @@ def build_parser() -> argparse.ArgumentParser:
         prog="cloudspartanx",
         description="Find AWS security problems, propose Terraform fixes, and prove them safe.",
     )
+    parser.add_argument(
+        "--log",
+        choices=("plain", "json"),
+        default="plain",
+        help="Structured logging format (stderr)",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_check = sub.add_parser("check", help="Compare two Terraform folders (Pass/Block/Not checked)")
@@ -464,6 +482,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_ver.add_argument("--state", help="Path to a Terraform state file (required with --aws)")
     p_ver.set_defaults(func=_cmd_verify)
 
+    p_mod = sub.add_parser("modules", help="Validate and download Terraform modules safely")
+    p_mod.add_argument("--code", required=True, help="Path to the Terraform code folder")
+    p_mod.set_defaults(func=_cmd_modules)
+
     p_demo = sub.add_parser("demo", help="Run the full loop on a copy of demo/terraform")
     p_demo.add_argument(
         "--modules", action="store_true", help="Run on demo/terraform-modules (Phase 2)"
@@ -492,9 +514,24 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    import time
+    import uuid
+
+    from cloudspartanx.slog import log_step
+
     parser = build_parser()
     args = parser.parse_args(argv)
-    return int(args.func(args))
+    run_id = uuid.uuid4().hex[:12]
+    started = time.monotonic()
+    rc = int(args.func(args))
+    log_step(
+        run_id=run_id,
+        step=str(args.command),
+        result="ok" if rc == 0 else f"exit_{rc}",
+        duration_ms=(time.monotonic() - started) * 1000.0,
+        enabled=(args.log == "json"),
+    )
+    return rc
 
 
 if __name__ == "__main__":

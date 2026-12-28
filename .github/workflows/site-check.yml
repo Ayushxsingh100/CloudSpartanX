@@ -1,0 +1,28 @@
+name: Site Check
+
+on:
+  schedule:
+    - cron: "0 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check live website and checker bundle
+        run: |
+          python3 - <<'PY'
+          import json
+          import urllib.request
+
+          home = urllib.request.urlopen("https://cloud-spartan-x.vercel.app/", timeout=20).read().decode("utf-8")
+          assert "CloudSpartanX" in home, "Home page missing CloudSpartanX text"
+
+          bundle_raw = urllib.request.urlopen("https://cloud-spartan-x.vercel.app/checker.json", timeout=20).read().decode("utf-8")
+          bundle = json.loads(bundle_raw)
+          assert isinstance(bundle.get("files"), dict) and len(bundle["files"]) > 0, "checker.json missing files"
+          print(f"OK: site up, checker.json has {len(bundle['files'])} files")
+          PY
