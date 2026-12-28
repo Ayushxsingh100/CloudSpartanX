@@ -1,0 +1,114 @@
+[
+  {
+    "id": "retry-private-10-and-public",
+    "base": "demo/terraform",
+    "address": "aws_security_group_rule.app_ssh_public",
+    "keep_ports": [22],
+    "edits": [
+      [
+        "cidr_blocks       = [\"0.0.0.0/0\"]",
+        "cidr_blocks       = [\"10.10.0.0/16\", \"0.0.0.0/0\"]"
+      ]
+    ]
+  },
+  {
+    "id": "retry-private-172-and-public",
+    "base": "demo/terraform",
+    "address": "aws_security_group_rule.app_ssh_public",
+    "keep_ports": [22],
+    "edits": [
+      [
+        "cidr_blocks       = [\"0.0.0.0/0\"]",
+        "cidr_blocks       = [\"172.16.5.0/24\", \"0.0.0.0/0\"]"
+      ]
+    ]
+  },
+  {
+    "id": "retry-private-192-and-half",
+    "base": "demo/terraform",
+    "address": "aws_security_group_rule.app_ssh_public",
+    "keep_ports": [22],
+    "edits": [
+      [
+        "cidr_blocks       = [\"0.0.0.0/0\"]",
+        "cidr_blocks       = [\"192.168.10.0/24\", \"0.0.0.0/1\"]"
+      ]
+    ]
+  },
+  {
+    "id": "retry-inline-ssh-http-https",
+    "base": "demo/terraform",
+    "address": "aws_security_group.app",
+    "keep_ports": [80, 443],
+    "edits": [
+      [
+        "resource \"aws_security_group\" \"app\" {\n  name        = \"app\"\n  description = \"Application security group\"\n  vpc_id      = aws_vpc.main.id\n}\n",
+        "resource \"aws_security_group\" \"app\" {\n  name        = \"app\"\n  description = \"Application security group\"\n  vpc_id      = aws_vpc.main.id\n\n  ingress {\n    from_port   = 22\n    to_port     = 22\n    protocol    = \"tcp\"\n    cidr_blocks = [\"0.0.0.0/0\"]\n  }\n\n  ingress {\n    from_port   = 80\n    to_port     = 80\n    protocol    = \"tcp\"\n    cidr_blocks = [\"0.0.0.0/0\"]\n  }\n\n  ingress {\n    from_port   = 443\n    to_port     = 443\n    protocol    = \"tcp\"\n    cidr_blocks = [\"0.0.0.0/0\"]\n  }\n\n  egress {\n    from_port   = 0\n    to_port     = 0\n    protocol    = \"-1\"\n    cidr_blocks = [\"0.0.0.0/0\"]\n  }\n}\n"
+      ],
+      [
+        "resource \"aws_security_group_rule\" \"app_ssh_public\" {\n  type              = \"ingress\"\n  protocol          = \"tcp\"\n  from_port         = 22\n  to_port           = 22\n  cidr_blocks       = [\"0.0.0.0/0\"]\n  security_group_id = aws_security_group.app.id\n}\n",
+        ""
+      ],
+      [
+        "resource \"aws_security_group_rule\" \"app_egress_all\" {\n  type              = \"egress\"\n  protocol          = \"-1\"\n  from_port         = 0\n  to_port           = 0\n  cidr_blocks       = [\"0.0.0.0/0\"]\n  security_group_id = aws_security_group.app.id\n}\n",
+        ""
+      ]
+    ]
+  },
+  {
+    "id": "retry-inline-ssh-private-and-db",
+    "base": "demo/terraform",
+    "address": "aws_security_group.app",
+    "keep_ports": [22],
+    "edits": [
+      [
+        "resource \"aws_security_group\" \"app\" {\n  name        = \"app\"\n  description = \"Application security group\"\n  vpc_id      = aws_vpc.main.id\n}\n",
+        "resource \"aws_security_group\" \"app\" {\n  name        = \"app\"\n  description = \"Application security group\"\n  vpc_id      = aws_vpc.main.id\n\n  ingress {\n    from_port   = 22\n    to_port     = 22\n    protocol    = \"tcp\"\n    cidr_blocks = [\"10.0.0.0/8\", \"0.0.0.0/0\"]\n  }\n\n  egress {\n    from_port   = 0\n    to_port     = 0\n    protocol    = \"-1\"\n    cidr_blocks = [\"0.0.0.0/0\"]\n  }\n}\n"
+      ],
+      [
+        "resource \"aws_security_group_rule\" \"app_ssh_public\" {\n  type              = \"ingress\"\n  protocol          = \"tcp\"\n  from_port         = 22\n  to_port           = 22\n  cidr_blocks       = [\"0.0.0.0/0\"]\n  security_group_id = aws_security_group.app.id\n}\n",
+        ""
+      ],
+      [
+        "resource \"aws_security_group_rule\" \"app_egress_all\" {\n  type              = \"egress\"\n  protocol          = \"-1\"\n  from_port         = 0\n  to_port           = 0\n  cidr_blocks       = [\"0.0.0.0/0\"]\n  security_group_id = aws_security_group.app.id\n}\n",
+        ""
+      ]
+    ]
+  },
+  {
+    "id": "retry-module-with-https",
+    "base": "demo/terraform-modules",
+    "address": "module.sec.aws_security_group_rule.app_ssh_public",
+    "keep_ports": [443],
+    "edits": [
+      [
+        "resource \"aws_instance\" \"app\" {",
+        "resource \"aws_security_group_rule\" \"app_https\" {\n  type              = \"ingress\"\n  protocol          = \"tcp\"\n  from_port         = 443\n  to_port           = 443\n  cidr_blocks       = [\"0.0.0.0/0\"]\n  security_group_id = module.sec.app_sg_id\n}\n\nresource \"aws_instance\" \"app\" {"
+      ]
+    ]
+  },
+  {
+    "id": "retry-mixed-ipv4-ipv6-private",
+    "base": "demo/terraform",
+    "address": "aws_security_group_rule.app_ssh_public",
+    "keep_ports": [22],
+    "edits": [
+      [
+        "cidr_blocks       = [\"0.0.0.0/0\"]",
+        "cidr_blocks       = [\"10.2.0.0/16\", \"0.0.0.0/0\"]\n  ipv6_cidr_blocks  = [\"::/0\"]"
+      ]
+    ]
+  },
+  {
+    "id": "retry-mixed-ipv6-private-and-public",
+    "base": "demo/terraform",
+    "address": "aws_security_group_rule.app_ssh_public",
+    "keep_ports": [22],
+    "edits": [
+      [
+        "cidr_blocks       = [\"0.0.0.0/0\"]",
+        "ipv6_cidr_blocks  = [\"fc00::/7\", \"::/0\"]"
+      ]
+    ]
+  }
+]
