@@ -452,9 +452,10 @@ def test_runs_upload_source_paging_filters_and_idempotency(pg_env: dict[str, str
     h1 = {"Authorization": f"Bearer {t1}"}
     pid = client.post("/v1/projects", json={"name": "rp"}, headers=h1).json()["id"]
 
+    same_payload = _sample_run_payload("trusted", "high")
     r1 = client.post(
         f"/v1/projects/{pid}/runs",
-        json=_sample_run_payload("trusted", "high"),
+        json=same_payload,
         headers={**h1, "Idempotency-Key": "k1"},
     )
     assert r1.status_code == 201
@@ -464,7 +465,7 @@ def test_runs_upload_source_paging_filters_and_idempotency(pg_env: dict[str, str
     # Same key + same payload replays 201 with same id
     r1_dup = client.post(
         f"/v1/projects/{pid}/runs",
-        json=_sample_run_payload("trusted", "high"),
+        json=same_payload,
         headers={**h1, "Idempotency-Key": "k1"},
     )
     assert r1_dup.status_code == 201
@@ -584,6 +585,7 @@ def test_worker_cancel_deletes_inputs_and_cleanup_removes_expired(pg_env: dict[s
             "UPDATE job_inputs SET expires_at = now() - interval '2 hours' WHERE job_id = %s", (j2,)
         )
     assert cleanup_expired_inputs(pg_env["worker"]) >= 1
+    client.post(f"/v1/projects/{pid}/jobs/{j2}/cancel", headers=h1)
 
 
 def test_worker_fencing_token_prevents_stale_overwrite(pg_env: dict[str, str]) -> None:

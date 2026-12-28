@@ -236,6 +236,7 @@ GRANT USAGE ON SCHEMA public TO csx_api, csx_worker;
 GRANT SELECT, INSERT, UPDATE, DELETE ON
   users, api_tokens, projects, members, runs, jobs, idempotency_keys, rate_limits TO csx_api;
 GRANT INSERT, DELETE ON job_inputs TO csx_api;
+GRANT SELECT (job_id, project_id) ON job_inputs TO csx_api;
 GRANT SELECT, INSERT ON audit_events TO csx_api;
 GRANT USAGE, SELECT ON SEQUENCE audit_events_seq_seq TO csx_api;
 
