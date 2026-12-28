@@ -210,6 +210,8 @@ CREATE POLICY jobs_api_all ON jobs
   USING (csx_is_member(project_id))
   WITH CHECK (csx_is_member(project_id));
 
+CREATE POLICY job_inputs_api_select ON job_inputs
+  FOR SELECT TO csx_api USING (csx_is_member(project_id));
 CREATE POLICY job_inputs_api_insert ON job_inputs
   FOR INSERT TO csx_api WITH CHECK (csx_is_member(project_id));
 CREATE POLICY job_inputs_api_delete ON job_inputs
