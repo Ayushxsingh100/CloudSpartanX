@@ -15,3 +15,13 @@ paths = [
   '''^engine/fixtures/verification/rds_publicly_accessible_fail_v1/expected\.json$''',
   '''^engine/fixtures/verification/rds_publicly_accessible_pass_v1/expected\.json$''',
 ]
+
+[[allowlists]]
+description = "False positive on Python import identifier in test_s3_fix.py"
+targetRules = ["generic-api-key"]
+paths = [
+  '''^tests/test_s3_fix\.py$''',
+]
+regexes = [
+  '''verify_s3_bucket_protected''',
+]
