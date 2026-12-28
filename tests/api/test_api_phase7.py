@@ -60,21 +60,8 @@ def pg_api_env() -> dict[str, Any]:
 
 
 def _make_user_token(owner_url: str, name: str) -> tuple[str, dict[str, str]]:
-    uid = create_user(owner_url, display_name=name)
-    # Create a bootstrap token via owner connection to avoid needing Supabase JWT
-    plain = "csx_" + secrets.token_urlsafe(32)
-    import hashlib
-
-    digest = hashlib.sha256(plain.encode("utf-8")).hexdigest()
-    with connect(owner_url) as conn, conn.transaction(), conn.cursor() as cur:
-        cur.execute(
-            """
-            INSERT INTO api_tokens (user_id, token_hash, label, read_only, expires_at)
-            VALUES (%s, %s, 'test', false, now() + interval '10 days')
-            """,
-            (uid, digest),
-        )
-    return uid, {"Authorization": f"Bearer {plain}"}
+    uid, token = create_user(owner_url, display_name=name)
+    return str(uid), {"Authorization": f"Bearer {token}"}
 
 
 def _sample_snapshot(
