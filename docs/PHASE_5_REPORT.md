@@ -2,8 +2,8 @@
 
 | Part | Status | Commit |
 | --- | --- | --- |
-| Part A (AI explainer) | DONE | committed next |
-| Part B (scheduled scan & fix actions) | PENDING | — |
+| Part A (AI explainer) | DONE | `20e6ae9` |
+| Part B (scheduled scan & fix actions) | DONE | committed next |
 | Part C (for_each rules & module download) | PENDING | — |
 | Part D (alerts, webhook, site check) | PENDING | — |
 | Part E (replay AI tests & release check) | PENDING | — |

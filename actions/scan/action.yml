@@ -1,0 +1,76 @@
+name: "CloudSpartanX Read-Only Scan"
+description: "Run a read-only AWS scan using GitHub OIDC credentials and emit a masked findings file."
+
+inputs:
+  code:
+    description: "Path to the Terraform folder relative to repository root"
+    required: true
+  region:
+    description: "AWS region to scan"
+    required: true
+  state-file:
+    description: "Path to a local Terraform state file (mutually exclusive with state-s3)"
+    required: false
+    default: ""
+  state-s3:
+    description: "S3 URI (s3://bucket/key) of the Terraform state file"
+    required: false
+    default: ""
+  findings-out:
+    description: "Output path for the masked findings JSON file"
+    required: false
+    default: "cloudspartanx-findings.json"
+  save-history:
+    description: "Save append-only history to cloudspartanx-data branch (private repos only)"
+    required: false
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v6
+      with:
+        python-version: "3.12"
+
+    - name: Install CloudSpartanX from action folder
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        python -I -m pip install --no-deps -e "$ACTION_PATH/engine"
+        python -I -m pip install -e "$ACTION_PATH"
+
+    - name: Run read-only scan and write masked findings
+      shell: bash
+      env:
+        CSX_CODE: ${{ inputs.code }}
+        CSX_REGION: ${{ inputs.region }}
+        CSX_STATE_FILE: ${{ inputs.state-file }}
+        CSX_STATE_S3: ${{ inputs.state-s3 }}
+        CSX_FINDINGS_OUT: ${{ inputs.findings-out }}
+        CSX_REPO_PRIVATE: ${{ github.event.repository.private }}
+      run: |
+        set -euo pipefail
+        tmp_state=""
+        cleanup() {
+          if [ -n "$tmp_state" ] && [ -f "$tmp_state" ]; then
+            rm -f "$tmp_state"
+          fi
+        }
+        trap cleanup EXIT
+
+        if [ -n "$CSX_STATE_S3" ]; then
+          tmp_state="$(mktemp)"
+          aws s3 cp "$CSX_STATE_S3" "$tmp_state" --region "$CSX_REGION"
+          state_arg="$tmp_state"
+        else
+          state_arg="$CSX_STATE_FILE"
+        fi
+
+        python -I -m cloudspartanx.cli scan \
+          --code "$CSX_CODE" \
+          --aws \
+          --region "$CSX_REGION" \
+          --state "$state_arg" \
+          --json "$CSX_FINDINGS_OUT"

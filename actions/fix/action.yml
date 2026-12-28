@@ -1,0 +1,67 @@
+name: "CloudSpartanX Fixer"
+description: "Propose pull requests for up to 3 open-SSH findings from a validated findings file."
+
+inputs:
+  findings-file:
+    description: "Path to the validated findings JSON file"
+    required: true
+  code:
+    description: "Path to the Terraform folder relative to repository root"
+    required: true
+  model:
+    description: "Model spec (ollama:<model> or gemini:<model>)"
+    required: true
+  base-branch:
+    description: "Target branch for pull requests"
+    required: false
+    default: "main"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v6
+      with:
+        python-version: "3.12"
+
+    - name: Install CloudSpartanX from action folder
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        python -I -m pip install --no-deps -e "$ACTION_PATH/engine"
+        python -I -m pip install -e "$ACTION_PATH"
+
+    - name: Install pinned Terraform 1.15.8 and AWS 6.53.0 mirror
+      shell: bash
+      run: |
+        set -euo pipefail
+        mirror_dir="$(mktemp -d)"
+        seed_dir="$(mktemp -d)"
+        cat > "$seed_dir/versions.tf" <<'EOF'
+        terraform {
+          required_providers {
+            aws = {
+              source  = "hashicorp/aws"
+              version = "6.53.0"
+            }
+          }
+        }
+        EOF
+        terraform -chdir="$seed_dir" providers mirror "$mirror_dir"
+        echo "CSX_MIRROR=$mirror_dir" >> "$GITHUB_ENV"
+
+    - name: Propose fixes for up to 3 open-SSH findings
+      shell: bash
+      env:
+        CSX_FINDINGS_FILE: ${{ inputs.findings-file }}
+        CSX_CODE: ${{ inputs.code }}
+        CSX_MODEL: ${{ inputs.model }}
+        CSX_BASE_BRANCH: ${{ inputs.base-branch }}
+      run: |
+        set -euo pipefail
+        python -I -m cloudspartanx.cli fix \
+          --code "$CSX_CODE" \
+          --findings "$CSX_FINDINGS_FILE" \
+          --model "$CSX_MODEL" \
+          --mirror "$CSX_MIRROR"

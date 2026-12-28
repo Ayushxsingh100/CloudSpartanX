@@ -50,3 +50,15 @@ Protect the workflow file itself, for example with a `CODEOWNERS` rule. A pull r
 - **Not checked:** something could not be judged (for example, an unjudged attribute, unknown value, or new unjudged folder).
 
 Never use `pull_request_target` with this action.
+
+## Scheduled scan, fix, and alert workflow
+
+See [`examples/workflows/cloudspartanx-scan.yml`](../examples/workflows/cloudspartanx-scan.yml) for the three-job example using `actions/scan/action.yml` and `actions/fix/action.yml`:
+
+- **`scan`** has `id-token: write` and `contents: read` (no code write access). It runs `cloudspartanx scan --aws`, downloads an optional `s3://bucket/key` state file into temp storage and deletes it on exit, and writes a masked findings file.
+- **`fix`** has `contents: write` and `pull-requests: write` (no `id-token`). It validates the findings file strictly, skips addresses with an open PR, and runs `fix` + `propose --github` for at most 3 open-SSH findings.
+- **`alert`** has `contents: read` and `issues: write`.
+
+In public repositories (or when visibility is unknown), only counts are printed — never resource addresses. This workflow has **never been run against a real AWS account**.
+
+Replace every `<FULL_COMMIT_SHA>` placeholder before enabling the workflow.

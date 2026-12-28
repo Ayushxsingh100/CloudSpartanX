@@ -100,3 +100,18 @@ Only workflows on the `main` branch can use this role. Do not widen it to `repo:
 ```
 
 If permissions are missing for any service, CloudSpartanX reports that service as **Not checked** (never as clean), `scan` ends with exit code 2, and `verify` reports **NOT TRUSTED**.
+
+## Reading a Terraform state file from S3 (scheduled workflow)
+
+If you pass `state-s3: s3://<STATE_BUCKET>/<STATE_KEY>` to `actions/scan`, add a separate statement allowing `s3:GetObject` on **exactly that one state object**:
+
+```json
+{
+  "Sid": "CloudSpartanXReadOneStateFile",
+  "Effect": "Allow",
+  "Action": ["s3:GetObject"],
+  "Resource": "arn:aws:s3:::<STATE_BUCKET>/<STATE_KEY>"
+}
+```
+
+The state file is downloaded to a temporary file on the runner and deleted as soon as the scan exits (including after an error). This has **never been run against a real AWS account**.

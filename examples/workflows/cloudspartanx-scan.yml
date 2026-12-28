@@ -1,0 +1,65 @@
+# Example scheduled CloudSpartanX scan, fix, and alert workflow.
+# Copy this file to .github/workflows/cloudspartanx-scan.yml in your own repository
+# and replace every <FULL_COMMIT_SHA> placeholder before enabling it.
+
+name: CloudSpartanX Scheduled Scan
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@<FULL_COMMIT_SHA>
+      - uses: aws-actions/configure-aws-credentials@<FULL_COMMIT_SHA>
+        with:
+          role-to-assume: arn:aws:iam::<ACCOUNT_ID>:role/<READ_ONLY_ROLE>
+          aws-region: us-east-1
+      - uses: Ayushxsingh100/CloudSpartanX/actions/scan@<FULL_COMMIT_SHA>
+        with:
+          code: infra/envs/prod
+          region: us-east-1
+          state-s3: s3://<STATE_BUCKET>/<STATE_KEY>
+
+  fix:
+    needs: scan
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@<FULL_COMMIT_SHA>
+      - uses: Ayushxsingh100/CloudSpartanX/actions/fix@<FULL_COMMIT_SHA>
+        with:
+          findings-file: cloudspartanx-findings.json
+          code: infra/envs/prod
+          model: gemini:gemini-2.5-flash
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+
+  alert:
+    needs: [scan, fix]
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@<FULL_COMMIT_SHA>
+      - name: Open or update one alert issue if needed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSX_ALERT_WEBHOOK: ${{ secrets.CSX_ALERT_WEBHOOK }}
+          CSX_REPO_PRIVATE: ${{ github.event.repository.private }}
+          CSX_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python -I -m cloudspartanx.alerts \
+            --findings cloudspartanx-findings.json \
+            --run-url "$CSX_RUN_URL"

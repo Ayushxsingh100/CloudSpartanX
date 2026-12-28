@@ -95,18 +95,31 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
 
 def _cmd_fix(args: argparse.Namespace) -> int:
-    if not args.fake:
-        print("Error: real AWS is not supported yet", file=sys.stderr)
-        return 3
     try:
         from cloudspartanx.fixer import PASS, run_fix_loop, save_fix_artifact
         from cloudspartanx.rag import RAG_DEFAULT
 
         code_dir = Path(args.code)
         mirror = Path(args.mirror) if args.mirror else None
+        if args.findings:
+            from cloudspartanx.scan_action import (
+                load_and_validate_findings_file,
+                select_ssh_findings,
+            )
+
+            fdoc = load_and_validate_findings_file(Path(args.findings))
+            selected = select_ssh_findings(fdoc)
+            if not selected:
+                print("No open-SSH findings to fix.")
+                return 0
+            target_address = str(selected[0]["address"])
+        elif args.address:
+            target_address = args.address
+        else:
+            raise ValueError("either --address or --findings is required")
         result = run_fix_loop(
             code_dir,
-            args.address,
+            target_address,
             model_spec=args.model,
             mirror_dir=mirror,
             rag=RAG_DEFAULT if args.notes is None else args.notes,
@@ -115,7 +128,7 @@ def _cmd_fix(args: argparse.Namespace) -> int:
             append_event(
                 "fix_attempt",
                 {
-                    "address": args.address,
+                    "address": target_address,
                     "attempt": t.attempt,
                     "model": t.model,
                     "prompt_version": t.prompt_version,
@@ -125,10 +138,10 @@ def _cmd_fix(args: argparse.Namespace) -> int:
                 },
                 path=DEFAULT_HISTORY_PATH,
             )
-        artifact_dir = save_fix_artifact(result, code_dir, address=args.address)
+        artifact_dir = save_fix_artifact(result, code_dir, address=target_address)
         append_event(
             "fix_saved",
-            {"fix_id": artifact_dir.name, "address": args.address, "outcome": result.outcome},
+            {"fix_id": artifact_dir.name, "address": target_address, "outcome": result.outcome},
             path=DEFAULT_HISTORY_PATH,
         )
         print(result.format_plain())
@@ -140,7 +153,7 @@ def _cmd_fix(args: argparse.Namespace) -> int:
             exp_provider, _, exp_model, _ = make_provider(args.model)
             facts = build_export(
                 fix_result=result,
-                address=args.address,
+                address=target_address,
                 report=result.winning_report,
                 diff_text="",
                 second_scan=None,
@@ -399,7 +412,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_fix = sub.add_parser("fix", help="Run the AI fixer loop (max 3 tries)")
     p_fix.add_argument("--code", required=True, help="Path to the Terraform code folder")
-    p_fix.add_argument("--address", required=True, help="Matched Terraform resource address")
+    p_fix.add_argument("--address", help="Matched Terraform resource address")
+    p_fix.add_argument("--findings", help="Validated findings JSON file (selects open-SSH finding)")
     p_fix.add_argument(
         "--model", default="scripted", help="scripted, ollama:<model>, or gemini:<model>"
     )
