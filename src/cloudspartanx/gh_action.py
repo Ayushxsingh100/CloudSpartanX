@@ -152,11 +152,65 @@ def run_action_check(
             fh.write(summary)
     print(summary)
 
+    # Optional PR comment (warn-only on failure; never changes the check verdict).
+    if os.environ.get("CSX_COMMENT", "").strip().lower() == "true":
+        _maybe_post_pr_comment(report, code_path=code_path, not_checked_mode=mode)
+
     if report.outcome == PASS:
         return 0
     if report.outcome == BLOCK:
         return 1
     return 0 if mode == "warn" else 1
+
+
+def _maybe_post_pr_comment(
+    report: CheckReport,
+    *,
+    code_path: str,
+    not_checked_mode: str,
+) -> None:
+    token = os.environ.get("CSX_GITHUB_TOKEN", "").strip()
+    repo = os.environ.get("CSX_GITHUB_REPOSITORY", "").strip()
+    pr_raw = os.environ.get("CSX_PR_NUMBER", "").strip()
+    api_url = os.environ.get("CSX_GITHUB_API_URL", "https://api.github.com").strip()
+    commit_sha = os.environ.get("CSX_COMMIT_SHA", "").strip()
+    if not (token and repo and pr_raw.isdigit()):
+        print("::warning::Skipping PR comment: missing token, repository, or pull request number.")
+        return
+    try:
+        from cloudspartanx.pr_comment import build_comment_body, upsert_pr_comment
+
+        if report.outcome == PASS:
+            headline = "PASS"
+            note = ""
+        elif report.outcome == BLOCK:
+            headline = "BLOCK"
+            note = ""
+        else:
+            suffix = "warning" if not_checked_mode == "warn" else "failed"
+            headline = f"NOT CHECKED ({suffix})"
+            note = "Not checked is not a Pass." if not_checked_mode == "warn" else ""
+
+        body = build_comment_body(
+            code_path=code_path,
+            commit_sha=commit_sha,
+            headline=headline,
+            reasons=list(report.reasons),
+            rules=[(r.invariant_id, r.pair, r.outcome, r.reason) for r in report.rules],
+            not_checked=list(report.not_checked),
+            note=note,
+        )
+        upsert_pr_comment(
+            api_url=api_url,
+            repo=repo,
+            pr_number=int(pr_raw),
+            token=token,
+            code_path=code_path,
+            commit_sha=commit_sha,
+            body=body,
+        )
+    except Exception as exc:
+        print(f"::warning::Failed to update PR comment: {type(exc).__name__}")
 
 
 def main(argv: Sequence[str] | None = None) -> int:

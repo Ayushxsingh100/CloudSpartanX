@@ -1,0 +1,188 @@
+"""Strict Pydantic v2 request/response schemas and Terraform bundle validator."""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Final, Literal
+
+from core.domain.redaction import Redactor
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from cloudspartanx_api.config import MAX_JOB_FILES, MAX_JOB_TOTAL_BYTES, TOKEN_MAX_DAYS
+
+_LOCAL_PATH_RE: Final = re.compile(
+    r"(?<![A-Za-z])[A-Za-z]:[\\/][^\s'\",;)]*"
+    r"|(?<![\w.:/\\])/(?:home|Users|tmp|private|var|root|mnt)/[^\s'\",;)]*"
+)
+_WINDOWS_RESERVED: Final = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }
+)
+# One part of a file path: plain letters, digits, "_", "-", "." and spaces inside the name.
+_NAME_PART_RE: Final = re.compile(r"[A-Za-z0-9_-](?:[A-Za-z0-9_. -]{0,98}[A-Za-z0-9_-])?")
+_ACCOUNT_RE: Final = re.compile(r"(?<![0-9A-Za-z])\d{12}(?![0-9A-Za-z])")
+_EMAIL_RE: Final = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def has_nul(value: Any) -> bool:
+    """PostgreSQL cannot store the NUL character."""
+    if isinstance(value, str):
+        return "\0" in value
+    if isinstance(value, dict):
+        return any(has_nul(k) or has_nul(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(has_nul(v) for v in value)
+    return False
+
+
+def redact_and_scrub(value: Any) -> Any:
+    """Redact secrets, AWS account numbers, email addresses and local paths."""
+    redacted = Redactor().redact(value).payload
+    if isinstance(redacted, str):
+        text = _LOCAL_PATH_RE.sub("<path>", redacted)
+        return _EMAIL_RE.sub("<email>", _ACCOUNT_RE.sub("<account>", text))
+    if isinstance(redacted, dict):
+        return {k: redact_and_scrub(v) for k, v in redacted.items()}
+    if isinstance(redacted, list):
+        return [redact_and_scrub(v) for v in redacted]
+    return redacted
+
+
+def validate_tf_bundle(files: dict[str, str], label: str) -> dict[str, str]:
+    """Allow only simple relative *.tf file paths with safe total count and size."""
+    if not files:
+        raise ValueError(f"{label} must contain at least one .tf file")
+    if len(files) > MAX_JOB_FILES:
+        raise ValueError(f"{label} exceeds {MAX_JOB_FILES} files")
+    seen_lower: set[str] = set()
+    total = 0
+    for name, content in files.items():
+        parts = name.split("/")
+        if len(name) > 200 or not name.endswith(".tf"):
+            raise ValueError(f"file name in {label} must be short and end in .tf")
+        if not all(_NAME_PART_RE.fullmatch(p) for p in parts):
+            raise ValueError(f"file name not allowed in {label}")
+        for part in parts:
+            stem = part.split(".", 1)[0].rstrip().upper()
+            if stem in _WINDOWS_RESERVED:
+                raise ValueError(f"reserved Windows name in {label}")
+        low = name.lower()
+        if low in seen_lower:
+            raise ValueError(f"two names in {label} differ only in upper and lower case")
+        seen_lower.add(low)
+        total += len(content.encode("utf-8"))
+        if total > MAX_JOB_TOTAL_BYTES:
+            raise ValueError(f"{label} exceeds {MAX_JOB_TOTAL_BYTES} bytes")
+    folders = {low.rsplit("/", i)[0] for low in seen_lower for i in range(1, low.count("/") + 1)}
+    if folders & seen_lower:
+        raise ValueError(f"a name in {label} is used for a file and for a folder")
+    return files
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_nul(cls, data: Any) -> Any:
+        if has_nul(data):
+            raise ValueError("NUL characters are not allowed")
+        return data
+
+
+class CreateTokenRequest(StrictModel):
+    label: str = Field(min_length=1, max_length=120)
+    days: int = Field(default=30, ge=1, le=TOKEN_MAX_DAYS)
+    project_id: str | None = None
+    read_only: bool = False
+
+
+class CreateProjectRequest(StrictModel):
+    name: str = Field(min_length=1, max_length=120)
+
+
+class RenameProjectRequest(StrictModel):
+    name: str = Field(min_length=1, max_length=120)
+
+
+class SetMemberRequest(StrictModel):
+    user_id: str
+    role: Literal["owner", "approver", "viewer"]
+
+
+class RunFindingModel(StrictModel):
+    address: str
+    group: str
+    type: str
+    severity: str
+    file: str
+    line: int
+    description: str
+
+
+class RunTryModel(StrictModel):
+    number: int
+    result: str
+    reason: str
+    documents: list[str]
+
+
+class RunRuleModel(StrictModel):
+    rule: str
+    outcome: str
+    pair: str
+    reason: str
+
+
+class RunCheckModel(StrictModel):
+    outcome: str
+    rules: list[RunRuleModel]
+    not_checked: list[str]
+    existing_problems: list[str]
+
+
+class RunSecondScanModel(StrictModel):
+    trusted: bool
+    reasons: list[str]
+
+
+class RunAiExplanationModel(StrictModel):
+    problem: str
+    change: str
+    proof: str
+
+
+class UploadRunRequest(StrictModel):
+    schema_: Literal["cloudspartanx-run-1"] = Field(alias="schema")
+    created_at: str
+    simulated_aws: bool
+    status: Literal["trusted", "waiting_for_second_scan", "needs_person"]
+    model: str
+    model_notice: str
+    finding: RunFindingModel
+    tries: list[RunTryModel]
+    check: RunCheckModel
+    diff: str
+    second_scan: RunSecondScanModel | None
+    ai_explanation: RunAiExplanationModel | None = None
+
+
+class StartCheckRequest(StrictModel):
+    old_files: dict[str, str]
+    new_files: dict[str, str]
+
+    @field_validator("old_files")
+    @classmethod
+    def _check_old(cls, v: dict[str, str]) -> dict[str, str]:
+        return validate_tf_bundle(v, "old_files")
+
+    @field_validator("new_files")
+    @classmethod
+    def _check_new(cls, v: dict[str, str]) -> dict[str, str]:
+        return validate_tf_bundle(v, "new_files")
