@@ -41,7 +41,7 @@ jobs:
           findings-out: ${{ runner.temp }}/cloudspartanx-findings.json
 
       - name: Propose fixes (AWS credentials cleared)
-        if: steps.scan.outputs.outcome != 'error' && hashFiles(format('{0}/cloudspartanx-findings.json', runner.temp)) != ''
+        if: steps.scan.outputs.outcome == 'success' || steps.scan.outputs.outcome == 'not_checked'
         uses: Ayushxsingh100/CloudSpartanX/actions/fix@<FULL_COMMIT_SHA>
         with:
           findings-file: ${{ runner.temp }}/cloudspartanx-findings.json
@@ -50,30 +50,10 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 
-      - name: Set up Python for alert step
-        if: always()
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-
-      - name: Install CloudSpartanX for alert step
-        if: always()
-        shell: bash
-        run: |
-          python -I -m pip install --no-deps -e ./engine
-          python -I -m pip install -e .
-
       - name: Open, update, or close the single alert issue
         if: always()
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          CSX_ALERT_WEBHOOK: ${{ secrets.CSX_ALERT_WEBHOOK }}
-          CSX_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          CSX_SCAN_OUTCOME: ${{ steps.scan.outputs.outcome || 'error' }}
-        run: |
-          python -I -m cloudspartanx.alerts \
-            --findings "${{ runner.temp }}/cloudspartanx-findings.json" \
-            --run-url "$CSX_RUN_URL" \
-            --scan-outcome "$CSX_SCAN_OUTCOME"
+        uses: Ayushxsingh100/CloudSpartanX/actions/alert@<FULL_COMMIT_SHA>
+        with:
+          findings-file: ${{ runner.temp }}/cloudspartanx-findings.json
+          scan-outcome: ${{ steps.scan.outputs.outcome }}
+          webhook-url: ${{ secrets.CSX_ALERT_WEBHOOK }}

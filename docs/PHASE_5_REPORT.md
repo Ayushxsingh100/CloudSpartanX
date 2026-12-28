@@ -49,3 +49,16 @@
 2. Run the Part F retry eval (`evals/retry_cases.json`) with a real model when you are ready (`docs/RELEASE_CHECK.md`).
 3. Test `actions/scan` and `actions/fix` against a disposable test AWS account (`docs/AWS_SETUP.md`, `docs/GITHUB_ACTION.md`).
 4. Run the 15-minute user trial (`docs/USER_TRIAL.md`) with outside users.
+
+## 7. Last fixes before joining with Phase 6
+
+- **State file read from S3:** `allow_state_object` lets the read-only session read exactly that one S3 object (plain `GetObject`) and no other.
+- **Example workflow fix trigger:** replaced `hashFiles(...)` (which cannot see files outside the repository) with `steps.scan.outputs.outcome == 'success' || steps.scan.outputs.outcome == 'not_checked'`.
+- **Alert action:** added `actions/alert/action.yml` so the alert step installs CloudSpartanX from the action repository instead of the user's repository. A broken findings file or GitHub API error no longer stops the webhook.
+- **No duplicate PRs:** `has_open_pr_for_branch` matches the branch prefix (handling the random suffix) and ignores cross-repository fork PRs.
+- **Commit identity on runners:** `_commit_identity` falls back to `github-actions[bot]` when git has no configured author email.
+- **Module downloader:** supports downloaded modules with their own local submodules and local modules above the code folder; one refused module gives `Not checked` for that module only.
+- **S3 fix & PR title:** treats ambiguous bucket references as `unknown` and uses `"Fix public access"` instead of `"Fix open SSH"` for S3 pull requests.
+- **Explanation filter:** refuses `"passed"` / `"succeeded"` / `"nothing remains"` when the check outcome is not `PASS`.
+
+The actions have been run from start to end only against simulated AWS (`moto`) and a fake GitHub.

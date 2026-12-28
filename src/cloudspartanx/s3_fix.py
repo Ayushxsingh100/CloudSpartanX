@@ -86,12 +86,14 @@ def _bucket_target_state(attr_val: object, bucket_addr: str, bucket_name: str | 
     ref = _attr_ref_address(attr_val)
     if ref is not None:
         base = ref.rsplit(".", 1)[0] if ref.endswith((".id", ".bucket", ".arn")) else ref
-        return "match" if base == bucket_addr or ref == bucket_addr else "other"
+        if base == bucket_addr:
+            return "match"
+        return "other" if base.startswith("aws_s3_bucket.") else "unknown"
     lit = _unwrap_str(attr_val)
     if lit is not None:
-        if bucket_name and lit == bucket_name:
-            return "match"
-        return "other"
+        if bucket_name is None:  # the bucket's own name is not known, so it may be this one
+            return "unknown"
+        return "match" if lit == bucket_name else "other"
     return "unknown"
 
 
@@ -206,7 +208,7 @@ def fix_s3_public_access(
             return S3FixResult(
                 outcome="NEEDS_PERSON",
                 bucket_address=target_bucket,
-                reasons=[f"bucket has public or unknown ACL ({inline_acl!r}); send to a person"],
+                reasons=["bucket has public or unknown ACL; send to a person"],
             )
     if "grant" in bucket_res.attributes:
         grants = bucket_res.attributes["grant"]
@@ -263,7 +265,7 @@ def fix_s3_public_access(
                     return S3FixResult(
                         outcome="NEEDS_PERSON",
                         bucket_address=target_bucket,
-                        reasons=[f"bucket has public or unknown ACL ({acl!r}); send to a person"],
+                        reasons=["bucket has public or unknown ACL; send to a person"],
                     )
                 acp = res.attributes.get("access_control_policy")
                 if acp is not None and (_is_unknown(acp) or _has_public_grant(acp)):

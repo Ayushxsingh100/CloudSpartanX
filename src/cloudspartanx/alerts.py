@@ -9,8 +9,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import subprocess
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -89,7 +91,7 @@ def format_alert_body(
         "",
     ]
     if status == "scan_incomplete":
-        lines.append("The scan did not finish. No findings file was produced.")
+        lines.append("The scan did not finish. There is no complete result.")
     else:
         lines.append(f"- Findings: {findings_count}")
         lines.append(f"- Not checked items: {not_checked_count}")
@@ -149,11 +151,8 @@ def _find_open_alert_issue(gh_bin: str, repo: str, label: str) -> str | None:
         check=False,
     )
     if listed.returncode != 0:
-        return None
-    try:
-        open_issues = json.loads(listed.stdout)
-    except ValueError:
-        return None
+        raise RuntimeError("could not list the open issues")  # never risk a second issue
+    open_issues = json.loads(listed.stdout)
     if isinstance(open_issues, list) and open_issues:
         return str(open_issues[0]["number"])
     return None
@@ -263,7 +262,11 @@ def main(argv: list[str] | None = None) -> int:
     import os
     from pathlib import Path
 
-    from cloudspartanx.scan_action import detect_repo_private, load_and_validate_findings_file
+    from cloudspartanx.scan_action import (
+        FindingsValidationError,
+        detect_repo_private,
+        load_and_validate_findings_file,
+    )
 
     parser = argparse.ArgumentParser(prog="cloudspartanx-alerts")
     parser.add_argument("--findings", default="")
@@ -281,13 +284,16 @@ def main(argv: list[str] | None = None) -> int:
     gh_bin = "gh"
 
     findings_path = Path(args.findings) if args.findings else None
-    if findings_path is None or not findings_path.is_file():
+    fdoc: dict[str, Any] | None = None
+    if args.scan_outcome in ("success", "not_checked") and findings_path is not None:
+        with contextlib.suppress(OSError, FindingsValidationError):
+            fdoc = load_and_validate_findings_file(findings_path)
+    if fdoc is None:
         status = "scan_incomplete"
         findings_count = 0
         not_checked_count = 0
         addresses: list[str] | None = None
     else:
-        fdoc = load_and_validate_findings_file(findings_path)
         findings = fdoc.get("findings", [])
         findings_count = len(findings)
         not_checked_count = int(fdoc.get("not_checked_count", 0))
@@ -307,11 +313,16 @@ def main(argv: list[str] | None = None) -> int:
         is_private=is_private,
         addresses=addresses,
     )
+    code = 0
     if args.repo:
-        open_or_update_alert_issue(gh_bin, args.repo, body)
+        try:
+            open_or_update_alert_issue(gh_bin, args.repo, body)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+            print(f"Error: the alert issue failed ({type(exc).__name__})", file=sys.stderr)
+            code = 3  # the webhook below still goes out
     webhook = os.environ.get("CSX_ALERT_WEBHOOK", "").strip()
     if webhook:
-        send_webhook(
+        sent = send_webhook(
             webhook,
             {
                 "repo": args.repo,
@@ -320,7 +331,10 @@ def main(argv: list[str] | None = None) -> int:
                 "run_url": args.run_url,
             },
         )
-    return 0
+        if not sent:
+            print("Error: the webhook did not accept the alert", file=sys.stderr)
+            code = 3
+    return code
 
 
 if __name__ == "__main__":

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -12,6 +14,7 @@ from typing import Any
 import pytest
 
 from cloudspartanx.alerts import format_alert_body
+from cloudspartanx.checker import check_folders
 from cloudspartanx.cli import build_parser
 from cloudspartanx.explain import AI_LABEL, generate_explanation, validate_ai_explanation
 from cloudspartanx.modules_dl import (
@@ -34,7 +37,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DEMO_TF = REPO_ROOT / "demo" / "terraform"
 
 
-def _make_fake_gh(tmp_path: Path, mode: str) -> Path:
+def _make_fake_gh(tmp_path: Path, mode: str, branch: str = "") -> Path:
     """Create a tiny cross-platform Python-backed fake ``gh`` script."""
     if sys.platform == "win32":
         py_script = tmp_path / "fake_gh.py"
@@ -42,13 +45,14 @@ def _make_fake_gh(tmp_path: Path, mode: str) -> Path:
         py_script.write_text(
             f"""import json, sys
 mode = {mode!r}
+branch = {branch!r}
 args = sys.argv[1:]
 if mode == "error":
     sys.stderr.write("boom\\n")
     raise SystemExit(1)
 if args[:2] == ["pr", "list"]:
     if mode == "open":
-        print(json.dumps([{{"number": 7}}]))
+        print(json.dumps([{{"headRefName": branch, "isCrossRepository": False}}]))
     else:
         print("[]")
     raise SystemExit(0)
@@ -63,13 +67,14 @@ raise SystemExit(0)
         f"""#!/usr/bin/env python3
 import json, sys
 mode = {mode!r}
+branch = {branch!r}
 args = sys.argv[1:]
 if mode == "error":
     sys.stderr.write("boom\\n")
     raise SystemExit(1)
 if args[:2] == ["pr", "list"]:
     if mode == "open":
-        print(json.dumps([{{"number": 7}}]))
+        print(json.dumps([{{"headRefName": branch, "isCrossRepository": False}}]))
     else:
         print("[]")
     raise SystemExit(0)
@@ -133,8 +138,8 @@ def test_actions_chain_fake_aws_scripted_model_and_fake_gh(tmp_path: Path) -> No
     assert len(dry.opened_prs) == 1
 
     # Running with fake gh reporting an open PR skips (no second PR)
-    gh_open = _make_fake_gh(tmp_path, "open")
     addr = loaded["findings"][0]["address"]
+    gh_open = _make_fake_gh(tmp_path, "open", fixed_branch_name(addr) + "-1234abcd")
     assert has_open_pr_for_branch(str(gh_open), fixed_branch_name(addr), code_dir) is True
     skipped_open = run_fix_findings(
         fpath,
@@ -176,10 +181,13 @@ def test_actions_and_example_workflow_commands_and_install_paths() -> None:
     for rel in (
         "actions/scan/action.yml",
         "actions/fix/action.yml",
+        "actions/alert/action.yml",
         "examples/workflows/cloudspartanx-scan.yml",
     ):
         text = (REPO_ROOT / rel).read_text(encoding="utf-8")
         assert "$ACTION_PATH/engine" not in text
+        assert "hashFiles" not in text  # it cannot see files outside the repository
+        assert "-e ./engine" not in text  # the user's repository has no engine
         if rel.startswith("actions/"):
             action_dir = (REPO_ROOT / rel).parent
             root_from_action = (action_dir / ".." / "..").resolve()
@@ -243,9 +251,151 @@ def test_module_downloader_never_contacts_nested_forbidden_address(tmp_path: Pat
         dest.mkdir(parents=True, exist_ok=True)
         return dest
 
-    with pytest.raises(ModuleSourceRefusedError, match="forbidden"):
-        download_modules(code, repo_root=repo, fetcher=fake_fetch)
+    out = download_modules(code, repo_root=repo, fetcher=fake_fetch)
     assert called == []
+    assert check_folders(out, out).outcome == "NOT_CHECKED"
+
+
+def test_downloaded_modules_are_judged_with_their_own_local_modules(tmp_path: Path) -> None:
+    rule = """variable "c" {}
+resource "aws_security_group" "a" {
+  name = "a"
+}
+resource "aws_security_group_rule" "r" {
+  type              = "ingress"
+  security_group_id = aws_security_group.a.id
+  cidr_blocks       = [var.c]
+  from_port         = 22
+  to_port           = 22
+  protocol          = "tcp"
+}
+"""
+
+    def fake_fetch(_src: str, _ver: str | None, dest: Path) -> Path:
+        (dest / "inner").mkdir(parents=True)
+        (dest / "main.tf").write_text(
+            'variable "c" {}\nmodule "in" {\n  source = "./inner"\n  c      = var.c\n}\n'
+        )
+        (dest / "inner" / "main.tf").write_text(rule)
+        return dest
+
+    def side(name: str, cidr: str) -> Path:
+        repo = tmp_path / name
+        (repo / ".git").mkdir(parents=True)
+        (repo / "env").mkdir()
+        (repo / "shared").mkdir()
+        (repo / "shared" / "main.tf").write_text(rule)
+        (repo / "env" / "main.tf").write_text(
+            'module "far" {\n  source  = "a/b/aws"\n  version = "1.0.0"\n'
+            f'  c       = "{cidr}"\n}}\n'
+            'module "near" {\n  source = "../shared"\n  c      = "10.0.0.0/8"\n}\n'
+        )
+        return download_modules(repo / "env", fetcher=fake_fetch)
+
+    old = side("old", "10.0.0.0/8")
+    assert check_folders(old, side("private", "10.1.0.0/16")).outcome == "PASS"
+    assert check_folders(old, side("open", "0.0.0.0/0")).outcome == "BLOCK"
+
+
+def test_scheduled_fix_opens_one_real_pull_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A real git remote without a git name, and a fake gh that remembers its pull requests."""
+    from llm.validation.patch import TerraformCheck
+
+    home = tmp_path / "home"
+    home.mkdir()
+    for name in ("GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL", "EMAIL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(home / "none"))
+    monkeypatch.setenv("CSX_TEST_PRS", str(tmp_path / "prs.json"))
+
+    def git(*args: str, cwd: Path) -> None:
+        subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+    repo = tmp_path / "repo"
+    code = repo / "infra"
+    shutil.copytree(DEMO_TF, code)
+    store = repo / "store"  # apart, because a folder with open SSH blocks every other fix
+    store.mkdir()
+    (store / "main.tf").write_text('resource "aws_s3_bucket" "data" {\n  bucket = "csx-data"\n}\n')
+    git("init", "-q", "-b", "main", cwd=repo)
+    git("add", ".", cwd=repo)
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x", cwd=repo)
+    git("init", "-q", "--bare", str(tmp_path / "remote.git"), cwd=tmp_path)
+    git("remote", "add", "origin", str(tmp_path / "remote.git"), cwd=repo)
+    git("push", "-q", "origin", "main", cwd=repo)
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    script = bin_dir / "gh.py"
+    script.write_text("""import json, os, pathlib, sys
+store = pathlib.Path(os.environ["CSX_TEST_PRS"])
+prs = json.loads(store.read_text()) if store.exists() else []
+args = sys.argv[1:]
+if args[:2] == ["pr", "list"]:
+    if "--head" in args:
+        prs = [p for p in prs if p["headRefName"] == args[args.index("--head") + 1]]
+    print(json.dumps(prs))
+elif args[:2] == ["pr", "create"]:
+    head = args[args.index("--head") + 1]
+    prs.append({"headRefName": head, "isCrossRepository": False})
+    store.write_text(json.dumps(prs))
+    print(f"https://github.test/pull/{len(prs)}")
+""")
+    if sys.platform == "win32":
+        gh = bin_dir / "gh.bat"
+        gh.write_text(f'@"{sys.executable}" "{script}" %*\r\n')
+    else:
+        gh = bin_dir / "gh"
+        gh.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
+        gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+    base = {"severity": "High", "file": "main.tf", "line": 1}
+    ssh = {"address": "aws_security_group_rule.app_ssh_public", "type": "SSH_OPEN_TO_INTERNET"}
+    s3 = {"address": "aws_s3_bucket.data", "type": "S3_PUBLIC_ACCESS_NOT_BLOCKED"}
+    monkeypatch.chdir(repo)
+
+    def run(folder: Path, finding: dict[str, str]) -> Any:
+        doc = {
+            "schema": "cloudspartanx-findings-1",
+            "is_private": True,
+            "not_checked_count": 0,
+            "findings": [base | finding],
+        }
+        return run_fix_findings(
+            write_findings_file(doc, tmp_path / "findings.json"),
+            folder,
+            model_spec="scripted",
+            repo_root=repo,
+            terraform_validate=lambda _: TerraformCheck(ok=True, versions={}, error=""),
+        )
+
+    for folder, finding in ((code, ssh), (store, s3)):
+        first = run(folder, finding)
+        assert (len(first.opened_prs), first.failed) == (1, [])
+        second = run(folder, finding)
+        assert (len(second.opened_prs), len(second.skipped)) == (0, 1)
+    assert len(json.loads((tmp_path / "prs.json").read_text())) == 2
+
+
+def test_broken_findings_file_still_gives_an_alert(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from cloudspartanx import alerts
+
+    bodies: list[str] = []
+    monkeypatch.setattr(
+        alerts, "open_or_update_alert_issue", lambda _gh, _repo, body: bodies.append(body)
+    )
+    broken = tmp_path / "f.json"
+    broken.write_text("{")
+    for outcome in ("success", "error"):
+        args = ["--findings", str(broken), "--run-url", "u", "--repo", "o/r"]
+        assert alerts.main([*args, "--scan-outcome", outcome]) == 0
+    assert len(bodies) == 2 and all("did not finish" in b for b in bodies)
 
 
 @pytest.mark.parametrize(

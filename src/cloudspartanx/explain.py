@@ -37,6 +37,11 @@ _FORBIDDEN_CLAIMS_RE: Final = re.compile(
     r")\b",
     re.IGNORECASE,
 )
+# Only allowed when the check itself was a Pass.
+_PASS_CLAIMS_RE: Final = re.compile(
+    r"\b(pass|passes|passed|passing|succeeded|successful|successfully|nothing\s+(?:else\s+)?remains?)\b",
+    re.IGNORECASE,
+)
 _NON_ASCII_RE: Final = re.compile(r"[^\x20-\x7E]")
 _LINK_RE: Final = re.compile(r"(https?://|www\.)", re.IGNORECASE)
 _DOMAIN_RE: Final = re.compile(
@@ -156,6 +161,7 @@ def validate_ai_explanation(
 
     facts_blob = json.dumps(facts, ensure_ascii=False)
     facts_lower = facts_blob.lower()
+    check_passed = (facts.get("check") or {}).get("outcome") == "PASS"
     allowed_addrs = {m.lower() for m in _TF_ADDR_RE.findall(facts_blob)}
     allowed_ids = {m.lower() for m in _AWS_ID_RE.findall(facts_blob)}
     allowed_cidrs = set(_IP_CIDR_RE.findall(facts_blob))
@@ -184,6 +190,8 @@ def validate_ai_explanation(
             return None, f"{key} contains Markdown formatting"
         if _FORBIDDEN_CLAIMS_RE.search(text):
             return None, f"{key} makes an overstated safety, approval, or merge claim"
+        if not check_passed and _PASS_CLAIMS_RE.search(text):
+            return None, f"{key} says it passed, but the check was not a Pass"
         if _PORT_WORDS_RE.search(text):
             return None, f"{key} spells a port using number words"
         for addr in _TF_ADDR_RE.findall(text):

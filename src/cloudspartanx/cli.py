@@ -50,6 +50,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             detect_repo_private,
             download_s3_state,
             format_scan_summary,
+            parse_s3_uri,
             write_findings_file,
         )
         from cloudspartanx.state_map import load_state_map
@@ -81,6 +82,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 raise ValueError("give only one of --state or --state-s3")
             from cloudspartanx.aws_session import (
                 account_last4_and_region,
+                allow_state_object,
                 create_read_only_session,
             )
 
@@ -89,6 +91,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             banner = f"Scanning AWS account ...{last4} (region: {region}, read-only)."
             scan = scan_aws(session, allow_real_aws=True)
             if args.state_s3:
+                allow_state_object(session, *parse_s3_uri(args.state_s3))
                 with tempfile.TemporaryDirectory(prefix="csx-state-") as tmp_dir:
                     dest = Path(tmp_dir) / "terraform.tfstate"
                     with download_s3_state(session.client("s3"), args.state_s3, dest) as st:

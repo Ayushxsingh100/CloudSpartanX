@@ -170,14 +170,17 @@ def fixed_branch_name(address: str) -> str:
 
 
 def has_open_pr_for_branch(gh_bin: str, branch: str, repo_root: Path) -> bool | None:
-    """Check if an open PR exists for ``branch``.
+    """Check if an open PR exists for ``branch`` or ``branch-<random end>``.
 
     Returns ``True`` if open PR exists, ``False`` if confirmed none, or ``None`` if
     ``gh`` errored (callers must skip rather than risk duplicate PRs).
     """
     try:
         proc = subprocess.run(
-            [gh_bin, "pr", "list", "--head", branch, "--state", "open", "--json", "number"],
+            [
+                *(gh_bin, "pr", "list", "--state", "open", "--limit", "1000"),
+                *("--json", "headRefName,isCrossRepository"),
+            ],
             cwd=repo_root,
             capture_output=True,
             text=True,
@@ -193,7 +196,11 @@ def has_open_pr_for_branch(gh_bin: str, branch: str, repo_root: Path) -> bool | 
         return None
     if not isinstance(items, list):
         return None
-    return len(items) > 0
+    # A pull request from a fork can use any branch name, so it does not count.
+    return any(
+        str(i.get("headRefName", "")).startswith(branch) and not i.get("isCrossRepository")
+        for i in items
+    )
 
 
 def select_ssh_findings(
@@ -241,7 +248,9 @@ def download_s3_state(s3_client: Any, s3_uri: str, dest_path: Path) -> Iterator[
     target = Path(dest_path)
     target.parent.mkdir(parents=True, exist_ok=True)
     try:
-        s3_client.download_file(bucket, key, str(target))
+        # One plain GetObject: download_file also asks for HeadObject, which the guard refuses.
+        with s3_client.get_object(Bucket=bucket, Key=key)["Body"] as body, target.open("wb") as out:
+            shutil.copyfileobj(body, out)
         yield target
     finally:
         if target.exists():

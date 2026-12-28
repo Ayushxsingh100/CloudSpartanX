@@ -55,12 +55,19 @@ Never use `pull_request_target` with this action.
 
 ## Scheduled scan, fix, and alert workflow
 
-See [`examples/workflows/cloudspartanx-scan.yml`](../examples/workflows/cloudspartanx-scan.yml) for the scheduled workflow using `actions/scan/action.yml` and `actions/fix/action.yml`:
+See [`examples/workflows/cloudspartanx-scan.yml`](../examples/workflows/cloudspartanx-scan.yml) for the scheduled workflow using `actions/scan`, `actions/fix` and `actions/alert`:
 
 - **Public repositories:** workflow artifacts can be downloaded by anyone, so the example runs scan and fix in **one job** with the findings file kept only in `${{ runner.temp }}`. `AWS_*` variables and credential files are cleared before the fix step starts. Only counts are printed in logs, job summaries, issues, and webhooks.
 - **Private repositories:** you may split scan and fix into two jobs and pass the findings file via an artifact with `retention-days: 1`.
 - **Exit codes:** exit code `2` (`Not checked`) does not stop the workflow or lose the findings file; exit code `3` (tool error) skips fixing and still runs the alert step (`if: always()`).
 - **Second scan:** after a person merges and applies a fix pull request, run `cloudspartanx verify --aws` (for SSH or S3) with your state file to mark the fix **Trusted**.
+
+Four things to know first:
+
+1. In the repository, open Settings, Actions, General, and allow GitHub Actions to create pull requests.
+2. Keep `infra/envs/prod` and the region in the example equal to your own folder and region.
+3. One open SSH rule in a folder blocks other fixes in that folder, so the S3 fix comes after the SSH fix is merged.
+4. A fix pull request names the open resource. In a public repository everybody can read it, so remove the fix step there if you do not want that.
 
 This workflow has **never been run against a real AWS account**.
 

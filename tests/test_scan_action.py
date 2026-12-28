@@ -9,6 +9,11 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from cloudspartanx.aws_session import (
+    ReadOnlyViolationError,
+    allow_state_object,
+    install_read_only_guard,
+)
 from cloudspartanx.scan import Finding, MatchedFinding
 from cloudspartanx.scan_action import (
     MAX_FINDINGS_BYTES,
@@ -86,7 +91,7 @@ def test_no_second_pr_for_same_address(tmp_path: Path, monkeypatch: pytest.Monke
 
     class _Proc:
         returncode = 0
-        stdout = '[{"number": 42}]'
+        stdout = json.dumps([{"headRefName": f"{branch}-1a2b3c4d", "isCrossRepository": False}])
 
     monkeypatch.setattr("subprocess.run", lambda *_a, **_kw: _Proc())
     assert has_open_pr_for_branch("gh", branch, tmp_path) is True
@@ -114,6 +119,26 @@ def test_s3_state_file_is_deleted_after_failure(tmp_path: Path) -> None:
             assert dest.is_file()
             raise RuntimeError("boom")
     assert not dest.exists()
+
+
+def test_guarded_session_reads_only_the_state_object(tmp_path: Path) -> None:
+    with mock_aws():
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket="csx-state-test")
+        for key in ("prod.tfstate", "other"):
+            s3.put_object(Bucket="csx-state-test", Key=key, Body=b"{}")
+        session = boto3.Session(region_name="us-east-1")
+        install_read_only_guard(session)
+        with pytest.raises(ReadOnlyViolationError):
+            session.client("s3").get_object(Bucket="csx-state-test", Key="prod.tfstate")
+        allow_state_object(session, "csx-state-test", "prod.tfstate")
+        client = session.client("s3")
+        with download_s3_state(client, "s3://csx-state-test/prod.tfstate", tmp_path / "s") as st:
+            assert st.read_bytes() == b"{}"
+        with pytest.raises(ReadOnlyViolationError):
+            client.get_object(Bucket="csx-state-test", Key="other")
+        with pytest.raises(ReadOnlyViolationError):
+            client.delete_object(Bucket="csx-state-test", Key="prod.tfstate")
 
 
 def test_example_workflow_permissions_are_split() -> None:

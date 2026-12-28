@@ -17,7 +17,9 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
+import sys
 import tempfile
 import urllib.parse
 import urllib.request
@@ -28,6 +30,8 @@ from typing import Final
 from core.terraform_model.hcl.ast import Attribute, Block, Literal
 from core.terraform_model.hcl.errors import HclLimitError, HclSyntaxError
 from core.terraform_model.hcl.parser import parse_file
+
+from cloudspartanx.source_copy import copy_source, source_dirs
 
 MAX_DEPTH: Final = 5
 MAX_MODULES: Final = 50
@@ -40,7 +44,7 @@ _REGISTRY_RE: Final = re.compile(
     r"([a-zA-Z0-9_-]+)/([a-zA-Z0-9_-]+)/([a-zA-Z0-9_-]+)"
     r"(?://([A-Za-z0-9_./-]+))?$"
 )
-_GH_PATH_RE: Final = re.compile(r"^/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?$")
+_GH_PATH_RE: Final = re.compile(r"/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*")
 _BLOCKED_ENV_PREFIXES: Final = ("AWS_", "GH_", "GITHUB_", "GIT_", "TF_TOKEN_")
 
 FetchFn = Callable[[str, str | None, Path], Path]
@@ -120,13 +124,13 @@ def check_module_source(
         parsed = urllib.parse.urlsplit(base_url)
         if parsed.username or parsed.password or "@" in parsed.netloc:
             raise ModuleSourceRefusedError(f"module source must not contain credentials: {src}")
-        if parsed.port is not None:
-            raise ModuleSourceRefusedError(f"module source must not specify a port: {src}")
-        if parsed.hostname != "github.com":
+        if parsed.fragment or "%" in src:
+            raise ModuleSourceRefusedError(f"module source has unexpected characters: {src}")
+        if parsed.netloc.lower() != "github.com":
             raise ModuleSourceRefusedError(
                 f"only https://github.com/ sources are allowed, got: {src}"
             )
-        if not _GH_PATH_RE.match(parsed.path):
+        if not _GH_PATH_RE.fullmatch(parsed.path):
             raise ModuleSourceRefusedError(f"invalid GitHub module repository path: {src}")
         query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
         extra_keys = set(query.keys()) - {"ref"}
@@ -138,7 +142,7 @@ def check_module_source(
         if len(refs) != 1:
             raise ModuleSourceRefusedError(f"GitHub module source must pin one ref= value: {src}")
         ref = refs[0].strip()
-        if not ref or ref.startswith("-") or not _EXACT_REF_RE.match(ref):
+        if not ref or ref.startswith("-") or not _EXACT_REF_RE.fullmatch(ref):
             raise ModuleSourceRefusedError(
                 f"GitHub ref must be a full commit hash or exact version tag, got: {ref!r}"
             )
@@ -159,32 +163,23 @@ def check_module_source(
     raise ModuleSourceRefusedError(f"module source is not allowed: {src}")
 
 
-def check_folder_module_sources(
-    folder: Path, *, repo_root: Path | None = None
-) -> list[tuple[str, str, str | None]]:
-    """Parse all *.tf files directly in ``folder`` and validate every module source."""
-    found: list[tuple[str, str, str | None]] = []
-    for path in sorted(Path(folder).glob("*.tf")):
-        if path.is_symlink():
-            raise ModuleSourceRefusedError(f"refusing symbolic link: {path.name}")
-        if not path.is_file():
+def _module_calls(folder: Path) -> list[tuple[str, str | None, str | None]]:
+    """Name, source and version of every module block directly in ``folder``."""
+    found: list[tuple[str, str | None, str | None]] = []
+    for path in sorted(folder.glob("*.tf")):
+        if not path.is_file() or path.is_symlink():
             continue
         raw = path.read_bytes().replace(b"\r\n", b"\n").decode("utf-8", errors="replace")
         try:
             body = parse_file(raw, path.name)
-        except (HclSyntaxError, HclLimitError) as exc:
-            raise ModuleSourceRefusedError(f"cannot parse {path.name}: {exc}") from exc
+        except (HclSyntaxError, HclLimitError):
+            continue  # the check reads the same file and says Not checked
         for item in body.items:
             if not isinstance(item, Block) or item.type != "module" or len(item.labels) != 1:
                 continue
             attrs = {a.name: a for a in item.body.items if isinstance(a, Attribute)}
             src = _literal_str(attrs["source"].expr) if "source" in attrs else None
             ver = _literal_str(attrs["version"].expr) if "version" in attrs else None
-            if src is None:
-                raise ModuleSourceRefusedError(
-                    f"module {item.labels[0].value!r} has non-literal or missing source"
-                )
-            check_module_source(src, ver, base_dir=Path(folder), repo_root=repo_root)
             found.append((item.labels[0].value, src, ver))
     return found
 
@@ -265,20 +260,20 @@ def _git_fetch_github(source_url: str, dest: Path, env: dict[str, str]) -> Path:
         timeout=30,
     )
     subprocess.run(
-        [*common, "-C", str(dest), "fetch", "--depth=1", "--no-tags", "origin", ref],
+        [*common, "-C", str(dest), "fetch", "-q", "--depth=1", "--no-tags", "origin", ref],
         env=env,
         check=True,
         timeout=120,
     )
     subprocess.run(
-        [*common, "-C", str(dest), "checkout", "--detach", "FETCH_HEAD"],
+        [*common, "-C", str(dest), "checkout", "-q", "--detach", "FETCH_HEAD"],
         env=env,
         check=True,
         timeout=30,
     )
     git_dir = dest / ".git"
     if git_dir.exists():
-        shutil.rmtree(git_dir)
+        shutil.rmtree(git_dir, onexc=_force_remove)
     _reject_symlinks(dest)
     return dest
 
@@ -300,22 +295,10 @@ def _default_fetcher(source: str, version: str | None, dest: Path) -> Path:
     return cloned
 
 
-def _copy_no_symlinks_no_terraform(src: Path, dst: Path) -> None:
-    dst.mkdir(parents=True, exist_ok=True)
-    for root, dirs, files in os.walk(src, followlinks=False):
-        root_p = Path(root)
-        dirs[:] = [d for d in dirs if d not in (".git", ".terraform")]
-        for d in list(dirs):
-            full_d = root_p / d
-            if full_d.is_symlink():
-                raise ModuleSourceRefusedError(f"refusing symbolic link directory: {full_d}")
-        rel = root_p.relative_to(src)
-        (dst / rel).mkdir(parents=True, exist_ok=True)
-        for f in files:
-            full_f = root_p / f
-            if full_f.is_symlink():
-                raise ModuleSourceRefusedError(f"refusing symbolic link file: {full_f}")
-            shutil.copyfile(full_f, dst / rel / f)
+def _force_remove(func: Callable[[str], object], path: str, _exc: BaseException) -> None:
+    """Git marks its files read-only, and Windows does not delete such files."""
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
 
 
 def download_modules(
@@ -325,64 +308,71 @@ def download_modules(
     repo_root: Path | None = None,
     fetcher: FetchFn | None = None,
 ) -> Path:
-    """Validate and download modules one level at a time into an isolated copy."""
+    """Download modules one level at a time into an isolated copy, and return its code folder.
+
+    A module that is refused or cannot be fetched is only left out. The check then finds no
+    files for it and says Not checked, but still judges everything else.
+    """
     src = Path(code_dir).resolve()
     if not src.is_dir():
         raise ModuleSourceRefusedError(f"folder does not exist: {src}")
     boundary = (repo_root or _find_repo_root(src)).resolve()
     fetch = fetcher or _default_fetcher
 
-    work = Path(tempfile.mkdtemp(prefix="cloudspartanx-moddl-"))
-    copy_dir = work / "code"
-    _copy_no_symlinks_no_terraform(src, copy_dir)
-
+    # The copy also holds local modules above the code folder, such as ../modules/network.
+    dirs = source_dirs(boundary, src)
+    for name in dirs:
+        _reject_symlinks(boundary / name)
+    subdir = src.relative_to(boundary).as_posix()
+    copy_root = Path(tempfile.mkdtemp(prefix="cloudspartanx-moddl-")).resolve() / "code"
+    copy_source(boundary, copy_root, subdir, dirs)
+    copy_dir = copy_root / subdir
     mod_root = copy_dir / ".terraform" / "modules"
-    mod_root.mkdir(parents=True, exist_ok=True)
+    if mod_root.exists():  # never trust modules that were already there
+        shutil.rmtree(mod_root, onexc=_force_remove)
+    mod_root.mkdir(parents=True)
+
     entries: list[dict[str, str]] = []
-    downloaded_count = 0
+    count = 0
     total_bytes = 0
-    queue: list[tuple[Path, str, int, Path]] = [(copy_dir, "", 0, src)]
-    seen_dirs: set[Path] = set()
-
+    # folder, key of the module, depth, and the folder that local paths must stay in
+    queue: list[tuple[Path, str, int, Path]] = [(copy_dir, "", 0, copy_root)]
     while queue:
-        cur_dir, prefix, depth, orig_dir = queue.pop(0)
-        cur_resolved = cur_dir.resolve()
-        if cur_resolved in seen_dirs:
-            continue
-        seen_dirs.add(cur_resolved)
-        if depth >= max_levels:
-            continue
-
-        found = check_folder_module_sources(orig_dir, repo_root=boundary)
-        for mod_name, mod_src, mod_ver in found:
-            kind, norm_src, _subdir = check_module_source(
-                mod_src, mod_ver, base_dir=orig_dir, repo_root=boundary
-            )
+        folder, prefix, depth, limit = queue.pop(0)
+        for mod_name, mod_src, mod_ver in _module_calls(folder):
             key = f"{prefix}.{mod_name}" if prefix else mod_name
-            if kind == "local":
-                target_orig = (orig_dir / mod_src).resolve()
-                if not target_orig.is_relative_to(boundary):
-                    raise ModuleSourceRefusedError(
-                        f"local module source escapes repository root: {mod_src}"
-                    )
-                if not target_orig.is_dir():
-                    raise ModuleSourceRefusedError(f"local module folder missing: {mod_src}")
-                queue.append((target_orig, key, depth + 1, target_orig))
-                continue
-
-            downloaded_count += 1
-            if downloaded_count > MAX_MODULES:
-                raise ModuleSourceRefusedError(f"module count limit exceeded ({MAX_MODULES})")
-            slug = hashlib.sha256(f"{key}:{norm_src}:{mod_ver}".encode()).hexdigest()[:16]
-            dest = mod_root / slug
-            mod_dir = fetch(mod_src, mod_ver, dest)
-            _reject_symlinks(mod_dir)
-            total_bytes += _dir_size_bytes(mod_dir)
-            if total_bytes > MAX_TOTAL_BYTES:
-                raise ModuleSourceRefusedError("downloaded module size limit exceeded (200 MB)")
-            rel_dir = Path(mod_dir).resolve().relative_to(copy_dir.resolve()).as_posix()
-            entries.append({"Key": key, "Source": mod_src, "Dir": rel_dir})
-            queue.append((mod_dir, key, depth + 1, mod_dir))
+            try:
+                if depth >= max_levels:
+                    raise ModuleSourceRefusedError(f"more than {max_levels} levels of modules")
+                if mod_src is None:
+                    raise ModuleSourceRefusedError("source is not a plain text")
+                kind, norm_src, _ = check_module_source(
+                    mod_src, mod_ver, base_dir=folder, repo_root=limit
+                )
+                count += 1
+                if count > MAX_MODULES:
+                    raise ModuleSourceRefusedError(f"more than {MAX_MODULES} modules")
+                if kind == "local":
+                    target = (folder / mod_src).resolve()
+                    if target.is_dir():
+                        if limit != copy_root:  # inside a downloaded module: the check needs a key
+                            rel = target.relative_to(copy_dir).as_posix()
+                            entries.append({"Key": key, "Source": mod_src, "Dir": rel})
+                        queue.append((target, key, depth + 1, limit))
+                    continue
+                dest = mod_root / hashlib.sha256(f"{key}:{norm_src}".encode()).hexdigest()[:16]
+                mod_dir = fetch(mod_src, mod_ver, dest)
+                _reject_symlinks(dest)
+                total_bytes += _dir_size_bytes(dest)
+                if total_bytes > MAX_TOTAL_BYTES:
+                    raise ModuleSourceRefusedError("downloaded modules are over 200 MB")
+                rel = Path(mod_dir).resolve().relative_to(copy_dir).as_posix()
+                entries.append({"Key": key, "Source": mod_src, "Dir": rel})
+                queue.append((Path(mod_dir).resolve(), key, depth + 1, dest.resolve()))
+            except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                refused = isinstance(exc, ModuleSourceRefusedError)
+                reason = str(exc) if refused else "download failed"
+                print(f"Module {key} was not downloaded: {reason}", file=sys.stderr)
 
     (mod_root / "modules.json").write_text(
         json.dumps({"Modules": entries}, indent=2) + "\n",
