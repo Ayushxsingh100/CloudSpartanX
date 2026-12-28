@@ -132,6 +132,26 @@ def _cmd_fix(args: argparse.Namespace) -> int:
             path=DEFAULT_HISTORY_PATH,
         )
         print(result.format_plain())
+        if args.explain:
+            from cloudspartanx.explain import AI_LABEL, generate_explanation
+            from cloudspartanx.export import build_export
+            from cloudspartanx.fixer import make_provider
+
+            exp_provider, _, exp_model, _ = make_provider(args.model)
+            facts = build_export(
+                fix_result=result,
+                address=args.address,
+                report=result.winning_report,
+                diff_text="",
+                second_scan=None,
+                created_at="",
+            )
+            explained = generate_explanation(facts, exp_provider, model_name=exp_model)
+            print(f"Facts summary: {explained.facts_text}")
+            if explained.ai_explanation:
+                print(f"Explanation ({AI_LABEL}):")
+                for k in ("problem", "change", "proof"):
+                    print(f"  {k}: {explained.ai_explanation[k]}")
         print(f"Fix artifact saved to: {artifact_dir}")
         return 0 if result.outcome == PASS else 1
     except Exception as exc:
@@ -183,6 +203,25 @@ def _cmd_propose(args: argparse.Namespace) -> int:
                 target_subdir = _strip_code_subdir(
                     Path(target_subdir), fix_result.code_subdir
                 ).as_posix()
+        ai_explanation = None
+        if args.explain:
+            from cloudspartanx.explain import generate_explanation
+            from cloudspartanx.export import build_export
+            from cloudspartanx.fixer import make_provider
+
+            exp_provider, _, exp_model, _ = make_provider(args.model)
+            facts = build_export(
+                fix_result=fix_result,
+                address=sg,
+                report=None,
+                diff_text="",
+                second_scan=None,
+                created_at="",
+                finding={"description": summary},
+            )
+            ai_explanation = generate_explanation(
+                facts, exp_provider, model_name=exp_model
+            ).ai_explanation
         proposal = propose_fix(
             old_dir,
             new_dir,
@@ -195,6 +234,7 @@ def _cmd_propose(args: argparse.Namespace) -> int:
             is_demo=not args.non_demo,
             dl_modules_dir=dl_mods if dl_mods.is_dir() else None,
             code_subdir=fix_result.code_subdir,
+            ai_explanation=ai_explanation,
         )
         print(f"Proposal prepared: {proposal.title}")
         if proposal.pr_url:
@@ -371,6 +411,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Show documentation notes to the model (RAG)",
     )
+    p_fix.add_argument(
+        "--explain",
+        action="store_true",
+        help="Ask the model for a checked plain-text explanation (off by default)",
+    )
     p_fix.set_defaults(func=_cmd_fix)
 
     p_prop = sub.add_parser("propose", help="Re-verify a fix and prepare a pull request")
@@ -388,6 +433,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_prop.add_argument("--repo-root", help="Repository root for --github")
     p_prop.add_argument("--target-subdir", help="Subdirectory inside repo for --github")
     p_prop.add_argument("--non-demo", action="store_true", help="Target main instead of demo-live")
+    p_prop.add_argument(
+        "--explain",
+        action="store_true",
+        help="Ask the model for a checked plain-text explanation (off by default)",
+    )
     p_prop.set_defaults(func=_cmd_propose)
 
     p_ver = sub.add_parser("verify", help="Second scan after deploy to mark a fix trusted")

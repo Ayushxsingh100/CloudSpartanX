@@ -71,6 +71,7 @@ def _format_pr_body(
     fix_result: FixResult,
     recheck: CheckReport,
     diff_text: str,
+    ai_explanation: dict[str, str] | None = None,
 ) -> str:
     tries_count = len(fix_result.tries)
     proven_lines = [
@@ -90,6 +91,14 @@ def _format_pr_body(
     try_history = "\n".join(
         f"- Try {t.attempt}: **{t.result}** — {t.reason}" for t in fix_result.tries
     )
+    ai_section = ""
+    if ai_explanation:
+        ai_section = (
+            "\n## Explanation (Written by AI, not part of the proof)\n\n"
+            f"- Problem: {ai_explanation.get('problem', '')}\n"
+            f"- Change: {ai_explanation.get('change', '')}\n"
+            f"- Proof: {ai_explanation.get('proof', '')}\n"
+        )
     return (
         f"## What was wrong\n\n{problem_summary}\n\n"
         f"## What changes\n\n```diff\n{diff_text.strip()}\n```\n\n"
@@ -100,7 +109,8 @@ def _format_pr_body(
         f"## How this fix was produced\n\n"
         f"- Model: {model_line}\n"
         f"- Tries: {tries_count}\n"
-        f"{try_history}\n\n"
+        f"{try_history}\n"
+        f"{ai_section}\n"
         f"> A person must review, merge, and deploy this pull request. "
         f"The fix becomes **trusted** only after a second AWS scan confirms the problem is gone.\n"
     )
@@ -152,6 +162,7 @@ def propose_fix(
     is_demo: bool = True,
     dl_modules_dir: Path | None = None,
     code_subdir: str = ".",
+    ai_explanation: dict[str, str] | None = None,
 ) -> ProposalResult:
     """Re-verify the exact files and either write a dry-run folder or open a GitHub PR."""
     old_path = Path(old_dir)
@@ -181,6 +192,7 @@ def propose_fix(
         fix_result=fix_result,
         recheck=recheck,
         diff_text=diff_text,
+        ai_explanation=ai_explanation,
     )
 
     if output_dir is not None:

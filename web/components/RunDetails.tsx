@@ -187,6 +187,25 @@ export function RunDetails({ run, showStepNumbers = false, stepLimit }: RunDetai
           )}
         </section>
       ) : null}
+      {show(5) && run.ai_explanation ? (
+        <section className="card">
+          <h3>Written by AI, not part of the proof</h3>
+          <dl className="meta-grid">
+            <div>
+              <dt>Problem</dt>
+              <dd>{run.ai_explanation.problem}</dd>
+            </div>
+            <div>
+              <dt>Change</dt>
+              <dd>{run.ai_explanation.change}</dd>
+            </div>
+            <div>
+              <dt>Proof</dt>
+              <dd>{run.ai_explanation.proof}</dd>
+            </div>
+          </dl>
+        </section>
+      ) : null}
     </div>
   );
 }

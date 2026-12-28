@@ -39,6 +39,12 @@ export interface RunSecondScan {
   reasons: string[];
 }
 
+export interface RunAiExplanation {
+  problem: string;
+  change: string;
+  proof: string;
+}
+
 export interface RunDocument {
   schema: "cloudspartanx-run-1";
   created_at: string;
@@ -51,6 +57,7 @@ export interface RunDocument {
   check: RunCheck;
   diff: string;
   second_scan: RunSecondScan | null;
+  ai_explanation?: RunAiExplanation;
 }
 
 export interface RunRow {
@@ -220,6 +227,17 @@ export function validateRunDocument(value: unknown): {
       !isStringArray(value.second_scan.reasons)
     ) {
       return { ok: false, error: "Invalid second_scan field." };
+    }
+  }
+
+  if (value.ai_explanation !== undefined) {
+    if (
+      !isObject(value.ai_explanation) ||
+      typeof value.ai_explanation.problem !== "string" ||
+      typeof value.ai_explanation.change !== "string" ||
+      typeof value.ai_explanation.proof !== "string"
+    ) {
+      return { ok: false, error: "Invalid ai_explanation field." };
     }
   }
 
