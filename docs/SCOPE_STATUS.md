@@ -30,3 +30,7 @@
 | Dashboard | Findings, fixes, proof, history | Done | `web/app/runs/page.tsx`, `web/app/runs/view/page.tsx`, `export.py` |
 | Demo | One-click demo with sample account and code | Done | `web/app/page.tsx` with recorded run walkthrough and Pyodide browser checker |
 | Operations | Basic logs and error alerts | Done | Structured `--log json` (`slog.py`), one-issue alert & HTTPS webhook (`alerts.py`), and daily `site-check.yml` |
+
+## Beyond `docs/SCOPE.md`
+
+- **Phase 6 (API, PostgreSQL 17, worker, Docker Compose, PR comment):** recorded in [`docs/decisions/0001-platform-base.md`](decisions/0001-platform-base.md) and [`docs/API.md`](API.md). `docs/SCOPE.md` itself stays unchanged.

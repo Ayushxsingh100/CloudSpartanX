@@ -42,6 +42,8 @@ Protect the workflow file itself, for example with a `CODEOWNERS` rule. A pull r
 | --- | --- | --- |
 | `code` | `.` | Path to the Terraform folder relative to your repository root. |
 | `not-checked` | `fail` | Set to `fail` to fail the job on Not checked, or `warn` to exit 0 while still printing a clearly named warning (never Pass). |
+| `comment` | `false` | Set to `true` to post or update a single pull request comment per checked folder. Needs `pull-requests: write` and `github-token`. Failures only warn and never change the check verdict. |
+| `github-token` | `""` | Token used when `comment: true` (typically `${{ secrets.GITHUB_TOKEN }}`). Only updates comments authored by the token's own account. |
 
 ## Results
 

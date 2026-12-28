@@ -22,6 +22,14 @@ inputs:
     description: "Validate and download Terraform modules before checking (default: false)"
     required: false
     default: "false"
+  comment:
+    description: "Post or update a pull request comment with the check result (default: false)"
+    required: false
+    default: "false"
+  github-token:
+    description: "GitHub token with pull-requests: write permission for posting comments"
+    required: false
+    default: ""
 
 runs:
   using: "composite"
@@ -49,6 +57,12 @@ runs:
         CSX_BASE_REF: ${{ inputs.base-ref || (github.event_name == 'pull_request' && format('{0}^1', github.sha)) || '' }}
         CSX_HEAD_REF: ${{ inputs.head-ref || github.sha }}
         CSX_DOWNLOAD_MODULES: ${{ inputs.download-modules }}
+        CSX_COMMENT: ${{ inputs.comment }}
+        CSX_GITHUB_TOKEN: ${{ inputs.github-token }}
+        CSX_GITHUB_REPOSITORY: ${{ github.repository }}
+        CSX_GITHUB_API_URL: ${{ github.api_url }}
+        CSX_PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+        CSX_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       run: |
         set -euo pipefail
         tmp_base="$(mktemp -d)"

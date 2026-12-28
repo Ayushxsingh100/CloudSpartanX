@@ -1,0 +1,67 @@
+"""Admin CLI to create the first local user and print one csx_ token."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+
+from cloudspartanx_api.auth import clamp_token_expiry, generate_api_token
+from cloudspartanx_api.db import append_audit_event, connect
+
+
+def create_user(database_url: str, display_name: str, *, days: int = 30) -> tuple[str, str]:
+    plain, digest = generate_api_token()
+    expires = clamp_token_expiry(days)
+    with connect(database_url) as conn, conn.transaction(), conn.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO users (provider, provider_subject, display_name)
+            VALUES ('local', %s, %s)
+            RETURNING id
+            """,
+            (digest[:32], display_name),
+        )
+        row = cur.fetchone()
+        assert row is not None
+        user_id = str(row["id"])
+        cur.execute(
+            """
+            INSERT INTO api_tokens (user_id, token_hash, label, expires_at)
+            VALUES (%s, %s, 'initial-admin', %s)
+            """,
+            (user_id, digest, expires),
+        )
+        append_audit_event(
+            cur,
+            project_id=None,
+            actor_id=user_id,
+            action="user.created",
+            target_id=user_id,
+        )
+    return user_id, plain
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="cloudspartanx-api-admin")
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("create-user", help="Create a local user and print one API token")
+    p.add_argument("--name", required=True, help="Display name (no email)")
+    p.add_argument("--days", type=int, default=30, help="Token lifetime (1-90 days)")
+    p.add_argument(
+        "--database-url",
+        default=os.environ.get("CSX_MIGRATION_DATABASE_URL")
+        or os.environ.get("CSX_DATABASE_URL", ""),
+    )
+    args = parser.parse_args(argv)
+    if not args.database_url:
+        print("Error: database URL required", file=sys.stderr)
+        return 1
+    user_id, token = create_user(args.database_url, args.name, days=args.days)
+    print(f"Created user {user_id}")
+    print(f"Token (shown once): {token}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

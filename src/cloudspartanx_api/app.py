@@ -1,0 +1,1364 @@
+"""FastAPI application for CloudSpartanX API under /v1."""
+
+# ruff: noqa: B008
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import logging
+import sys
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal
+
+import jwt
+import psycopg
+from fastapi import Depends, FastAPI, Header, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from cloudspartanx_api.auth import (
+    Principal,
+    can_perform,
+    clamp_token_expiry,
+    generate_api_token,
+    hash_token,
+    verify_supabase_jwt,
+)
+from cloudspartanx_api.config import (
+    DEFAULT_PAGE_LIMIT,
+    IDEMPOTENCY_TTL_SECONDS,
+    JOB_INPUT_TTL_SECONDS,
+    MAX_PAGE_LIMIT,
+    MAX_REQUEST_BYTES,
+    RATE_LIMIT_PER_IP,
+    RATE_LIMIT_PER_TOKEN,
+    RATE_LIMIT_WINDOW_SECONDS,
+    Settings,
+)
+from cloudspartanx_api.db import append_audit_event, connect, user_tx
+from cloudspartanx_api.schemas import (
+    CreateProjectRequest,
+    CreateTokenRequest,
+    RenameProjectRequest,
+    SetMemberRequest,
+    StartCheckRequest,
+    UploadRunRequest,
+    redact_and_scrub,
+)
+
+logger = logging.getLogger("cloudspartanx_api")
+if not logger.handlers:
+    _handler = logging.StreamHandler(sys.stdout)
+    _handler.setFormatter(logging.Formatter("%(message)s"))
+    logger.addHandler(_handler)
+    logger.setLevel(logging.INFO)
+
+
+class ApiError(Exception):
+    def __init__(
+        self,
+        status_code: int,
+        code: str,
+        title: str,
+        detail: str = "",
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        super().__init__(title)
+        self.status_code = status_code
+        self.code = code
+        self.title = title
+        self.detail = detail
+        self.headers = headers or {}
+
+
+def _log_json(event: str, **fields: Any) -> None:
+    payload = {"ts": datetime.now(UTC).isoformat(), "event": event, **fields}
+    logger.info(json.dumps(payload, separators=(",", ":"), default=str))
+
+
+def _problem(
+    status_code: int,
+    code: str,
+    title: str,
+    detail: str,
+    request_id: str,
+    headers: dict[str, str] | None = None,
+) -> JSONResponse:
+    body = {
+        "type": f"https://cloudspartanx.dev/problems/{code}",
+        "title": title,
+        "status": status_code,
+        "code": code,
+        "detail": detail,
+        "request_id": request_id,
+    }
+    return JSONResponse(
+        status_code=status_code,
+        content=body,
+        media_type="application/problem+json",
+        headers=headers,
+    )
+
+
+def _parse_uuid(value: str, *, not_found: bool = True) -> str:
+    try:
+        return str(uuid.UUID(value))
+    except ValueError as exc:
+        if not_found:
+            raise ApiError(404, "not_found", "Not found") from exc
+        raise ApiError(400, "invalid_id", "Invalid identifier") from exc
+
+
+def _encode_cursor(created_at: datetime, item_id: str) -> str:
+    raw = json.dumps({"t": created_at.isoformat(), "i": str(item_id)}, separators=(",", ":"))
+    return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def _decode_cursor(cursor: str | None) -> tuple[datetime, str] | None:
+    if not cursor:
+        return None
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        data = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+        return datetime.fromisoformat(data["t"]), str(uuid.UUID(data["i"]))
+    except Exception as exc:
+        raise ApiError(400, "invalid_cursor", "Invalid pagination cursor") from exc
+
+
+def _sha256_json(data: Any) -> str:
+    canonical = json.dumps(data, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def _check_rate_limit(
+    database_url: str,
+    bucket_key: str,
+    *,
+    limit: int,
+    window_seconds: int = RATE_LIMIT_WINDOW_SECONDS,
+) -> None:
+    now = datetime.now(UTC)
+    epoch = int(now.timestamp())
+    window_start = datetime.fromtimestamp((epoch // window_seconds) * window_seconds, tz=UTC)
+    with connect(database_url) as conn, conn.transaction(), conn.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO rate_limits (bucket_key, window_start, count)
+            VALUES (%s, %s, 1)
+            ON CONFLICT (bucket_key) DO UPDATE SET
+              count = CASE
+                WHEN rate_limits.window_start < EXCLUDED.window_start THEN 1
+                ELSE rate_limits.count + 1
+              END,
+              window_start = CASE
+                WHEN rate_limits.window_start < EXCLUDED.window_start THEN EXCLUDED.window_start
+                ELSE rate_limits.window_start
+              END
+            RETURNING count, window_start
+            """,
+            (bucket_key, window_start),
+        )
+        row = cur.fetchone()
+        assert row is not None
+        if int(row["count"]) > limit:
+            retry_after = max(
+                1,
+                int(
+                    (row["window_start"] + timedelta(seconds=window_seconds) - now).total_seconds()
+                ),
+            )
+            raise ApiError(
+                429,
+                "rate_limited",
+                "Too many requests",
+                "Rate limit exceeded. Retry later.",
+                headers={"Retry-After": str(retry_after)},
+            )
+
+
+def _get_member_role(cur: psycopg.Cursor[Any], project_id: str, user_id: str) -> str | None:
+    cur.execute(
+        "SELECT role FROM members WHERE project_id = %s AND user_id = %s",
+        (project_id, user_id),
+    )
+    row = cur.fetchone()
+    return str(row["role"]) if row else None
+
+
+def _require_project_access(
+    cur: psycopg.Cursor[Any],
+    principal: Principal,
+    project_id: str,
+    *,
+    action: str,
+) -> str:
+    """Return member role, raising 404 for non-members and 403 for insufficient role."""
+    role = _get_member_role(cur, project_id, principal.user_id)
+    if role is None:
+        raise ApiError(404, "not_found", "Not found")
+    if principal.scoped_project_id is not None and principal.scoped_project_id != project_id:
+        raise ApiError(404, "not_found", "Not found")
+    if not can_perform(principal, role, action=action, project_id=project_id):
+        raise ApiError(403, "forbidden", "Forbidden")
+    return role
+
+
+def _read_idempotency(
+    cur: psycopg.Cursor[Any],
+    user_id: str,
+    project_id: str,
+    idem_key: str,
+    request_hash: str,
+) -> tuple[int, dict[str, Any]] | None:
+    cur.execute(
+        """
+        SELECT request_hash, status_code, response_body, expires_at
+        FROM idempotency_keys
+        WHERE user_id = %s AND project_id = %s AND idem_key = %s
+        """,
+        (user_id, project_id, idem_key),
+    )
+    row = cur.fetchone()
+    if row is None:
+        return None
+    if row["expires_at"] <= datetime.now(UTC):
+        cur.execute(
+            "DELETE FROM idempotency_keys WHERE user_id = %s AND project_id = %s AND idem_key = %s",
+            (user_id, project_id, idem_key),
+        )
+        return None
+    if row["request_hash"] != request_hash:
+        raise ApiError(
+            409,
+            "idempotency_conflict",
+            "Conflict",
+            "Idempotency-Key was already used with a different request payload.",
+        )
+    return int(row["status_code"]), dict(row["response_body"])
+
+
+def _save_idempotency(
+    cur: psycopg.Cursor[Any],
+    user_id: str,
+    project_id: str,
+    idem_key: str,
+    request_hash: str,
+    status_code: int,
+    response_body: dict[str, Any],
+) -> None:
+    expires_at = datetime.now(UTC) + timedelta(seconds=IDEMPOTENCY_TTL_SECONDS)
+    cur.execute(
+        """
+        INSERT INTO idempotency_keys (
+          user_id, project_id, idem_key, request_hash, status_code, response_body, expires_at
+        )
+        VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s)
+        ON CONFLICT (user_id, project_id, idem_key) DO UPDATE SET
+          request_hash = EXCLUDED.request_hash,
+          status_code = EXCLUDED.status_code,
+          response_body = EXCLUDED.response_body,
+          expires_at = EXCLUDED.expires_at
+        """,
+        (
+            user_id,
+            project_id,
+            idem_key,
+            request_hash,
+            status_code,
+            json.dumps(response_body, default=str),
+            expires_at,
+        ),
+    )
+
+
+def _format_run(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": str(row["id"]),
+        "project_id": str(row["project_id"]),
+        "source": row["source"],
+        "reported_status": row["reported_status"],
+        "status": row["status"],
+        "severity": row["severity"],
+        "payload": row["payload"],
+        "created_at": row["created_at"].isoformat(),
+    }
+
+
+def _format_job(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": str(row["id"]),
+        "project_id": str(row["project_id"]),
+        "kind": row["kind"],
+        "status": row["status"],
+        "attempts": row["attempts"],
+        "max_attempts": row["max_attempts"],
+        "result": row["result"],
+        "error": row["error"],
+        "created_at": row["created_at"].isoformat(),
+        "updated_at": row["updated_at"].isoformat(),
+    }
+
+
+def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = None) -> FastAPI:
+    cfg = settings or Settings.from_env()
+    app = FastAPI(
+        title="CloudSpartanX API",
+        version="0.1.0",
+        docs_url="/docs",
+        redoc_url=None,
+    )
+    app.state.settings = cfg
+
+    if cfg.cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=list(cfg.cors_origins),
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-Id"],
+        )
+
+    @app.middleware("http")
+    async def request_guard_middleware(request: Request, call_next: Any) -> Response:
+        req_id = request.headers.get("X-Request-Id", "").strip() or str(uuid.uuid4())
+        request.state.request_id = req_id
+
+        # Streaming body size limit (1 MB) before parsing
+        if request.method in ("POST", "PUT", "PATCH"):
+            cl = request.headers.get("content-length")
+            if cl is not None:
+                try:
+                    if int(cl) > MAX_REQUEST_BYTES:
+                        return _problem(
+                            413,
+                            "payload_too_large",
+                            "Payload too large",
+                            f"Request body exceeds {MAX_REQUEST_BYTES} bytes.",
+                            req_id,
+                        )
+                except ValueError:
+                    return _problem(
+                        400, "invalid_content_length", "Invalid Content-Length", "", req_id
+                    )
+
+            chunks: list[bytes] = []
+            total = 0
+            async for chunk in request.stream():
+                total += len(chunk)
+                if total > MAX_REQUEST_BYTES:
+                    return _problem(
+                        413,
+                        "payload_too_large",
+                        "Payload too large",
+                        f"Request body exceeds {MAX_REQUEST_BYTES} bytes.",
+                        req_id,
+                    )
+                chunks.append(chunk)
+            body = b"".join(chunks)
+            request._body = body  # noqa: SLF001
+
+        start = datetime.now(UTC)
+        response = await call_next(request)
+        elapsed_ms = int((datetime.now(UTC) - start).total_seconds() * 1000)
+        response.headers["X-Request-Id"] = req_id
+        _log_json(
+            "http_request",
+            request_id=req_id,
+            method=request.method,
+            path=request.url.path,
+            status=response.status_code,
+            ms=elapsed_ms,
+        )
+        return response
+
+    @app.exception_handler(ApiError)
+    async def handle_api_error(request: Request, exc: ApiError) -> JSONResponse:
+        req_id = getattr(request.state, "request_id", str(uuid.uuid4()))
+        return _problem(exc.status_code, exc.code, exc.title, exc.detail, req_id, exc.headers)
+
+    @app.exception_handler(RequestValidationError)
+    async def handle_validation_error(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        req_id = getattr(request.state, "request_id", str(uuid.uuid4()))
+        # Return only field names and error types, never raw request values
+        fields = [
+            ".".join(str(p) for p in err.get("loc", ()) if p != "body") for err in exc.errors()[:10]
+        ]
+        detail = (
+            f"Invalid fields: {', '.join(f for f in fields if f)}" if fields else "Invalid request."
+        )
+        return _problem(422, "validation_error", "Validation failed", detail, req_id)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def handle_http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        req_id = getattr(request.state, "request_id", str(uuid.uuid4()))
+        code = "not_found" if exc.status_code == 404 else "http_error"
+        title = str(exc.detail) if exc.status_code in (404, 405) else "Request failed"
+        return _problem(exc.status_code, code, title, "", req_id)
+
+    @app.exception_handler(Exception)
+    async def handle_unexpected(request: Request, exc: Exception) -> JSONResponse:
+        req_id = getattr(request.state, "request_id", str(uuid.uuid4()))
+        _log_json("unhandled_error", request_id=req_id, error_type=type(exc).__name__)
+        return _problem(500, "internal_error", "Internal server error", "", req_id)
+
+    def _require_db() -> str:
+        if not cfg.database_url:
+            raise ApiError(503, "not_configured", "Service unavailable")
+        return cfg.database_url
+
+    def get_principal(
+        request: Request,
+        authorization: str | None = Header(default=None),
+    ) -> Principal:
+        db_url = _require_db()
+        client_ip = request.client.host if request.client else "unknown"
+        if not authorization or not authorization.startswith("Bearer "):
+            _check_rate_limit(db_url, f"ip:{client_ip}", limit=RATE_LIMIT_PER_IP)
+            raise ApiError(401, "unauthorized", "Authentication required")
+        raw_token = authorization[len("Bearer ") :].strip()
+        if not raw_token:
+            _check_rate_limit(db_url, f"ip:{client_ip}", limit=RATE_LIMIT_PER_IP)
+            raise ApiError(401, "unauthorized", "Authentication required")
+
+        if raw_token.startswith("csx_"):
+            digest = hash_token(raw_token)
+            _check_rate_limit(db_url, f"tok:{digest[:16]}", limit=RATE_LIMIT_PER_TOKEN)
+            with connect(db_url) as conn, conn.transaction(), conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, user_id, project_id, read_only, expires_at, revoked_at
+                    FROM api_tokens
+                    WHERE token_hash = %s
+                    """,
+                    (digest,),
+                )
+                row = cur.fetchone()
+            if (
+                row is None
+                or row["revoked_at"] is not None
+                or row["expires_at"] <= datetime.now(UTC)
+            ):
+                raise ApiError(401, "invalid_token", "Invalid or expired token")
+            return Principal(
+                user_id=str(row["user_id"]),
+                token_id=str(row["id"]),
+                scoped_project_id=str(row["project_id"]) if row["project_id"] else None,
+                read_only=bool(row["read_only"]),
+                auth_kind="token",
+            )
+
+        # Otherwise attempt Supabase JWKS JWT verification
+        _check_rate_limit(db_url, f"ip:{client_ip}", limit=RATE_LIMIT_PER_IP)
+        try:
+            claims = verify_supabase_jwt(raw_token, cfg, jwks_key=jwt_test_key)
+        except jwt.InvalidTokenError as exc:
+            raise ApiError(401, "invalid_token", "Invalid or expired token") from exc
+        sub = str(claims.get("sub", "")).strip()
+        if not sub:
+            raise ApiError(401, "invalid_token", "Invalid token subject")
+        display_name = str(
+            claims.get("name") or claims.get("user_metadata", {}).get("name") or "GitHub User"
+        )[:120]
+        with connect(db_url) as conn, conn.transaction(), conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO users (provider, provider_subject, display_name)
+                VALUES ('supabase', %s, %s)
+                ON CONFLICT (provider, provider_subject) DO UPDATE
+                  SET display_name = EXCLUDED.display_name
+                RETURNING id
+                """,
+                (sub, display_name),
+            )
+            row = cur.fetchone()
+            assert row is not None
+            user_id = str(row["id"])
+        return Principal(user_id=user_id, auth_kind="jwt")
+
+    # --- Health endpoints (no auth, no details) ---
+    @app.get("/healthz")
+    def healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/readyz")
+    def readyz() -> Response:
+        if not cfg.database_url:
+            return JSONResponse(status_code=503, content={"status": "unavailable"})
+        try:
+            with connect(cfg.database_url) as conn, conn.cursor() as cur:
+                cur.execute("SELECT 1")
+                cur.fetchone()
+            return JSONResponse(status_code=200, content={"status": "ok"})
+        except Exception:
+            return JSONResponse(status_code=503, content={"status": "unavailable"})
+
+    # --- /v1/me ---
+    @app.get("/v1/me")
+    def get_me(principal: Principal = Depends(get_principal)) -> dict[str, Any]:
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            cur.execute(
+                "SELECT id, provider, display_name, created_at FROM users WHERE id = %s",
+                (principal.user_id,),
+            )
+            row = cur.fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "Not found")
+        return {
+            "id": str(row["id"]),
+            "provider": row["provider"],
+            "display_name": row["display_name"],
+            "created_at": row["created_at"].isoformat(),
+        }
+
+    @app.delete("/v1/me", status_code=204)
+    def delete_me(principal: Principal = Depends(get_principal)) -> Response:
+        if principal.read_only or principal.scoped_project_id is not None:
+            raise ApiError(403, "forbidden", "Forbidden")
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            cur.execute(
+                "SELECT project_id, role FROM members WHERE user_id = %s",
+                (principal.user_id,),
+            )
+            memberships = cur.fetchall()
+            solo_projects: list[str] = []
+            for m in memberships:
+                pid = str(m["project_id"])
+                cur.execute("SELECT count(*) AS n FROM members WHERE project_id = %s", (pid,))
+                total_members = int(cur.fetchone()["n"])
+                if total_members == 1:
+                    solo_projects.append(pid)
+                elif m["role"] == "owner":
+                    cur.execute(
+                        "SELECT count(*) AS n FROM members "
+                        "WHERE project_id = %s AND role = 'owner'",
+                        (pid,),
+                    )
+                    owners = int(cur.fetchone()["n"])
+                    if owners <= 1:
+                        raise ApiError(
+                            409,
+                            "last_owner",
+                            "Conflict",
+                            "Cannot delete account while last owner of a shared project.",
+                        )
+            for pid in solo_projects:
+                cur.execute("DELETE FROM projects WHERE id = %s", (pid,))
+            cur.execute("DELETE FROM users WHERE id = %s", (principal.user_id,))
+        return Response(status_code=204)
+
+    # --- /v1/tokens ---
+    @app.post("/v1/tokens", status_code=201)
+    def create_token(
+        body: CreateTokenRequest,
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        if principal.read_only and not body.read_only:
+            raise ApiError(403, "forbidden", "Read-only token cannot mint write tokens")
+        scoped_pid: str | None = None
+        if body.project_id is not None:
+            scoped_pid = _parse_uuid(body.project_id)
+        if principal.scoped_project_id is not None:
+            if scoped_pid is not None and scoped_pid != principal.scoped_project_id:
+                raise ApiError(403, "forbidden", "Forbidden")
+            scoped_pid = principal.scoped_project_id
+
+        db_url = _require_db()
+        plain, digest = generate_api_token()
+        expires_at = clamp_token_expiry(body.days)
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            if scoped_pid is not None:
+                _require_project_access(cur, principal, scoped_pid, action="read")
+            cur.execute(
+                """
+                INSERT INTO api_tokens
+                  (user_id, token_hash, label, project_id, read_only, expires_at)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                RETURNING id, label, project_id, read_only, expires_at, created_at
+                """,
+                (principal.user_id, digest, body.label, scoped_pid, body.read_only, expires_at),
+            )
+            row = cur.fetchone()
+            assert row is not None
+            append_audit_event(
+                cur,
+                project_id=scoped_pid,
+                actor_id=principal.user_id,
+                action="token.created",
+                target_id=str(row["id"]),
+            )
+        return {
+            "id": str(row["id"]),
+            "label": row["label"],
+            "token": plain,
+            "project_id": str(row["project_id"]) if row["project_id"] else None,
+            "read_only": bool(row["read_only"]),
+            "expires_at": row["expires_at"].isoformat(),
+            "created_at": row["created_at"].isoformat(),
+        }
+
+    @app.get("/v1/tokens")
+    def list_tokens(principal: Principal = Depends(get_principal)) -> dict[str, Any]:
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            cur.execute(
+                """
+                SELECT id, label, project_id, read_only, expires_at, revoked_at, created_at
+                FROM api_tokens
+                WHERE user_id = %s
+                ORDER BY created_at DESC, id DESC
+                """,
+                (principal.user_id,),
+            )
+            rows = cur.fetchall()
+        return {
+            "items": [
+                {
+                    "id": str(r["id"]),
+                    "label": r["label"],
+                    "project_id": str(r["project_id"]) if r["project_id"] else None,
+                    "read_only": bool(r["read_only"]),
+                    "expires_at": r["expires_at"].isoformat(),
+                    "revoked_at": r["revoked_at"].isoformat() if r["revoked_at"] else None,
+                    "created_at": r["created_at"].isoformat(),
+                }
+                for r in rows
+            ]
+        }
+
+    @app.delete("/v1/tokens/{token_id}", status_code=204)
+    def revoke_token(
+        token_id: str,
+        principal: Principal = Depends(get_principal),
+    ) -> Response:
+        tid = _parse_uuid(token_id)
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            cur.execute(
+                """
+                UPDATE api_tokens
+                SET revoked_at = COALESCE(revoked_at, now())
+                WHERE id = %s AND user_id = %s
+                RETURNING id, project_id
+                """,
+                (tid, principal.user_id),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise ApiError(404, "not_found", "Not found")
+            append_audit_event(
+                cur,
+                project_id=str(row["project_id"]) if row["project_id"] else None,
+                actor_id=principal.user_id,
+                action="token.revoked",
+                target_id=tid,
+            )
+        return Response(status_code=204)
+
+    # --- /v1/projects ---
+    @app.post("/v1/projects", status_code=201)
+    def create_project(
+        body: CreateProjectRequest,
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        if principal.read_only or principal.scoped_project_id is not None:
+            raise ApiError(403, "forbidden", "Forbidden")
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            cur.execute(
+                "INSERT INTO projects (name) VALUES (%s) RETURNING id, name, created_at",
+                (body.name,),
+            )
+            proj = cur.fetchone()
+            assert proj is not None
+            pid = str(proj["id"])
+            cur.execute(
+                "INSERT INTO members (project_id, user_id, role) VALUES (%s, %s, 'owner')",
+                (pid, principal.user_id),
+            )
+            append_audit_event(
+                cur,
+                project_id=pid,
+                actor_id=principal.user_id,
+                action="project.created",
+                target_id=pid,
+            )
+        return {
+            "id": pid,
+            "name": proj["name"],
+            "role": "owner",
+            "created_at": proj["created_at"].isoformat(),
+        }
+
+    @app.get("/v1/projects")
+    def list_projects(
+        limit: int = Query(default=DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+        cursor: str | None = Query(default=None),
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        decoded = _decode_cursor(cursor)
+        db_url = _require_db()
+        params: list[Any] = [principal.user_id]
+        where = ["m.user_id = %s"]
+        if principal.scoped_project_id is not None:
+            where.append("p.id = %s")
+            params.append(principal.scoped_project_id)
+        if decoded is not None:
+            where.append("(p.created_at, p.id) < (%s, %s)")
+            params.extend([decoded[0], decoded[1]])
+        params.append(limit + 1)
+        sql = f"""
+            SELECT p.id, p.name, m.role, p.created_at
+            FROM projects p
+            JOIN members m ON m.project_id = p.id
+            WHERE {' AND '.join(where)}
+            ORDER BY p.created_at DESC, p.id DESC
+            LIMIT %s
+        """
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+        has_more = len(rows) > limit
+        page = rows[:limit]
+        next_cursor = (
+            _encode_cursor(page[-1]["created_at"], str(page[-1]["id"]))
+            if has_more and page
+            else None
+        )
+        return {
+            "items": [
+                {
+                    "id": str(r["id"]),
+                    "name": r["name"],
+                    "role": r["role"],
+                    "created_at": r["created_at"].isoformat(),
+                }
+                for r in page
+            ],
+            "next_cursor": next_cursor,
+        }
+
+    @app.get("/v1/projects/{project_id}")
+    def get_project(
+        project_id: str,
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        pid = _parse_uuid(project_id)
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            role = _require_project_access(cur, principal, pid, action="read")
+            cur.execute("SELECT id, name, created_at FROM projects WHERE id = %s", (pid,))
+            row = cur.fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "Not found")
+        return {
+            "id": str(row["id"]),
+            "name": row["name"],
+            "role": role,
+            "created_at": row["created_at"].isoformat(),
+        }
+
+    @app.patch("/v1/projects/{project_id}")
+    def rename_project(
+        project_id: str,
+        body: RenameProjectRequest,
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        pid = _parse_uuid(project_id)
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            role = _require_project_access(cur, principal, pid, action="admin")
+            cur.execute(
+                "UPDATE projects SET name = %s WHERE id = %s RETURNING id, name, created_at",
+                (body.name, pid),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise ApiError(404, "not_found", "Not found")
+            append_audit_event(
+                cur,
+                project_id=pid,
+                actor_id=principal.user_id,
+                action="project.renamed",
+                target_id=pid,
+            )
+        return {
+            "id": str(row["id"]),
+            "name": row["name"],
+            "role": role,
+            "created_at": row["created_at"].isoformat(),
+        }
+
+    @app.delete("/v1/projects/{project_id}", status_code=204)
+    def delete_project(
+        project_id: str,
+        principal: Principal = Depends(get_principal),
+    ) -> Response:
+        pid = _parse_uuid(project_id)
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="admin")
+            append_audit_event(
+                cur,
+                project_id=pid,
+                actor_id=principal.user_id,
+                action="project.deleted",
+                target_id=pid,
+            )
+            cur.execute("DELETE FROM projects WHERE id = %s", (pid,))
+        return Response(status_code=204)
+
+    # --- /v1/projects/{id}/members ---
+    @app.get("/v1/projects/{project_id}/members")
+    def list_members(
+        project_id: str,
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        pid = _parse_uuid(project_id)
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="read")
+            cur.execute(
+                """
+                SELECT m.user_id, u.display_name, m.role, m.created_at
+                FROM members m
+                JOIN users u ON u.id = m.user_id
+                WHERE m.project_id = %s
+                ORDER BY m.created_at ASC, m.user_id ASC
+                """,
+                (pid,),
+            )
+            rows = cur.fetchall()
+        return {
+            "items": [
+                {
+                    "user_id": str(r["user_id"]),
+                    "display_name": r["display_name"],
+                    "role": r["role"],
+                    "created_at": r["created_at"].isoformat(),
+                }
+                for r in rows
+            ]
+        }
+
+    @app.put("/v1/projects/{project_id}/members/{member_user_id}")
+    def set_member(
+        project_id: str,
+        member_user_id: str,
+        body: SetMemberRequest,
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        pid = _parse_uuid(project_id)
+        uid = _parse_uuid(member_user_id)
+        if body.user_id != member_user_id and _parse_uuid(body.user_id) != uid:
+            raise ApiError(400, "invalid_request", "Body user_id must match path")
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="admin")
+            current = _get_member_role(cur, pid, uid)
+            if current == "owner" and body.role != "owner":
+                cur.execute(
+                    "SELECT count(*) AS n FROM members WHERE project_id = %s AND role = 'owner'",
+                    (pid,),
+                )
+                if int(cur.fetchone()["n"]) <= 1:
+                    raise ApiError(
+                        409, "last_owner", "Conflict", "Project must keep at least one owner."
+                    )
+            cur.execute(
+                """
+                INSERT INTO members (project_id, user_id, role)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (project_id, user_id) DO UPDATE SET role = EXCLUDED.role
+                RETURNING project_id, user_id, role, created_at
+                """,
+                (pid, uid, body.role),
+            )
+            row = cur.fetchone()
+            assert row is not None
+            append_audit_event(
+                cur,
+                project_id=pid,
+                actor_id=principal.user_id,
+                action="member.role_set",
+                target_id=uid,
+            )
+        return {
+            "project_id": pid,
+            "user_id": uid,
+            "role": row["role"],
+            "created_at": row["created_at"].isoformat(),
+        }
+
+    @app.delete("/v1/projects/{project_id}/members/{member_user_id}", status_code=204)
+    def remove_member(
+        project_id: str,
+        member_user_id: str,
+        principal: Principal = Depends(get_principal),
+    ) -> Response:
+        pid = _parse_uuid(project_id)
+        uid = _parse_uuid(member_user_id)
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="admin")
+            current = _get_member_role(cur, pid, uid)
+            if current is None:
+                raise ApiError(404, "not_found", "Not found")
+            if current == "owner":
+                cur.execute(
+                    "SELECT count(*) AS n FROM members WHERE project_id = %s AND role = 'owner'",
+                    (pid,),
+                )
+                if int(cur.fetchone()["n"]) <= 1:
+                    raise ApiError(
+                        409, "last_owner", "Conflict", "Project must keep at least one owner."
+                    )
+            cur.execute("DELETE FROM members WHERE project_id = %s AND user_id = %s", (pid, uid))
+            append_audit_event(
+                cur,
+                project_id=pid,
+                actor_id=principal.user_id,
+                action="member.removed",
+                target_id=uid,
+            )
+        return Response(status_code=204)
+
+    # --- /v1/projects/{id}/runs ---
+    @app.post("/v1/projects/{project_id}/runs", status_code=201)
+    def upload_run(
+        project_id: str,
+        body: UploadRunRequest,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        principal: Principal = Depends(get_principal),
+    ) -> Response:
+        pid = _parse_uuid(project_id)
+        raw_payload = body.model_dump(by_alias=True, exclude_none=True)
+        req_hash = _sha256_json(raw_payload)
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="write_ops")
+            if idempotency_key:
+                cached = _read_idempotency(cur, principal.user_id, pid, idempotency_key, req_hash)
+                if cached is not None:
+                    return JSONResponse(status_code=cached[0], content=cached[1])
+            clean_payload = redact_and_scrub(raw_payload)
+            severity = str(body.finding.severity)[:32]
+            reported_status = body.status
+            cur.execute(
+                """
+                INSERT INTO runs
+                  (project_id, source, reported_status, status, severity, payload, created_by)
+                VALUES (%s, 'uploaded', %s, %s, %s, %s::jsonb, %s)
+                RETURNING id, project_id, source, reported_status, status, severity,
+                  payload, created_at
+                """,
+                (
+                    pid,
+                    reported_status,
+                    reported_status,
+                    severity,
+                    json.dumps(clean_payload),
+                    principal.user_id,
+                ),
+            )
+            row = cur.fetchone()
+            assert row is not None
+            result = _format_run(row)
+            append_audit_event(
+                cur,
+                project_id=pid,
+                actor_id=principal.user_id,
+                action="run.uploaded",
+                target_id=result["id"],
+            )
+            if idempotency_key:
+                _save_idempotency(
+                    cur, principal.user_id, pid, idempotency_key, req_hash, 201, result
+                )
+        return JSONResponse(status_code=201, content=result)
+
+    @app.get("/v1/projects/{project_id}/runs")
+    def list_runs(
+        project_id: str,
+        status: str | None = Query(default=None),
+        severity: str | None = Query(default=None),
+        since: datetime | None = Query(default=None),
+        until: datetime | None = Query(default=None),
+        limit: int = Query(default=DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+        cursor: str | None = Query(default=None),
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        pid = _parse_uuid(project_id)
+        decoded = _decode_cursor(cursor)
+        db_url = _require_db()
+        where = ["project_id = %s"]
+        params: list[Any] = [pid]
+        if status:
+            where.append("status = %s")
+            params.append(status)
+        if severity:
+            where.append("severity = %s")
+            params.append(severity)
+        if since:
+            where.append("created_at >= %s")
+            params.append(since)
+        if until:
+            where.append("created_at <= %s")
+            params.append(until)
+        if decoded is not None:
+            where.append("(created_at, id) < (%s, %s)")
+            params.extend([decoded[0], decoded[1]])
+        params.append(limit + 1)
+        sql = f"""
+            SELECT id, project_id, source, reported_status, status, severity, payload, created_at
+            FROM runs
+            WHERE {' AND '.join(where)}
+            ORDER BY created_at DESC, id DESC
+            LIMIT %s
+        """
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="read")
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+        has_more = len(rows) > limit
+        page = rows[:limit]
+        next_cursor = (
+            _encode_cursor(page[-1]["created_at"], str(page[-1]["id"]))
+            if has_more and page
+            else None
+        )
+        return {"items": [_format_run(r) for r in page], "next_cursor": next_cursor}
+
+    @app.get("/v1/projects/{project_id}/runs/{run_id}")
+    def get_run(
+        project_id: str,
+        run_id: str,
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        pid = _parse_uuid(project_id)
+        rid = _parse_uuid(run_id)
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="read")
+            cur.execute(
+                """
+                SELECT id, project_id, source, reported_status, status, severity,
+                  payload, created_at
+                FROM runs
+                WHERE project_id = %s AND id = %s
+                """,
+                (pid, rid),
+            )
+            row = cur.fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "Not found")
+        return _format_run(row)
+
+    @app.delete("/v1/projects/{project_id}/runs/{run_id}", status_code=204)
+    def delete_run(
+        project_id: str,
+        run_id: str,
+        principal: Principal = Depends(get_principal),
+    ) -> Response:
+        pid = _parse_uuid(project_id)
+        rid = _parse_uuid(run_id)
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="admin")
+            cur.execute(
+                "DELETE FROM runs WHERE project_id = %s AND id = %s RETURNING id",
+                (pid, rid),
+            )
+            if cur.fetchone() is None:
+                raise ApiError(404, "not_found", "Not found")
+            append_audit_event(
+                cur,
+                project_id=pid,
+                actor_id=principal.user_id,
+                action="run.deleted",
+                target_id=rid,
+            )
+        return Response(status_code=204)
+
+    # --- /v1/projects/{id}/checks & /jobs ---
+    @app.post("/v1/projects/{project_id}/checks", status_code=202)
+    def start_check(
+        project_id: str,
+        body: StartCheckRequest,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        principal: Principal = Depends(get_principal),
+    ) -> Response:
+        pid = _parse_uuid(project_id)
+        req_hash = _sha256_json({"old_files": body.old_files, "new_files": body.new_files})
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="write_ops")
+            if idempotency_key:
+                cached = _read_idempotency(cur, principal.user_id, pid, idempotency_key, req_hash)
+                if cached is not None:
+                    return JSONResponse(status_code=cached[0], content=cached[1])
+            cur.execute(
+                """
+                INSERT INTO jobs (project_id, kind, status, created_by)
+                VALUES (%s, 'check', 'queued', %s)
+                RETURNING id, project_id, kind, status, attempts, max_attempts,
+                  result, error, created_at, updated_at
+                """,
+                (pid, principal.user_id),
+            )
+            job_row = cur.fetchone()
+            assert job_row is not None
+            job_id = str(job_row["id"])
+            expires_at = datetime.now(UTC) + timedelta(seconds=JOB_INPUT_TTL_SECONDS)
+            cur.execute(
+                """
+                INSERT INTO job_inputs (job_id, project_id, old_files, new_files, expires_at)
+                VALUES (%s, %s, %s::jsonb, %s::jsonb, %s)
+                """,
+                (
+                    job_id,
+                    pid,
+                    json.dumps(body.old_files),
+                    json.dumps(body.new_files),
+                    expires_at,
+                ),
+            )
+            result = _format_job(job_row)
+            append_audit_event(
+                cur,
+                project_id=pid,
+                actor_id=principal.user_id,
+                action="job.created",
+                target_id=job_id,
+            )
+            if idempotency_key:
+                _save_idempotency(
+                    cur, principal.user_id, pid, idempotency_key, req_hash, 202, result
+                )
+        return JSONResponse(status_code=202, content=result)
+
+    @app.get("/v1/projects/{project_id}/jobs")
+    def list_jobs(
+        project_id: str,
+        status: Literal["queued", "running", "done", "failed", "cancelled"] | None = Query(
+            default=None
+        ),
+        since: datetime | None = Query(default=None),
+        until: datetime | None = Query(default=None),
+        limit: int = Query(default=DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+        cursor: str | None = Query(default=None),
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        pid = _parse_uuid(project_id)
+        decoded = _decode_cursor(cursor)
+        db_url = _require_db()
+        where = ["project_id = %s"]
+        params: list[Any] = [pid]
+        if status:
+            where.append("status = %s")
+            params.append(status)
+        if since:
+            where.append("created_at >= %s")
+            params.append(since)
+        if until:
+            where.append("created_at <= %s")
+            params.append(until)
+        if decoded is not None:
+            where.append("(created_at, id) < (%s, %s)")
+            params.extend([decoded[0], decoded[1]])
+        params.append(limit + 1)
+        sql = f"""
+            SELECT id, project_id, kind, status, attempts, max_attempts,
+              result, error, created_at, updated_at
+            FROM jobs
+            WHERE {' AND '.join(where)}
+            ORDER BY created_at DESC, id DESC
+            LIMIT %s
+        """
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="read")
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+        has_more = len(rows) > limit
+        page = rows[:limit]
+        next_cursor = (
+            _encode_cursor(page[-1]["created_at"], str(page[-1]["id"]))
+            if has_more and page
+            else None
+        )
+        return {"items": [_format_job(r) for r in page], "next_cursor": next_cursor}
+
+    @app.get("/v1/projects/{project_id}/jobs/{job_id}")
+    def get_job(
+        project_id: str,
+        job_id: str,
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        pid = _parse_uuid(project_id)
+        jid = _parse_uuid(job_id)
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="read")
+            cur.execute(
+                """
+                SELECT id, project_id, kind, status, attempts, max_attempts,
+                  result, error, created_at, updated_at
+                FROM jobs
+                WHERE project_id = %s AND id = %s
+                """,
+                (pid, jid),
+            )
+            row = cur.fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "Not found")
+        return _format_job(row)
+
+    @app.post("/v1/projects/{project_id}/jobs/{job_id}/cancel")
+    def cancel_job(
+        project_id: str,
+        job_id: str,
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        pid = _parse_uuid(project_id)
+        jid = _parse_uuid(job_id)
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="write_ops")
+            cur.execute(
+                """
+                UPDATE jobs
+                SET status = 'cancelled', lease_token = NULL,
+                    lease_expires_at = NULL, updated_at = now()
+                WHERE project_id = %s AND id = %s AND status IN ('queued', 'running')
+                RETURNING id, project_id, kind, status, attempts, max_attempts,
+                  result, error, created_at, updated_at
+                """,
+                (pid, jid),
+            )
+            row = cur.fetchone()
+            if row is None:
+                cur.execute("SELECT status FROM jobs WHERE project_id = %s AND id = %s", (pid, jid))
+                existing = cur.fetchone()
+                if existing is None:
+                    raise ApiError(404, "not_found", "Not found")
+                raise ApiError(
+                    409,
+                    "invalid_state",
+                    "Conflict",
+                    "Job cannot be cancelled in its current state.",
+                )
+            cur.execute("DELETE FROM job_inputs WHERE job_id = %s", (jid,))
+            append_audit_event(
+                cur,
+                project_id=pid,
+                actor_id=principal.user_id,
+                action="job.cancelled",
+                target_id=jid,
+            )
+        return _format_job(row)
+
+    @app.post("/v1/projects/{project_id}/jobs/{job_id}/retry")
+    def retry_job(
+        project_id: str,
+        job_id: str,
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        pid = _parse_uuid(project_id)
+        jid = _parse_uuid(job_id)
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="write_ops")
+            # job_inputs has no SELECT grant for csx_api; rely on status/error message only
+            cur.execute(
+                """
+                UPDATE jobs
+                SET status = 'queued', error = NULL, lease_token = NULL,
+                    lease_expires_at = NULL, updated_at = now()
+                WHERE project_id = %s AND id = %s AND status = 'failed'
+                RETURNING id, project_id, kind, status, attempts, max_attempts,
+                  result, error, created_at, updated_at
+                """,
+                (pid, jid),
+            )
+            row = cur.fetchone()
+            if row is None:
+                cur.execute("SELECT status FROM jobs WHERE project_id = %s AND id = %s", (pid, jid))
+                existing = cur.fetchone()
+                if existing is None:
+                    raise ApiError(404, "not_found", "Not found")
+                raise ApiError(409, "invalid_state", "Conflict", "Only failed jobs can be retried.")
+            append_audit_event(
+                cur,
+                project_id=pid,
+                actor_id=principal.user_id,
+                action="job.retried",
+                target_id=jid,
+            )
+        return _format_job(row)
+
+    # --- /v1/projects/{id}/audit ---
+    @app.get("/v1/projects/{project_id}/audit")
+    def list_audit(
+        project_id: str,
+        limit: int = Query(default=DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+        cursor: str | None = Query(default=None),
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        pid = _parse_uuid(project_id)
+        decoded = _decode_cursor(cursor)
+        db_url = _require_db()
+        where = ["project_id = %s"]
+        params: list[Any] = [pid]
+        if decoded is not None:
+            where.append("(created_at, id) < (%s, %s)")
+            params.extend([decoded[0], decoded[1]])
+        params.append(limit + 1)
+        sql = f"""
+            SELECT id, seq, project_id, actor_id, action, target_id,
+              prev_hash, event_hash, created_at
+            FROM audit_events
+            WHERE {' AND '.join(where)}
+            ORDER BY seq DESC
+            LIMIT %s
+        """
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="audit")
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+        has_more = len(rows) > limit
+        page = rows[:limit]
+        next_cursor = (
+            _encode_cursor(page[-1]["created_at"], str(page[-1]["id"]))
+            if has_more and page
+            else None
+        )
+        return {
+            "items": [
+                {
+                    "id": str(r["id"]),
+                    "seq": int(r["seq"]),
+                    "project_id": str(r["project_id"]) if r["project_id"] else None,
+                    "actor_id": str(r["actor_id"]) if r["actor_id"] else None,
+                    "action": r["action"],
+                    "target_id": r["target_id"],
+                    "prev_hash": r["prev_hash"],
+                    "event_hash": r["event_hash"],
+                    "created_at": r["created_at"].isoformat(),
+                }
+                for r in page
+            ],
+            "next_cursor": next_cursor,
+        }
+
+    return app
+
+
+app = create_app()

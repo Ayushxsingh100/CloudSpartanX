@@ -46,10 +46,16 @@ Static Next.js 16 site with a one-click demo at `/` (recorded run plus an in-bro
 cd web && npm ci && npm run build
 ```
 
+## Optional API & Docker platform (`src/cloudspartanx_api/`)
+
+Beyond the CLI, CloudSpartanX provides an optional FastAPI + PostgreSQL 17 service with row level security, API tokens, background check worker, and Docker Compose (`csx-phase6`). See [`docs/API.md`](docs/API.md) and [`docs/decisions/0001-platform-base.md`](docs/decisions/0001-platform-base.md).
+
 ## Documentation
 
 - [`docs/SCOPE.md`](docs/SCOPE.md) — final authority on scope
 - [`docs/SCOPE_STATUS.md`](docs/SCOPE_STATUS.md) — step-by-step completion status
+- [`docs/API.md`](docs/API.md) — FastAPI, PostgreSQL, and Docker Compose guide
+- [`docs/decisions/0001-platform-base.md`](docs/decisions/0001-platform-base.md) — ADR extending beyond `docs/SCOPE.md`
 - [`docs/GITHUB_ACTION.md`](docs/GITHUB_ACTION.md) — copyable PR check workflow
 - [`docs/AWS_SETUP.md`](docs/AWS_SETUP.md) — minimal read-only IAM policy and `--aws` usage (not yet run against real AWS)
 - [`docs/TRIAL.md`](docs/TRIAL.md) — public repository trial results
