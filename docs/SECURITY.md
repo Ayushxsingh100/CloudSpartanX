@@ -7,7 +7,9 @@
 - **No secrets stored:** Lambda `Environment` variables are dropped immediately on read. Account IDs are stored as HMAC-SHA256 keyed hash + last 4 digits. API tokens are stored as SHA-256 hashes (max 90 days) and never placed in `localStorage`.
 - **Database isolation:** PostgreSQL Row Level Security enforces project membership and role rules with `SET LOCAL app.user_id`. `audit_events` and `finding_events` are append-only.
 - **Guard policy allowlist:** Custom YAML loader rejects aliases and duplicate keys; forbids `actions`, `mode`, `vars`, `query`, `value_from`, and backtracking regexes. `tools/guard/runner.py` disables `BaseClient._make_api_call` before policy load.
-- **Webhook SSRF defense:** HTTPS only; refuses private, loopback, link-local, multicast, reserved, and cloud metadata IPs (`169.254.169.254`).
+- **Approvals:** an approval counts for one exact version and needs a Pass from the server. A database trigger checks the same rules again. `approval verify` answers no on every error.
+- **Drift:** only listed fields are read from a state file, and findings hold no values.
+- **Webhook SSRF defense:** off by default. HTTPS only; connects to the checked address, follows no redirects, and refuses private, loopback, link-local, multicast, reserved, and cloud metadata IPs (`169.254.169.254`).
 - **CSV injection defense:** `web/lib/platformData.ts` prefixes `=`, `+`, `-`, `@` with `'`.
 
 ## Not yet verified / Out of scope

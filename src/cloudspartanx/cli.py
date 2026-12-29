@@ -1013,6 +1013,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_mcp.set_defaults(func=_cmd_mcp)
 
+    from cloudspartanx.approval_cli import add_commands
+
+    add_commands(sub)
+
     return parser
 
 

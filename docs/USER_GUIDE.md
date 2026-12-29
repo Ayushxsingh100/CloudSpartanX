@@ -63,6 +63,18 @@ You can ask for more servers, another server type, a larger main disk or one mor
 
 A higher limit than 5 new servers or 500 GB needs `CSX_MAX_NEW_SERVERS` or `CSX_MAX_STORAGE_GB`. Other server types need `CSX_ALLOWED_SERVER_TYPES`.
 
+## Find changes made outside Terraform
+
+```powershell
+cloudspartanx drift --snapshot snap.json --state terraform.tfstate
+
+# Keep the drift as findings and upload it
+cloudspartanx drift --snapshot snap.json --state terraform.tfstate --save snap-drift.json
+cloudspartanx upload --project <project> --snapshot snap-drift.json
+```
+
+It changes nothing, neither in AWS nor in the state file. A read that failed gives "unknown" and never "gone". For approvals, see `docs/API.md`.
+
 ## Ask questions
 
 ```powershell

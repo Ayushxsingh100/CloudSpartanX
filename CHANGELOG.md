@@ -4,6 +4,8 @@ All notable changes are recorded here. No `1.0` tag or release has been publishe
 
 ## Unreleased
 
+- **Approvals, drift and messages (Phase 12, 29 December 2026):** approvals for one exact version of a change, in the database (migration `0005`), the API and `cloudspartanx approval`; a merged fix is Trusted only after a later complete scan; `cloudspartanx drift` compares the Terraform state with a snapshot; `cloudspartanx upload`; signed webhook messages from a separate process that is off by default. Nothing is applied to AWS.
+
 - **Change command, cost, assistant and MCP server (Phase 10, 29 December 2026):** the check can now judge more servers, another server type, a larger root disk and a new encrypted disk; `cloudspartanx change` turns a sentence into a checked Terraform change and, with `--github`, into a pull request; monthly cost from the public AWS price list in the report and the pull request comment; `cloudspartanx cost`, `ask` and `mcp`; one switch for all AI models (`CSX_AI_ENABLED`); no real model run.
 
 - **Guard rules in plain English (Phase 9, 29 December 2026):** a sentence becomes a proven rule, a question or a reason why a scan cannot check it; 13 rule types; rules about named resources; an optional AI reader that may only choose a rule type (tested with recorded replies, no real model run); compare rules and try them on old snapshots; saved rules in the API with switching on and off by hash (migration `0004`); rules that are on run on every uploaded snapshot and make findings; `scan --guard-rules` puts broken rules into the existing alert.

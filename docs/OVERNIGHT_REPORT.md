@@ -5,12 +5,12 @@ The first version of this report said DONE for parts that were not finished. Thi
 
 | Phase | Real state | Works now | Still to build |
 | --- | --- | --- | --- |
-| 7 Inventory, findings, risk | Works on simulated AWS | Snapshot with findings, comparison, states, risk score, database, API | An upload command, a run on real AWS |
+| 7 Inventory, findings, risk | Works on simulated AWS | Snapshot with findings, comparison, states, risk score, database, API, upload command | A run on real AWS |
 | 8 Dependency map | Works on simulated AWS | Map and impact for networks, servers, databases, functions | Roles behind servers, load balancers, links from the Terraform code |
 | 9 Guard rules | Works on simulated AWS | Rules in plain English, 13 rule types, questions, saving and switching in the API, alerts, comparison and replay | A run with a real AI model, a page on the website, the example export for Phase 11 |
 | 10 Change agent, cost | Works on Terraform code | `change`, `cost`, `ask` and `mcp` commands, capacity rules in the check, prices of `us-east-1` | A run with a real AI model, more regions, servers in modules |
 | 11 Own small model | Preparation only | Data set maker, scorer | Better test questions, training |
-| 12 Approval and drift | Building blocks only | Approval rules, folder hash, drift comparison, address check for webhooks | Database, API, commands, sending |
+| 12 Approval and drift | Works locally, nothing is applied | Approvals in database, API and commands, check before use, Trusted after a later scan, drift, signed messages | Pages on the website, a run on real AWS |
 | 13 Website | Preview only | Eight pages with example data | Pages that read the API |
 | 14 Release | Preparation only | Check of the building blocks, documents | A check of the whole product, backup test, release |
 

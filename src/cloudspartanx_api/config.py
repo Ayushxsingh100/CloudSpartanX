@@ -28,6 +28,14 @@ RATE_LIMIT_PER_TOKEN: Final = 120
 RATE_LIMIT_PER_IP: Final = 60
 
 
+def approval_days() -> int:
+    """How long an approval counts (``CSX_APPROVAL_DAYS``, 1 to 30, normally 7)."""
+    raw = os.environ.get("CSX_APPROVAL_DAYS", "").strip() or "7"
+    if not raw.isdigit() or not 1 <= int(raw) <= 30:
+        raise ValueError("CSX_APPROVAL_DAYS must be a number from 1 to 30")
+    return int(raw)
+
+
 @dataclass(frozen=True)
 class Settings:
     database_url: str
@@ -40,6 +48,7 @@ class Settings:
     def from_env(cls) -> Settings:
         db_url = os.environ.get("CSX_DATABASE_URL", "").strip()
         raw_origins = os.environ.get("CSX_CORS_ORIGINS", "").strip()
+        approval_days()  # a wrong setting stops the start, not the first approval
         origins = tuple(o.strip() for o in raw_origins.split(",") if o.strip() and o.strip() != "*")
         jwks_url = os.environ.get("CSX_SUPABASE_JWKS_URL", "").strip()
         if jwks_url and not jwks_url.lower().startswith("https://"):
