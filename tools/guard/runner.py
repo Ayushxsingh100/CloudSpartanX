@@ -56,6 +56,10 @@ def run_policy(payload: dict[str, Any]) -> dict[str, Any]:
             return {"status": "not_checked", "hits": [], "error": f"schema invalid: {errors[0]}"}
         config = Config.empty(region="us-east-1", account_id="000000000000")
         loaded = list(PolicyCollection.from_data(data, config))[0]
+        # Custodian crashes without these fields. They never decide a result here.
+        for res in resources:
+            res.setdefault("OwnerId", "000000000000")
+            res.setdefault("BlockDeviceMappings", [])
         hits = loaded.resource_manager.filter_resources(resources)
         return {"status": "ok", "hits": hits, "error": ""}
     except Exception as exc:

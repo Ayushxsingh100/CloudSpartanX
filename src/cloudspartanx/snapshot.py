@@ -13,11 +13,168 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
-from cloudspartanx.identity import GLOBAL_SERVICES, AccountRef, build_resource_key
+from cloudspartanx.identity import (
+    GLOBAL_SERVICES,
+    AccountRef,
+    build_resource_key,
+    mask_account_numbers,
+)
 
 SNAPSHOT_SCHEMA: Final = "cloudspartanx-snapshot-1"
 COVERAGE_STATES: Final[frozenset[str]] = frozenset({"complete", "partial", "failed", "not_asked"})
 DEFAULT_FRESHNESS_HOURS: Final = 24
+
+
+MAX_FUTURE_MINUTES: Final = 10
+
+# The only resource types, reads and attributes a snapshot may hold.
+SNAPSHOT_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
+    ("ec2", "vpc"): ("ec2:vpcs", frozenset({"cidr_block", "is_default"})),
+    ("ec2", "subnet"): (
+        "ec2:subnets",
+        frozenset({"vpc_id", "cidr_block", "availability_zone", "map_public_ip_on_launch"}),
+    ),
+    ("ec2", "route_table"): (
+        "ec2:route_tables",
+        frozenset({"vpc_id", "subnet_ids", "gateway_ids", "is_main"}),
+    ),
+    ("ec2", "internet_gateway"): ("ec2:internet_gateways", frozenset({"vpc_ids"})),
+    ("ec2", "instance"): (
+        "ec2:instances",
+        frozenset(
+            {
+                "instance_type",
+                "state",
+                "launch_time",
+                "vpc_id",
+                "subnet_id",
+                "security_group_ids",
+                "instance_profile",
+            }
+        ),
+    ),
+    ("ec2", "security_group"): ("ec2:security_groups", frozenset({"vpc_id"})),
+    ("ec2", "security_group_rule"): (
+        "ec2:security_group_rules",
+        frozenset(
+            {
+                "group_id",
+                "is_egress",
+                "ip_protocol",
+                "from_port",
+                "to_port",
+                "cidr_ipv4",
+                "cidr_ipv6",
+                "referenced_group_id",
+                "prefix_list_id",
+            }
+        ),
+    ),
+    ("ec2", "volume"): (
+        "ec2:volumes",
+        frozenset({"size", "volume_type", "encrypted", "state", "attached_instance_ids"}),
+    ),
+    ("rds", "db_instance"): (
+        "rds:db_instances",
+        frozenset(
+            {
+                "engine",
+                "publicly_accessible",
+                "storage_encrypted",
+                "backup_retention_period",
+                "deletion_protection",
+                "security_group_ids",
+                "db_subnet_group",
+            }
+        ),
+    ),
+    ("rds", "db_subnet_group"): ("rds:db_subnet_groups", frozenset({"vpc_id", "subnet_ids"})),
+    ("lambda", "function"): (
+        "lambda:functions",
+        frozenset(
+            {
+                "runtime",
+                "url_auth_type",
+                "public_policy",
+                "iam_role",
+                "subnet_ids",
+                "security_group_ids",
+            }
+        ),
+    ),
+    ("kms", "key"): (
+        "kms:keys",
+        frozenset({"key_manager", "key_spec", "key_state", "rotation_enabled"}),
+    ),
+    ("cloudtrail", "trail"): (
+        "cloudtrail:trails",
+        frozenset({"is_multi_region_trail", "is_logging"}),
+    ),
+    ("s3", "bucket"): (
+        "s3:buckets",
+        frozenset({"public_access_blocked", "default_encryption", "access_logging"}),
+    ),
+}
+_RECORD_FIELDS: Final[frozenset[str]] = frozenset(
+    {"key", "service", "resource_type", "aws_id", "region", "name", "read", "attributes"}
+)
+
+
+def check_resource_record(rec: Any, *, account_hash: str, region: str) -> str | None:
+    """Return why an uploaded resource record is refused, or None when it is fine.
+
+    Values are never repeated in the message, because a refused value may be a secret.
+    """
+    if not isinstance(rec, dict) or set(rec) != _RECORD_FIELDS:
+        return "a resource record has missing or unknown fields"
+    shape = SNAPSHOT_SHAPE.get((str(rec["service"]), str(rec["resource_type"])))
+    if shape is None:
+        return "a resource record has an unknown service or type"
+    read_name, allowed = shape
+    if rec["read"] != read_name:
+        return "a resource record names the wrong read"
+    for name, limit in (("aws_id", 300), ("region", 64), ("name", 300)):
+        if not isinstance(rec[name], str) or len(rec[name]) > limit:
+            return f"a resource record has an invalid {name}"
+    attrs = rec["attributes"]
+    if not isinstance(attrs, dict) or not set(attrs) <= allowed:
+        return f"a {rec['service']}:{rec['resource_type']} record has attributes that are refused"
+    for value in attrs.values():
+        parts = value if isinstance(value, list) else [value]
+        if len(parts) > 1000:
+            return "a resource record has a list that is too long"
+        for part in parts:
+            if part is not None and not isinstance(part, str | int | float | bool):
+                return "a resource record has a nested value"
+            if isinstance(part, str) and len(part) > 300:
+                return "a resource record has a value that is too long"
+    expected = build_resource_key(
+        account_hash=account_hash,
+        region=region,
+        service=rec["service"],
+        resource_type=rec["resource_type"],
+        aws_id=rec["aws_id"],
+    )
+    if rec["key"] != expected:
+        return "a resource key does not fit the account and region of the snapshot"
+    return None
+
+
+def _last_part(arn: Any) -> str | None:
+    """Name at the end of an ARN. The account number in the ARN is never kept."""
+    text = str(arn or "")
+    return text.rsplit("/", 1)[-1].rsplit(":", 1)[-1] or None
+
+
+def _iso(value: Any) -> str | None:
+    if isinstance(value, datetime):
+        value = value if value.tzinfo else value.replace(tzinfo=UTC)
+        return value.astimezone(UTC).isoformat()
+    return str(value) if value else None
+
+
+def _strings(values: Any) -> list[str]:
+    return sorted({str(v) for v in values if v})
 
 
 def _tag_name(tags: Any) -> str:
@@ -164,7 +321,18 @@ def build_snapshot(
                 resource_type="route_table",
                 aws_id=rt.get("RouteTableId"),
                 name=_tag_name(rt.get("Tags")),
-                attributes={"vpc_id": rt.get("VpcId")},
+                attributes={
+                    "vpc_id": rt.get("VpcId"),
+                    "subnet_ids": _strings(
+                        a.get("SubnetId") for a in (rt.get("Associations") or [])
+                    ),
+                    "gateway_ids": _strings(
+                        r.get("GatewayId")
+                        for r in (rt.get("Routes") or [])
+                        if str(r.get("GatewayId") or "").startswith("igw-")
+                    ),
+                    "is_main": any(a.get("Main") for a in (rt.get("Associations") or [])),
+                },
                 read_name="ec2:route_tables",
             )
         )
@@ -202,6 +370,10 @@ def build_snapshot(
                 attributes={
                     "instance_type": inst.get("InstanceType"),
                     "state": (inst.get("State") or {}).get("Name"),
+                    "launch_time": _iso(inst.get("LaunchTime")),
+                    "instance_profile": _last_part(
+                        (inst.get("IamInstanceProfile") or {}).get("Arn")
+                    ),
                     "vpc_id": inst.get("VpcId"),
                     "subnet_id": inst.get("SubnetId"),
                     "security_group_ids": sorted(
@@ -246,6 +418,7 @@ def build_snapshot(
                     "cidr_ipv4": rule.get("CidrIpv4"),
                     "cidr_ipv6": rule.get("CidrIpv6"),
                     "referenced_group_id": (rule.get("ReferencedGroupInfo") or {}).get("GroupId"),
+                    "prefix_list_id": rule.get("PrefixListId"),
                 },
                 read_name="ec2:security_group_rules",
             )
@@ -266,6 +439,7 @@ def build_snapshot(
                     "storage_encrypted": db.get("StorageEncrypted"),
                     "backup_retention_period": db.get("BackupRetentionPeriod"),
                     "deletion_protection": db.get("DeletionProtection"),
+                    "db_subnet_group": (db.get("DBSubnetGroup") or {}).get("DBSubnetGroupName"),
                     "security_group_ids": sorted(
                         str(sg.get("VpcSecurityGroupId"))
                         for sg in (db.get("VpcSecurityGroups") or [])
@@ -273,6 +447,25 @@ def build_snapshot(
                     ),
                 },
                 read_name="rds:db_instances",
+            )
+        )
+
+    for grp in getattr(inventory, "db_subnet_groups", ()):
+        resources.append(
+            _resource_record(
+                account_ref=account_ref,
+                region=region,
+                service="rds",
+                resource_type="db_subnet_group",
+                aws_id=grp.get("DBSubnetGroupName"),
+                name=str(grp.get("DBSubnetGroupName") or ""),
+                attributes={
+                    "vpc_id": grp.get("VpcId"),
+                    "subnet_ids": _strings(
+                        s.get("SubnetIdentifier") for s in (grp.get("Subnets") or [])
+                    ),
+                },
+                read_name="rds:db_subnet_groups",
             )
         )
 
@@ -290,6 +483,9 @@ def build_snapshot(
                     "volume_type": vol.get("VolumeType"),
                     "encrypted": vol.get("Encrypted"),
                     "state": vol.get("State"),
+                    "attached_instance_ids": _strings(
+                        a.get("InstanceId") for a in (vol.get("Attachments") or [])
+                    ),
                 },
                 read_name="ec2:volumes",
             )
@@ -309,6 +505,9 @@ def build_snapshot(
                     "runtime": fn.get("Runtime"),
                     "url_auth_type": fn.get("UrlAuthType"),
                     "public_policy": fn.get("PublicPolicy"),
+                    "iam_role": fn.get("RoleName"),
+                    "subnet_ids": _strings(fn.get("SubnetIds") or []),
+                    "security_group_ids": _strings(fn.get("SecurityGroupIds") or []),
                 },
                 read_name="lambda:functions",
             )
@@ -375,6 +574,82 @@ def build_snapshot(
     }
 
 
+def observed_findings(scan: Any, *, account_ref: AccountRef, region: str) -> list[dict[str, Any]]:
+    """Turn the findings of a scan into the ``findings`` list that the API accepts."""
+    out: list[dict[str, Any]] = []
+
+    def _add(service: str, rtype: str, aws_id: str, rule: str, cause: str, **more: Any) -> None:
+        key = build_resource_key(
+            account_hash=account_ref.account_hash,
+            region=region,
+            service=service,
+            resource_type=rtype,
+            aws_id=aws_id,
+        )
+        if key is not None:
+            out.append({"resource_key": key, "rule": rule, "cause": cause, **more})
+
+    extended_types = {f.finding_type for f in scan.extended_findings}
+    sg_rules = {str(r.get("SecurityGroupRuleId")): r for r in scan.inventory.security_group_rules}
+    for f in scan.findings:
+        if f.finding_type == "SSH_OPEN_TO_INTERNET":
+            rule = sg_rules.get(f.rule_id, {})
+            _add(
+                "ec2",
+                "security_group_rule",
+                f.rule_id,
+                f.finding_type,
+                f"source={rule.get('CidrIpv4') or rule.get('CidrIpv6') or 'internet'}",
+                severity=f.severity,
+                required_reads=["ec2:security_group_rules"],
+                internet_reachable=True,
+                reaches_db=True if f.can_reach_db else None,
+                sensitive_data=None,
+            )
+        elif f.finding_type == "S3_PUBLIC_ACCESS_NOT_BLOCKED":
+            _add(
+                "s3",
+                "bucket",
+                f.rule_id,
+                f.finding_type,
+                "public_access_block=incomplete",
+                severity=f.severity,
+                required_reads=["s3:buckets", "s3:public_access"],
+                internet_reachable=None,
+                reaches_db=False,
+                sensitive_data=None,
+            )
+        elif f.finding_type == "IAM_FULL_ADMIN":
+            _add(
+                "iam",
+                "policy",
+                mask_account_numbers(f.rule_id),
+                f.finding_type,
+                "full_admin=true",
+                severity=f.severity,
+                required_reads=["iam:policies"],
+                internet_reachable=None,
+                reaches_db=None,
+                sensitive_data=None,
+            )
+        elif f.finding_type not in extended_types:
+            raise ValueError(f"no snapshot form for finding type {f.finding_type}")
+    for f in scan.extended_findings:
+        _add(
+            f.service,
+            f.resource_type,
+            f.aws_id,
+            f.finding_type,
+            f.cause,
+            severity=f.severity,
+            required_reads=list(f.required_reads),
+            internet_reachable=f.internet_reachable,
+            reaches_db=f.reaches_db,
+            sensitive_data=f.sensitive_data,
+        )
+    return out
+
+
 def write_snapshot(snapshot: dict[str, Any], path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(snapshot, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -401,10 +676,14 @@ def snapshot_freshness(
     states = set(coverage.values())
     if states & {"partial", "failed"}:
         return "partial"
-    if states - {"complete", "not_asked"}:
+    if states - {"complete", "not_asked"} or "complete" not in states:
         return "unknown"
+    if "not_asked" in states:
+        return "partial"
     captured = _parse_iso(snapshot.get("captured_at"))
     if captured is None:
+        return "unknown"
+    if captured - now.astimezone(UTC) > timedelta(minutes=MAX_FUTURE_MINUTES):
         return "unknown"
     if now.astimezone(UTC) - captured > timedelta(hours=max_age_hours):
         return "stale"

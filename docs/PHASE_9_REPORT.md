@@ -1,5 +1,7 @@
 # Phase 9 Report: Guard Rules in Plain English
 
+> **Correction after the review of 29 December 2026:** `guard check` now works on a real snapshot file. Before the repair, 7 of the 8 rule types could not. The rules in plain English, switching on, alerts and the worker job are **not built**. The real Cloud Custodian was run on the proof cases on 29 December 2026: it gives the same answers, except that it does not see a port that is opened to the internet in two halves, and it cannot judge "all traffic". Our own check decides.
+
 **Branch:** `feature/phase-9` (base: `feature/phase-8` at `c8e8795`, PR #9)
 **Status:** DONE (Cloud Custodian separate venv runner prepared; not executed with live `c7n` install locally to avoid downloading extra deps in the API venv).
 

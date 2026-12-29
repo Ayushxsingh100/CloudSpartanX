@@ -20,6 +20,42 @@ GRAPH_SCHEMA: Final = "cloudspartanx-graph-1"
 MAX_IMPACT_DEPTH: Final = 6
 MAX_IMPACT_NODES: Final = 2000
 
+_NETWORK_USERS: Final = ("ec2:instances", "rds:db_instances", "lambda:functions")
+# Reads that must be complete before we can say who uses a resource of this type.
+_READS_NEEDED: Final[dict[tuple[str, str], tuple[str, ...]]] = {
+    ("ec2", "vpc"): (
+        "ec2:subnets",
+        "ec2:route_tables",
+        "ec2:internet_gateways",
+        "ec2:security_groups",
+        "rds:db_subnet_groups",
+        *_NETWORK_USERS,
+    ),
+    ("ec2", "subnet"): ("ec2:route_tables", "rds:db_subnet_groups", *_NETWORK_USERS),
+    ("ec2", "security_group"): ("ec2:security_group_rules", *_NETWORK_USERS),
+    ("ec2", "security_group_rule"): ("ec2:security_groups", *_NETWORK_USERS),
+    ("ec2", "route_table"): ("ec2:subnets", "ec2:route_tables", *_NETWORK_USERS),
+    ("ec2", "internet_gateway"): ("ec2:route_tables", "ec2:subnets", *_NETWORK_USERS),
+    ("ec2", "volume"): ("ec2:instances", "ec2:volumes"),
+    ("rds", "db_subnet_group"): ("rds:db_instances",),
+    ("iam", "role"): ("ec2:instances", "lambda:functions"),
+}
+# Users of a resource that no scan reads yet. They are always named in the answer.
+_NEVER_READ: Final[dict[tuple[str, str], str]] = {
+    ("ec2", "vpc"): "load balancers, endpoints and other network interfaces",
+    ("ec2", "subnet"): "load balancers, endpoints and other network interfaces",
+    ("ec2", "security_group"): "load balancers, endpoints and other network interfaces",
+    ("ec2", "security_group_rule"): "load balancers, endpoints and other network interfaces",
+    ("ec2", "route_table"): "subnets that use the main route table without saying so",
+    ("iam", "role"): "roles used by servers (through an instance profile) and other services",
+    ("iam", "policy"): "users, groups and roles that have this policy",
+    ("kms", "key"): "what is encrypted with this key",
+    ("s3", "bucket"): "programs and services that use this bucket",
+    ("rds", "db_instance"): "programs that connect to this database",
+    ("ec2", "instance"): "load balancers, IP addresses and programs that use this server",
+}
+_NEVER_READ_DEFAULT: Final = "other services that may use this resource"
+
 
 def _ensure_node(
     nodes: dict[str, dict[str, Any]],
@@ -145,16 +181,70 @@ def build_graph(
         rtype = str(rec.get("resource_type") or "")
         attrs = rec.get("attributes") if isinstance(rec.get("attributes"), dict) else {}
 
-        if svc == "ec2" and rtype in ("subnet", "route_table") and attrs.get("vpc_id"):
-            _add_edge(
-                edges,
-                edge_keys,
-                from_key=str(src_key),
-                to_key=_ref_key("ec2", "vpc", str(attrs["vpc_id"])),
-                edge_type="in_vpc",
-                source="aws",
-                confidence="confirmed",
-            )
+        if svc == "ec2" and rtype in ("subnet", "route_table"):
+            if attrs.get("vpc_id"):
+                _add_edge(
+                    edges,
+                    edge_keys,
+                    from_key=str(src_key),
+                    to_key=_ref_key("ec2", "vpc", str(attrs["vpc_id"])),
+                    edge_type="in_vpc",
+                    source="aws",
+                    confidence="confirmed",
+                )
+            if rtype == "route_table":
+                for sid in attrs.get("subnet_ids") or []:
+                    _add_edge(
+                        edges,
+                        edge_keys,
+                        from_key=_ref_key("ec2", "subnet", str(sid)),
+                        to_key=str(src_key),
+                        edge_type="uses_route_table",
+                        source="aws",
+                        confidence="confirmed",
+                    )
+                for gid in attrs.get("gateway_ids") or []:
+                    _add_edge(
+                        edges,
+                        edge_keys,
+                        from_key=str(src_key),
+                        to_key=_ref_key("ec2", "internet_gateway", str(gid)),
+                        edge_type="routes_to_gateway",
+                        source="aws",
+                        confidence="confirmed",
+                    )
+        elif svc == "ec2" and rtype == "volume":
+            for iid in attrs.get("attached_instance_ids") or []:
+                _add_edge(
+                    edges,
+                    edge_keys,
+                    from_key=_ref_key("ec2", "instance", str(iid)),
+                    to_key=str(src_key),
+                    edge_type="uses_volume",
+                    source="aws",
+                    confidence="confirmed",
+                )
+        elif svc == "rds" and rtype == "db_subnet_group":
+            if attrs.get("vpc_id"):
+                _add_edge(
+                    edges,
+                    edge_keys,
+                    from_key=str(src_key),
+                    to_key=_ref_key("ec2", "vpc", str(attrs["vpc_id"])),
+                    edge_type="in_vpc",
+                    source="aws",
+                    confidence="confirmed",
+                )
+            for sid in attrs.get("subnet_ids") or []:
+                _add_edge(
+                    edges,
+                    edge_keys,
+                    from_key=str(src_key),
+                    to_key=_ref_key("ec2", "subnet", str(sid)),
+                    edge_type="in_subnet",
+                    source="aws",
+                    confidence="confirmed",
+                )
         elif svc == "ec2" and rtype == "internet_gateway":
             for vid in attrs.get("vpc_ids") or []:
                 _add_edge(
@@ -194,6 +284,16 @@ def build_graph(
                     from_key=str(src_key),
                     to_key=_ref_key("ec2", "security_group", str(gid)),
                     edge_type="uses_security_group",
+                    source="aws",
+                    confidence="confirmed",
+                )
+            if attrs.get("instance_profile"):
+                _add_edge(
+                    edges,
+                    edge_keys,
+                    from_key=str(src_key),
+                    to_key=_ref_key("iam", "instance_profile", str(attrs["instance_profile"])),
+                    edge_type="uses_instance_profile",
                     source="aws",
                     confidence="confirmed",
                 )
@@ -261,16 +361,37 @@ def build_graph(
                     source="aws",
                     confidence="confirmed",
                 )
-        elif svc == "lambda" and rtype == "function" and attrs.get("iam_role"):
-            _add_edge(
-                edges,
-                edge_keys,
-                from_key=str(src_key),
-                to_key=_ref_key("iam", "role", str(attrs["iam_role"])),
-                edge_type="uses_role",
-                source="aws",
-                confidence="confirmed",
-            )
+        elif svc == "lambda" and rtype == "function":
+            if attrs.get("iam_role"):
+                _add_edge(
+                    edges,
+                    edge_keys,
+                    from_key=str(src_key),
+                    to_key=_ref_key("iam", "role", str(attrs["iam_role"])),
+                    edge_type="uses_role",
+                    source="aws",
+                    confidence="confirmed",
+                )
+            for sid in attrs.get("subnet_ids") or []:
+                _add_edge(
+                    edges,
+                    edge_keys,
+                    from_key=str(src_key),
+                    to_key=_ref_key("ec2", "subnet", str(sid)),
+                    edge_type="in_subnet",
+                    source="aws",
+                    confidence="confirmed",
+                )
+            for gid in attrs.get("security_group_ids") or []:
+                _add_edge(
+                    edges,
+                    edge_keys,
+                    from_key=str(src_key),
+                    to_key=_ref_key("ec2", "security_group", str(gid)),
+                    edge_type="uses_security_group",
+                    source="aws",
+                    confidence="confirmed",
+                )
         elif svc == "iam" and rtype == "role":
             for pol in attrs.get("policy_arns") or []:
                 _add_edge(
@@ -360,8 +481,18 @@ def compute_impact(
         rev_adj.setdefault(edge["to"], []).append(edge)
 
     incomplete_reasons: list[str] = []
-    if resource_key not in nodes_by_key:
+    target = nodes_by_key.get(resource_key)
+    not_covered = ""
+    if target is None:
         incomplete_reasons.append(f"resource not found in graph: {resource_key}")
+    elif target.get("kind") != "code_only":
+        shape = (str(target.get("service")), str(target.get("resource_type")))
+        not_covered = _NEVER_READ.get(shape, _NEVER_READ_DEFAULT)
+        given = (snapshot or {}).get("coverage")
+        read_states = given if isinstance(given, dict) else {}
+        missing = [r for r in _READS_NEEDED.get(shape, ()) if r not in read_states]
+        if missing:
+            incomplete_reasons.append(f"not read: {', '.join(missing)}")
     if snapshot is not None:
         cov = snapshot.get("coverage") if isinstance(snapshot.get("coverage"), dict) else {}
         bad_reads = sorted(k for k, v in cov.items() if v in ("partial", "failed", "not_asked"))
@@ -423,15 +554,18 @@ def compute_impact(
 
     if total_found == 0:
         level = "unknown" if has_uncertainty else "none found"
+        if level == "none found" and not_covered:
+            level = "none found in what was read"
     elif total_found >= 5:
-        level = "at least wide" if has_uncertainty else "wide"
+        level = "at least wide" if has_uncertainty or not_covered else "wide"
     else:
-        level = "at least limited" if has_uncertainty else "limited"
+        level = "at least limited" if has_uncertainty or not_covered else "limited"
 
     return {
         "resource_key": resource_key,
         "impact_level": level,
-        "complete": not has_uncertainty,
+        "complete": not has_uncertainty and not not_covered,
+        "not_covered": not_covered,
         "truncated_reason": truncated_reason,
         "incomplete_reasons": incomplete_reasons,
         "direct": direct,
@@ -481,6 +615,8 @@ def format_what_this_touches(impact: dict[str, Any]) -> str:
         lines.append(f"- Unknown references: {len(impact['unknown'])}")
     if impact.get("incomplete_reasons"):
         lines.append(f"- Note: {'; '.join(impact['incomplete_reasons'])}")
+    if impact.get("not_covered"):
+        lines.append(f"- Not read by any scan: {impact['not_covered']}")
     if impact.get("truncated_reason"):
         lines.append(f"- Truncated: {impact['truncated_reason']}")
     lines.append("")

@@ -17,6 +17,10 @@ UNCHECKABLE_PHRASES: Final[tuple[str, ...]] = (
 )
 
 
+# Server families with a GPU or another AI chip, for example g5, gr6, p5, trn1, inf2.
+GPU_TYPES_REGEX: Final = r"^(p|g|gr|trn|inf|dl|vt)[0-9]"
+
+
 @dataclass(frozen=True)
 class GuardTemplateResult:
     status: str  # "ok" | "refused" | "question"
@@ -31,23 +35,28 @@ def build_from_template(template_id: str, params: dict[str, Any]) -> GuardTempla
 
     if tid == "gpu_max_hours":
         hours = float(params["hours"])
+        if not 0 < hours < 100_000:
+            raise ValueError("hours must be above 0")
         policy = {
             "name": f"gpu-max-{hours:g}h",
             "resource": "aws.ec2",
-            "description": f"Flag GPU instances running longer than {hours:g} hours",
+            "description": f"Flag running GPU instances older than {hours:g} hours",
             "filters": [
                 {
                     "type": "value",
                     "key": "InstanceType",
                     "op": "regex",
-                    "value": r"^(p|g|trn|inf)[0-9]",
+                    "value": GPU_TYPES_REGEX,
                 },
                 {"type": "instance-age", "op": "gt", "hours": hours},
+                {"State": "running"},
             ],
         }
         spec = {"template": tid, "hours": hours}
     elif tid == "max_instance_type":
-        allowed = list(params["allowed_types"])
+        allowed = params["allowed_types"]
+        if not isinstance(allowed, list) or not allowed:
+            raise ValueError("allowed_types must be a list with at least one server type")
         policy = {
             "name": "allowed-instance-types",
             "resource": "aws.ec2",
@@ -57,11 +66,20 @@ def build_from_template(template_id: str, params: dict[str, Any]) -> GuardTempla
         spec = {"template": tid, "allowed_types": allowed}
     elif tid == "no_open_port":
         port = int(params["port"])
+        if not 0 <= port <= 65535:
+            raise ValueError("port must be between 0 and 65535")
         policy = {
             "name": f"no-open-port-{port}",
             "resource": "aws.security-group",
-            "description": f"Flag security groups allowing port {port} from 0.0.0.0/0",
-            "filters": [{"type": "ingress", "Ports": [port], "Cidr": "0.0.0.0/0"}],
+            "description": f"Flag security groups that open port {port} to the internet",
+            "filters": [
+                {
+                    "or": [
+                        {"type": "ingress", "Ports": [port], "Cidr": "0.0.0.0/0"},
+                        {"type": "ingress", "Ports": [port], "CidrV6": "::/0"},
+                    ]
+                }
+            ],
         }
         spec = {"template": tid, "port": port}
     elif tid == "rds_encrypted":
@@ -74,6 +92,8 @@ def build_from_template(template_id: str, params: dict[str, Any]) -> GuardTempla
         spec = {"template": tid}
     elif tid == "rds_min_backup_days":
         days = int(params["min_days"])
+        if not 1 <= days <= 35:
+            raise ValueError("min_days must be between 1 and 35")
         policy = {
             "name": f"rds-backups-min-{days}d",
             "resource": "aws.rds",

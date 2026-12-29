@@ -135,6 +135,29 @@ def _decode_cursor(cursor: str | None) -> tuple[datetime, str] | None:
         raise ApiError(400, "invalid_cursor", "Invalid pagination cursor") from exc
 
 
+# A suppression that has ended counts as reopened, also before the next upload.
+_FINDING_STATE_SQL = """CASE WHEN f.state = 'suppressed' AND NOT EXISTS (
+                     SELECT 1 FROM suppressions s
+                     WHERE s.finding_id = f.id AND s.ended_at IS NULL AND s.expires_at > now()
+                   ) THEN 'reopened' ELSE f.state END"""
+
+
+def _encode_finding_cursor(score: int, seen: datetime, item_id: str) -> str:
+    raw = json.dumps([int(score), seen.isoformat(), item_id], separators=(",", ":"))
+    return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def _decode_finding_cursor(cursor: str | None) -> tuple[int, datetime, str] | None:
+    if not cursor:
+        return None
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        score, seen, item_id = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
+        return int(score), datetime.fromisoformat(seen), str(uuid.UUID(item_id))
+    except Exception as exc:
+        raise ApiError(400, "invalid_cursor", "Invalid pagination cursor") from exc
+
+
 def _encode_seq(seq: int) -> str:
     return base64.urlsafe_b64encode(str(seq).encode("ascii")).decode("ascii").rstrip("=")
 
@@ -1431,9 +1454,14 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             FindingRecord,
             Suppression,
             apply_scan_to_findings,
+            finding_fingerprint,
         )
         from cloudspartanx.risk import compute_risk_score
-        from cloudspartanx.snapshot import snapshot_freshness
+        from cloudspartanx.snapshot import (
+            MAX_FUTURE_MINUTES,
+            check_resource_record,
+            snapshot_freshness,
+        )
 
         pid = _parse_uuid(project_id)
         try:
@@ -1445,8 +1473,24 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             raise ApiError(400, "invalid_timestamp", "Invalid captured_at timestamp") from exc
 
         now = datetime.now(UTC)
-        cov_values = set(body.coverage.values())
-        is_complete = bool(body.coverage) and not (cov_values & {"partial", "failed"})
+        if captured_at > now + timedelta(minutes=MAX_FUTURE_MINUTES):
+            raise ApiError(400, "invalid_timestamp", "captured_at is in the future")
+        for raw in body.resources:
+            problem = check_resource_record(raw, account_hash=body.account_hash, region=body.region)
+            if problem:
+                raise ApiError(400, "invalid_resource", "Resource refused", problem)
+        own_prefixes = (
+            f"aws:{body.account_hash.lower()}:{body.region.lower()}:",
+            f"aws:{body.account_hash.lower()}:global:",
+        )
+        if not all(f.resource_key.startswith(own_prefixes) for f in body.findings):
+            raise ApiError(
+                400,
+                "invalid_finding",
+                "Finding refused",
+                "a finding does not belong to the account and region of the snapshot",
+            )
+        is_complete = bool(body.coverage) and set(body.coverage.values()) == {"complete"}
         clean_payload = redact_and_scrub(body.model_dump(by_alias=True, exclude={"findings"}))
 
         db_url = _require_db()
@@ -1479,6 +1523,21 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             snap_row = cur.fetchone()
             assert snap_row is not None
             snap_id = str(snap_row["id"])
+
+            # What newer scans of the same account and region already read completely.
+            cur.execute(
+                """
+                SELECT coverage FROM snapshots
+                WHERE project_id = %s AND account_hash = %s AND region = %s AND captured_at > %s
+                """,
+                (pid, body.account_hash, body.region, captured_at),
+            )
+            newer_reads = frozenset(
+                read
+                for newer in cur.fetchall()
+                for read, read_state in (newer["coverage"] or {}).items()
+                if read_state == "complete"
+            )
 
             for rec in clean_payload.get("resources") or []:
                 if not isinstance(rec, dict):
@@ -1566,10 +1625,17 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 coverage=body.coverage,
                 scan_time=captured_at,
                 now=now,
+                account_hash=body.account_hash,
+                region=body.region,
+                newer_complete_reads=newer_reads,
             )
-            obs_by_key = {(f.resource_key, f.rule.upper(), f.cause): f for f in body.findings}
+            obs_by_fp = {
+                finding_fingerprint(f.resource_key, f.rule, f.cause): f for f in body.findings
+            }
             for fp, rec in updated_map.items():
-                obs_f = obs_by_key.get((rec.resource_key, rec.rule.upper(), rec.cause))
+                if rec is existing_map.get(fp):
+                    continue
+                obs_f = obs_by_fp.get(fp)
                 risk = compute_risk_score(
                     rec.severity,
                     internet_reachable=obs_f.internet_reachable if obs_f else None,
@@ -1622,11 +1688,35 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                             id_by_fp[fp],
                         ),
                     )
+                    if obs_f is not None:
+                        cur.execute(
+                            """
+                            UPDATE findings
+                            SET risk_score = %s, risk_at_least = %s, risk_details = %s::jsonb,
+                                required_reads = %s::jsonb
+                            WHERE id = %s
+                            """,
+                            (
+                                risk.score,
+                                risk.at_least,
+                                json.dumps(risk.to_dict()),
+                                json.dumps(obs_f.required_reads),
+                                id_by_fp[fp],
+                            ),
+                        )
 
             for ev in events:
                 fid = id_by_fp.get(ev.fingerprint)
                 if not fid:
                     continue
+                if ev.event_type == "suppression_expired":
+                    cur.execute(
+                        """
+                        UPDATE suppressions SET ended_at = now()
+                        WHERE finding_id = %s AND ended_at IS NULL
+                        """,
+                        (fid,),
+                    )
                 cur.execute(
                     """
                     INSERT INTO finding_events
@@ -1654,6 +1744,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
 
         return {
             "id": snap_id,
+            "source": "uploaded",
             "project_id": pid,
             "account_hash": snap_row["account_hash"],
             "account_last4": snap_row["account_last4"],
@@ -1670,28 +1761,36 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
     def list_snapshots(
         project_id: str,
         limit: int = Query(default=DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+        cursor: str | None = Query(default=None),
         principal: Principal = Depends(get_principal),
     ) -> dict[str, Any]:
         pid = _parse_uuid(project_id)
+        after = _decode_cursor(cursor)
+        after_sql = "AND (captured_at, id) < (%s, %s)" if after else ""
         db_url = _require_db()
         with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
             _require_project_access(cur, principal, pid, action="read")
             cur.execute(
-                """
+                f"""
                 SELECT id, account_hash, account_last4, region, captured_at,
                        is_complete, coverage, not_checked, created_at
                 FROM snapshots
-                WHERE project_id = %s
+                WHERE project_id = %s {after_sql}
                 ORDER BY captured_at DESC, id DESC
                 LIMIT %s
                 """,
-                (pid, limit),
+                (pid, *(after or ()), limit + 1),
             )
             rows = cur.fetchall()
+        has_more, rows = len(rows) > limit, rows[:limit]
         return {
+            "next_cursor": (
+                _encode_cursor(rows[-1]["captured_at"], str(rows[-1]["id"])) if has_more else None
+            ),
             "items": [
                 {
                     "id": str(r["id"]),
+                    "source": "uploaded",
                     "account_hash": r["account_hash"],
                     "account_last4": r["account_last4"],
                     "region": r["region"],
@@ -1702,7 +1801,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                     "created_at": r["created_at"].isoformat(),
                 }
                 for r in rows
-            ]
+            ],
         }
 
     @app.get("/v1/projects/{project_id}/snapshots/compare")
@@ -1758,6 +1857,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             raise ApiError(404, "not_found", "Not found")
         return {
             "id": str(row["id"]),
+            "source": "uploaded",
             "account_hash": row["account_hash"],
             "account_last4": row["account_last4"],
             "region": row["region"],
@@ -1776,6 +1876,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         service: str | None = Query(default=None),
         resource_type: str | None = Query(default=None, alias="type"),
         limit: int = Query(default=DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+        cursor: str | None = Query(default=None),
         principal: Principal = Depends(get_principal),
     ) -> dict[str, Any]:
         pid = _parse_uuid(project_id)
@@ -1791,7 +1892,11 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         if resource_type:
             where.append("resource_type = %s")
             params.append(resource_type)
-        params.append(limit)
+        after = _decode_cursor(cursor)
+        if after:
+            where.append("(created_at, id) < (%s, %s)")
+            params.extend(after)
+        params.append(limit + 1)
         sql = f"""
             SELECT id, snapshot_id, resource_key, service, resource_type, aws_id,
                    region, name, attributes, created_at
@@ -1805,7 +1910,11 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             _require_project_access(cur, principal, pid, action="read")
             cur.execute(sql, params)
             rows = cur.fetchall()
+        has_more, rows = len(rows) > limit, rows[:limit]
         return {
+            "next_cursor": (
+                _encode_cursor(rows[-1]["created_at"], str(rows[-1]["id"])) if has_more else None
+            ),
             "items": [
                 {
                     "id": str(r["id"]),
@@ -1820,7 +1929,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                     "created_at": r["created_at"].isoformat(),
                 }
                 for r in rows
-            ]
+            ],
         }
 
     @app.get("/v1/projects/{project_id}/findings")
@@ -1831,6 +1940,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         severity: str | None = Query(default=None),
         min_score: int | None = Query(default=None, ge=0, le=100),
         limit: int = Query(default=DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+        cursor: str | None = Query(default=None),
         principal: Principal = Depends(get_principal),
     ) -> dict[str, Any]:
         pid = _parse_uuid(project_id)
@@ -1840,7 +1950,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             where.append("rule = %s")
             params.append(rule)
         if state:
-            where.append("state = %s")
+            where.append(f"({_FINDING_STATE_SQL}) = %s")
             params.append(state)
         if severity:
             where.append("severity = %s")
@@ -1848,14 +1958,19 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         if min_score is not None:
             where.append("risk_score >= %s")
             params.append(min_score)
-        params.append(limit)
+        after = _decode_finding_cursor(cursor)
+        if after:
+            where.append("(risk_score, last_seen_at, id) < (%s, %s, %s)")
+            params.extend(after)
+        params.append(limit + 1)
         sql = f"""
-            SELECT id, fingerprint, resource_key, rule, cause, severity, state,
+            SELECT id, fingerprint, resource_key, rule, cause, severity,
+                   {_FINDING_STATE_SQL} AS state,
                    risk_score, risk_at_least, risk_details, required_reads,
                    first_seen_at, last_seen_at, last_scan_at
-            FROM findings
+            FROM findings f
             WHERE {' AND '.join(where)}
-            ORDER BY risk_score DESC, last_seen_at DESC
+            ORDER BY risk_score DESC, last_seen_at DESC, id DESC
             LIMIT %s
         """
         db_url = _require_db()
@@ -1863,10 +1978,18 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             _require_project_access(cur, principal, pid, action="read")
             cur.execute(sql, params)
             rows = cur.fetchall()
+        has_more, rows = len(rows) > limit, rows[:limit]
+        last = rows[-1] if rows else None
         return {
+            "next_cursor": (
+                _encode_finding_cursor(last["risk_score"], last["last_seen_at"], str(last["id"]))
+                if has_more and last
+                else None
+            ),
             "items": [
                 {
                     "id": str(r["id"]),
+                    "source": "uploaded",
                     "fingerprint": r["fingerprint"],
                     "resource_key": r["resource_key"],
                     "rule": r["rule"],
@@ -1881,7 +2004,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                     "last_scan_at": r["last_scan_at"].isoformat(),
                 }
                 for r in rows
-            ]
+            ],
         }
 
     @app.get("/v1/projects/{project_id}/findings/{finding_id}")
@@ -1896,11 +2019,12 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
             _require_project_access(cur, principal, pid, action="read")
             cur.execute(
-                """
-                SELECT id, fingerprint, resource_key, rule, cause, severity, state,
+                f"""
+                SELECT id, fingerprint, resource_key, rule, cause, severity,
+                       {_FINDING_STATE_SQL} AS state,
                        risk_score, risk_at_least, risk_details, required_reads,
                        first_seen_at, last_seen_at, last_scan_at
-                FROM findings
+                FROM findings f
                 WHERE project_id = %s AND id = %s
                 """,
                 (pid, fid),
@@ -1920,6 +2044,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             ev_rows = cur.fetchall()
         return {
             "id": str(r["id"]),
+            "source": "uploaded",
             "fingerprint": r["fingerprint"],
             "resource_key": r["resource_key"],
             "rule": r["rule"],
@@ -1974,6 +2099,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         db_url = _require_db()
         with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
             _require_project_access(cur, principal, pid, action="write_ops")
+            tx_lock(cur, "snapshots", pid)
             cur.execute(
                 "SELECT state FROM findings WHERE project_id = %s AND id = %s",
                 (pid, fid),
@@ -1982,6 +2108,8 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             if row is None:
                 raise ApiError(404, "not_found", "Not found")
             prev_state = str(row["state"])
+            if prev_state == "fixed":
+                raise ApiError(409, "already_fixed", "Conflict", "This finding is already fixed.")
             cur.execute(
                 """
                 UPDATE suppressions SET ended_at = now()
@@ -2037,6 +2165,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         db_url = _require_db()
         with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
             _require_project_access(cur, principal, pid, action="write_ops")
+            tx_lock(cur, "snapshots", pid)
             cur.execute(
                 "SELECT state FROM findings WHERE project_id = %s AND id = %s",
                 (pid, fid),

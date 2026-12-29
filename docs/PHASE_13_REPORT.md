@@ -1,5 +1,7 @@
 # Phase 13 Report: Website Pages (`web/`)
 
+> **Correction after the review of 29 December 2026:** All eight pages show **built-in example data** and are not linked in the menu. No page reads the API yet, so the note "Example data" is always visible.
+
 **Branch:** `feature/phase-13` (base: `feature/phase-12` at `b41dd50`, PR #12)
 **Status:** DONE (`web` CI build verified on GitHub Actions; Playwright visual screenshot pass NOT RUN locally).
 

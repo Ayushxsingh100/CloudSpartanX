@@ -1,5 +1,7 @@
 # Phase 12 Report: Approval and Drift (No Apply)
 
+> **Correction after the review of 29 December 2026:** These are building blocks. There are **no** tables, endpoints or commands for them yet, and nothing sends a webhook.
+
 **Branch:** `feature/phase-12` (base: `feature/phase-10` at `cdd5d2c`, PR #11)
 **Status:** DONE (no apply step built, by design — see `docs/decisions/0002-apply.md`).
 

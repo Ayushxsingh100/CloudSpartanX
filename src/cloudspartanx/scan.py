@@ -143,6 +143,7 @@ class ScanResult:
     warnings: list[str] = field(default_factory=list)
     not_checked: list[str] = field(default_factory=list)
     coverage: dict[str, str] = field(default_factory=dict)
+    extended_findings: list[Any] = field(default_factory=list)  # checks_ext.ExtendedFinding
 
 
 def _paginate(client: Any, op_name: str, key: str, **kwargs: Any) -> list[Any]:
@@ -262,7 +263,9 @@ def scan_aws(
     not_checked: list[str] = []
     coverage: dict[str, str] = {}
 
-    def _unread(message: str) -> None:
+    def _unread(message: str, read_name: str = "") -> None:
+        if read_name:
+            coverage[read_name] = "partial"
         scan_warnings.append(message)
         not_checked.append(message)
 
@@ -357,8 +360,10 @@ def scan_aws(
         resp = s3.list_buckets()
         bucket_names = [str(b["Name"]) for b in resp.get("Buckets") or [] if b.get("Name")]
         coverage["s3:buckets"] = "complete"
+        coverage["s3:public_access"] = "complete"
     except Exception as exc:
         coverage["s3:buckets"] = "failed"
+        coverage["s3:public_access"] = "failed"
         msg = f"s3:list_buckets could not be read ({type(exc).__name__})"
         scan_warnings.append(msg)
         not_checked.append(msg)
@@ -383,11 +388,17 @@ def scan_aws(
                 s3_pab_map[bname] = False
             else:
                 s3_pab_map[bname] = None
-                _unread(f"could not read public access block for bucket {bname}: {code}")
+                _unread(
+                    f"could not read public access block for bucket {bname}: {code}",
+                    "s3:public_access",
+                )
                 continue
         except Exception as exc:
             s3_pab_map[bname] = None
-            _unread(f"could not read public access block for bucket {bname}: {type(exc).__name__}")
+            _unread(
+                f"could not read public access block for bucket {bname}: {type(exc).__name__}",
+                "s3:public_access",
+            )
             continue
 
         if not unprotected:
@@ -421,6 +432,7 @@ def scan_aws(
 
     # Step 7c: IAM full-admin scan (List/Get only; customer-managed + inline only)
     iam = session.client("iam")
+    coverage["iam:policies"] = "complete"
     iam_policy_arns: list[str] = []
     iam_inline_ids: list[str] = []
 
@@ -454,9 +466,11 @@ def scan_aws(
                             )
                         )
                 except Exception as exc:
-                    _unread(f"could not read IAM policy {arn}: {type(exc).__name__}")
+                    _unread(
+                        f"could not read IAM policy {arn}: {type(exc).__name__}", "iam:policies"
+                    )
     except Exception as exc:
-        _unread(f"iam:list_policies could not be read ({type(exc).__name__})")
+        _unread(f"iam:list_policies could not be read ({type(exc).__name__})", "iam:policies")
 
     for list_op, list_key, name_key, inline_op, inline_kw, get_op in (
         ("list_roles", "Roles", "RoleName", "list_role_policies", "RoleName", "get_role_policy"),
@@ -473,7 +487,7 @@ def scan_aws(
         try:
             owners = _paginate(iam, list_op, list_key)
         except Exception as exc:
-            _unread(f"could not call {list_op}: {type(exc).__name__}")
+            _unread(f"could not call {list_op}: {type(exc).__name__}", "iam:policies")
             continue
         for owner in owners:
             oname = str(owner.get(name_key, ""))
@@ -482,7 +496,10 @@ def scan_aws(
             try:
                 pnames = _paginate(iam, inline_op, "PolicyNames", **{inline_kw: oname})
             except Exception as exc:
-                _unread(f"could not list inline policies for {oname}: {type(exc).__name__}")
+                _unread(
+                    f"could not list inline policies for {oname}: {type(exc).__name__}",
+                    "iam:policies",
+                )
                 continue
             for pname in pnames:
                 inline_id = f"{oname}:{pname}"
@@ -507,7 +524,10 @@ def scan_aws(
                             )
                         )
                 except Exception as exc:
-                    _unread(f"could not read inline policy {inline_id}: {type(exc).__name__}")
+                    _unread(
+                        f"could not read inline policy {inline_id}: {type(exc).__name__}",
+                        "iam:policies",
+                    )
 
     volumes: tuple[dict[str, Any], ...] = ()
     flow_logs: tuple[dict[str, Any], ...] = ()
@@ -515,6 +535,7 @@ def scan_aws(
     kms_keys: tuple[dict[str, Any], ...] = ()
     cloudtrails: tuple[dict[str, Any], ...] = ()
     s3_bucket_details: dict[str, dict[str, Any]] = {}
+    extended_findings: list[Any] = []
     if include_extended:
         from cloudspartanx.checks_ext import run_extended_checks
 
@@ -525,7 +546,11 @@ def scan_aws(
             s3_buckets=bucket_names,
             s3_pab_map=s3_pab_map,
         )
-        coverage.update(ext.coverage)
+        for read_name, read_state in ext.coverage.items():
+            # A later check never turns a read that failed into a better state.
+            if coverage.get(read_name, "complete") == "complete":
+                coverage[read_name] = read_state
+        extended_findings = ext.findings
         not_checked.extend(ext.not_checked)
         for ef in ext.findings:
             findings.append(
@@ -573,6 +598,7 @@ def scan_aws(
         warnings=scan_warnings,
         not_checked=not_checked,
         coverage=coverage,
+        extended_findings=extended_findings,
     )
 
 

@@ -76,8 +76,11 @@ def test_scenario_1_shared_security_group() -> None:
     impact = compute_impact(graph, _k("ec2", "security_group", "sg-shared"), snapshot=snap, now=_T0)
     direct_keys = {d["key"] for d in impact["direct"]}
     assert direct_keys == {_k("ec2", "instance", "i-app"), _k("rds", "db_instance", "db-main")}
-    assert impact["impact_level"] == "limited"
-    assert impact["complete"] is True
+    # Load balancers are never read, so the answer is always a minimum.
+    assert impact["impact_level"] == "at least limited"
+    assert impact["complete"] is False
+    assert "load balancers" in impact["not_covered"]
+    assert impact["incomplete_reasons"] == []
 
 
 def test_scenario_2_db_reached_through_sg() -> None:
@@ -118,7 +121,7 @@ def test_scenario_3_shared_iam_role() -> None:
     impact = compute_impact(graph, _k("iam", "role", "role-shared"), snapshot=snap, now=_T0)
     direct_keys = {d["key"] for d in impact["direct"]}
     assert direct_keys == {_k("ec2", "instance", "i-app"), _k("lambda", "function", "fn-worker")}
-    assert impact["impact_level"] == "limited"
+    assert impact["impact_level"] == "at least limited"
 
 
 def test_scenario_4_incomplete_data_never_reports_none_or_limited() -> None:
@@ -219,5 +222,5 @@ def test_cli_impact(tmp_path: Path, capsys: Any) -> None:
     )
     assert rc == 0
     out = json.loads(capsys.readouterr().out)
-    assert out["impact_level"] == "limited"
+    assert out["impact_level"] == "at least limited"
     assert len(out["direct"]) == 1

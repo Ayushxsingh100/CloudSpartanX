@@ -1,5 +1,7 @@
 # Phase 7 Report: Inventory, Findings, and Risk
 
+> **Correction after the review of 29 December 2026:** The rows "Lambda" and "snapshot" changed: see "Repairs" in the changelog.
+
 **Branch:** `feature/phase-7` (base: `origin/main` at `d0d597c`)
 **Status:** DONE (DB/API tests run in CI `api` job against PostgreSQL 17; local DB tests skipped because `CSX_TEST_DATABASE_URL` is unset).
 

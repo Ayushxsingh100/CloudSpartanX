@@ -61,7 +61,20 @@ def detect_drift(
         expected = st.get("attributes") if isinstance(st.get("attributes"), dict) else {}
         actual = aws_rec.get("attributes") if isinstance(aws_rec.get("attributes"), dict) else {}
         diffs: list[dict[str, Any]] = []
-        for field_name in sorted(set(expected) & set(actual)):
+        # A value of None was not read, so it is neither the same nor different.
+        shared = [
+            name
+            for name in sorted(set(expected) & set(actual))
+            if expected[name] is not None and actual[name] is not None
+        ]
+        if not shared:
+            items.append(
+                DriftItem(
+                    status="unknown", address=addr, aws_id=aws_id, reason="no field to compare"
+                )
+            )
+            continue
+        for field_name in shared:
             if expected[field_name] != actual[field_name]:
                 diffs.append(
                     {

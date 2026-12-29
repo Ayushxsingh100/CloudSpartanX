@@ -39,5 +39,5 @@ def test_speed_1000_resources_under_5_seconds() -> None:
     elapsed = time.monotonic() - start
 
     assert len(diff.unchanged) == 1000
-    assert impact["impact_level"] == "none found"
+    assert impact["impact_level"] == "unknown"  # only the networks were read
     assert elapsed < 5.0, f"too slow: {elapsed:.2f}s"

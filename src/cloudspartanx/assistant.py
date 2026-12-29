@@ -8,8 +8,17 @@ Supports a single off switch via ``CSX_AI_ENABLED=false``.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from typing import Any
+
+# Any other word means a question that a count does not answer.
+_KNOWN_WORD_LIST = (
+    "how many count total list show any are there is which what do does i we have has me my our "
+    "the a an of in all and or with severity project findings finding problems problem issues "
+    "issue alerts alert critical high medium low please give number"
+)
+_KNOWN_WORDS = frozenset(_KNOWN_WORD_LIST.split())
 
 
 @dataclass(frozen=True)
@@ -51,29 +60,27 @@ def answer_question(
 ) -> AssistantAnswer:
     """Deterministic read-only Q&A without calling any AI model."""
     low = str(question or "").lower()
-    if "high" in low or "critical" in low:
-        hits = [f for f in findings if str(f.get("severity", "")).lower() in ("high", "critical")]
-        sids = [
-            str(f.get("id") or f.get("fingerprint") or "")
-            for f in hits
-            if f.get("id") or f.get("fingerprint")
-        ]
-        if not hits:
-            return AssistantAnswer(
-                status="ok", text="No High or Critical findings in the provided list.", sources=()
-            )
-        return validate_grounded_answer(
-            f"Found {len(hits)} High/Critical finding(s).",
-            sids,
-            set(sids),
+    about_findings = re.search(r"\b(?:findings?|problems?|issues?|alerts?)\b", low)
+    counting = re.search(r"\b(?:how many|count|total|list|show|any|are there|which)\b", low)
+    levels = {w for w in ("critical", "high", "medium", "low") if re.search(rf"\b{w}\b", low)}
+    other = set(re.findall(r"[a-z0-9]+", low)) - _KNOWN_WORDS
+    if not about_findings or not counting or other:
+        return AssistantAnswer(
+            status="refused",
+            text=(
+                "I can only count findings so far, for example 'how many high findings are there'. "
+                "I cannot answer this question from the list of findings."
+            ),
         )
-    sids = [
-        str(f.get("id") or f.get("fingerprint") or "")
-        for f in findings
-        if f.get("id") or f.get("fingerprint")
-    ]
-    return validate_grounded_answer(
-        f"Total findings: {len(findings)}.",
-        sids,
-        set(sids),
-    )
+    hits = [f for f in findings if not levels or str(f.get("severity", "")).lower() in levels]
+    label = "/".join(w.capitalize() for w in ("critical", "high", "medium", "low") if w in levels)
+    name = f"{label} findings" if label else "findings"
+    if not hits:
+        return AssistantAnswer(
+            status="ok",
+            text=f"No {name} in the list. What was not checked is not in this list.",
+        )
+    sids = [str(f.get("id") or f.get("fingerprint") or "") for f in hits]
+    if not all(sids):
+        return AssistantAnswer(status="refused", text="Refused: a finding has no source ID.")
+    return validate_grounded_answer(f"{len(hits)} {name} in the list.", sids, set(sids))

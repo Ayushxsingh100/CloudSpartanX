@@ -26,30 +26,32 @@ export default function ResourcesPage() {
           placeholder="ec2, rds, lambda..."
         />
       </label>
-      <table>
-        <thead>
-          <tr>
-            <th>Name</th>
-            <th>Service</th>
-            <th>Type</th>
-            <th>Region</th>
-            <th>Findings</th>
-            <th>Coverage</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((r) => (
-            <tr key={r.key}>
-              <td>{r.name}</td>
-              <td>{r.service}</td>
-              <td>{r.type}</td>
-              <td>{r.region}</td>
-              <td>{r.findingsCount}</td>
-              <td>{r.coverage === "fresh" ? "Fresh" : `${r.coverage} (Not checked)`}</td>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Service</th>
+              <th>Type</th>
+              <th>Region</th>
+              <th>Findings</th>
+              <th>Coverage</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {items.map((r) => (
+              <tr key={r.key}>
+                <td>{r.name}</td>
+                <td>{r.service}</td>
+                <td>{r.type}</td>
+                <td>{r.region}</td>
+                <td>{r.findingsCount}</td>
+                <td>{r.coverage === "fresh" ? "Fresh" : `${r.coverage} (Not checked)`}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </section>
   );
 }

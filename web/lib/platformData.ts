@@ -87,8 +87,9 @@ export function safeHttpsUrl(url: string): string | null {
   }
 }
 
+/** Every page below still shows built-in examples. Change this only when a page reads the API. */
 export function isExampleMode(): boolean {
-  return !process.env.NEXT_PUBLIC_API_URL;
+  return true;
 }
 
 export const EXAMPLE_RESOURCES: PlatformResource[] = [

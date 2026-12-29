@@ -29,6 +29,14 @@ OUTDATED_LAMBDA_RUNTIMES: Final[frozenset[str]] = frozenset(
 )
 
 
+_RDS_FIELDS: Final = (
+    "PubliclyAccessible",
+    "StorageEncrypted",
+    "BackupRetentionPeriod",
+    "DeletionProtection",
+)
+
+
 @dataclass(frozen=True)
 class ExtendedFinding:
     finding_type: str
@@ -64,22 +72,26 @@ def _strip_lambda_env(fn: dict[str, Any]) -> dict[str, Any]:
         "FunctionArn": str(fn.get("FunctionArn") or ""),
         "Runtime": str(fn.get("Runtime") or ""),
         "Handler": str(fn.get("Handler") or ""),
+        # Only the name: the full ARN holds the account number.
+        "RoleName": str(fn.get("Role") or "").rsplit("/", 1)[-1] or None,
+        "SubnetIds": list((fn.get("VpcConfig") or {}).get("SubnetIds") or []),
+        "SecurityGroupIds": list((fn.get("VpcConfig") or {}).get("SecurityGroupIds") or []),
     }
 
 
-def _policy_is_public(policy_doc: str | dict[str, Any]) -> bool:
-    """Return True if a Lambda resource policy allows Principal '*' without an Account condition."""
+def _policy_is_public(policy_doc: str | dict[str, Any]) -> bool | None:
+    """True if a Lambda resource policy allows everybody, None if it cannot be understood."""
     try:
         doc = json.loads(policy_doc) if isinstance(policy_doc, str) else policy_doc
     except (ValueError, TypeError):
-        return False
+        return None
     if not isinstance(doc, dict):
-        return False
+        return None
     stmts = doc.get("Statement")
     if isinstance(stmts, dict):
         stmts = [stmts]
     if not isinstance(stmts, list):
-        return False
+        return None
     for stmt in stmts:
         if not isinstance(stmt, dict):
             continue
@@ -88,7 +100,7 @@ def _policy_is_public(policy_doc: str | dict[str, Any]) -> bool:
         principal = stmt.get("Principal")
         is_star = principal == "*" or (
             isinstance(principal, dict)
-            and (principal.get("AWS") == "*" or principal.get("AWS") == ["*"])
+            and (principal.get("AWS") == "*" or "*" in list(principal.get("AWS") or []))
         )
         if not is_star:
             continue
@@ -235,6 +247,13 @@ def run_extended_checks(
     """Run all Phase 7F read-only checks. Missing permissions mark Not checked and continue."""
     res = ExtendedScanResult()
     res.findings.extend(check_rds_instances(db_instances))
+    for db in db_instances:
+        unread = [name for name in _RDS_FIELDS if db.get(name) is None]
+        if unread:
+            res.coverage["rds:db_instances"] = "partial"
+            res.not_checked.append(
+                f"rds instance {db.get('DBInstanceIdentifier')}: no value for {', '.join(unread)}"
+            )
 
     # --- EBS volume encryption ---
     ec2 = session.client("ec2")
@@ -244,6 +263,9 @@ def run_extended_checks(
     res.volumes = tuple(volumes)
     for vol in volumes:
         vid = str(vol.get("VolumeId") or "")
+        if vol.get("Encrypted") is None:
+            res.coverage["ec2:volumes"] = "partial"
+            res.not_checked.append(f"ebs volume {vid}: no value for Encrypted")
         if vid and vol.get("Encrypted") is False:
             res.findings.append(
                 ExtendedFinding(
@@ -387,6 +409,10 @@ def run_extended_checks(
         res.not_checked,
     )
     sanitized_fns: list[dict[str, Any]] = []
+    # Address and policy of each function are reads of their own.
+    fns_state = res.coverage["lambda:functions"]
+    res.coverage["lambda:url_config"] = fns_state
+    res.coverage["lambda:policy"] = fns_state
     for raw_fn in raw_fns:
         fn = _strip_lambda_env(raw_fn)
         fname = fn["FunctionName"]
@@ -401,8 +427,11 @@ def run_extended_checks(
                     service="lambda",
                     resource_type="function",
                     aws_id=fname,
-                    cause=f"runtime={runtime} (outdated as of {OUTDATED_LAMBDA_RUNTIMES_AS_OF})",
-                    description=f"Lambda function {fname} uses outdated runtime {runtime}",
+                    cause=f"runtime={runtime}",
+                    description=(
+                        f"Lambda function {fname} uses outdated runtime {runtime} "
+                        f"(list of {OUTDATED_LAMBDA_RUNTIMES_AS_OF})"
+                    ),
                     required_reads=("lambda:functions",),
                     internet_reachable=None,
                     reaches_db=None,
@@ -423,7 +452,7 @@ def run_extended_checks(
                         aws_id=fname,
                         cause="function_url_auth=NONE",
                         description=f"Lambda function {fname} has a public URL with AuthType=NONE",
-                        required_reads=("lambda:functions",),
+                        required_reads=("lambda:functions", "lambda:url_config"),
                         internet_reachable=True,
                         reaches_db=None,
                         sensitive_data=None,
@@ -432,14 +461,18 @@ def run_extended_checks(
         except Exception as exc:
             code = _is_access_denied(exc)
             if code != "ResourceNotFoundException":
+                res.coverage["lambda:url_config"] = "failed"
                 res.not_checked.append(
                     f"lambda:get_function_url_config failed for {fname} ({code})"
                 )
-        public_policy = False
+        public_policy: bool | None = False
         try:
             pol_resp = lam.get_policy(FunctionName=fname)
-            if _policy_is_public(pol_resp.get("Policy", "")):
-                public_policy = True
+            public_policy = _policy_is_public(pol_resp.get("Policy", ""))
+            if public_policy is None:
+                res.coverage["lambda:policy"] = "failed"
+                res.not_checked.append(f"lambda policy of {fname} could not be understood")
+            if public_policy:
                 res.findings.append(
                     ExtendedFinding(
                         finding_type="LAMBDA_PUBLIC_POLICY",
@@ -449,7 +482,7 @@ def run_extended_checks(
                         aws_id=fname,
                         cause="policy_principal=*",
                         description=f"Lambda function {fname} resource policy allows public invoke",
-                        required_reads=("lambda:functions",),
+                        required_reads=("lambda:functions", "lambda:policy"),
                         internet_reachable=True,
                         reaches_db=None,
                         sensitive_data=None,
@@ -458,6 +491,8 @@ def run_extended_checks(
         except Exception as exc:
             code = _is_access_denied(exc)
             if code != "ResourceNotFoundException":
+                public_policy = None
+                res.coverage["lambda:policy"] = "failed"
                 res.not_checked.append(f"lambda:get_policy failed for {fname} ({code})")
         fn["UrlAuthType"] = url_auth_type
         fn["PublicPolicy"] = public_policy
@@ -536,7 +571,6 @@ def run_extended_checks(
                 )
             )
         else:
-            has_multi_logging = False
             for tr in trails:
                 tname = str(tr.get("Name") or "")
                 tarn = str(tr.get("TrailARN") or tname)
@@ -557,8 +591,6 @@ def run_extended_checks(
                         "IsLogging": is_logging,
                     }
                 )
-                if is_multi and is_logging is True:
-                    has_multi_logging = True
                 if is_logging is False:
                     res.findings.append(
                         ExtendedFinding(
@@ -591,8 +623,6 @@ def run_extended_checks(
                             sensitive_data=False,
                         )
                     )
-            if not has_multi_logging and any(r["IsLogging"] is not None for r in ct_records):
-                pass
     except Exception as exc:
         res.coverage["cloudtrail:trails"] = "failed"
         res.not_checked.append(f"cloudtrail:describe_trails failed ({_is_access_denied(exc)})")

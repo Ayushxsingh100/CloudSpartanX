@@ -25,10 +25,35 @@ _FORBIDDEN_PATTERNS: Final[tuple[tuple[str, str], ...]] = (
     ("\\.\\./|\\.\\.\\\\|/etc/", "path traversal is refused"),
 )
 
-_COUNT_RE: Final = re.compile(r"\b(?:to|count)\s+(\d+)\b", re.IGNORECASE)
-_DOUBLE_RE: Final = re.compile(r"\bdouble\b", re.IGNORECASE)
+_NEGATION_RE: Final = re.compile(
+    r"\b(?:don'?t|do\s+not|never|not|no|without|undo|cancel|stop|instead\s+of|unless|if)\b",
+    re.IGNORECASE,
+)
+_OTHER_THING_RE: Final = re.compile(
+    r"\b(?:databases?|rds|db|buckets?|s3|lambdas?|functions?|vpc|subnets?|clusters?)\b",
+    re.IGNORECASE,
+)
+_SERVERS: Final = r"(?:servers?|instances?|machines?|copies|replicas)"
+_COUNT_WORD_RE: Final = re.compile(rf"\b(?:count|number|how\s+many|{_SERVERS})\b", re.IGNORECASE)
+_STORAGE_WORD_RE: Final = re.compile(
+    r"\b(?:storage|disks?|volumes?|root\s+volume|gb|gib|gigabytes?)\b", re.IGNORECASE
+)
+_SIZE_WORD_RE: Final = re.compile(
+    r"\b(?:size|bigger|larger|smaller|faster|stronger|memory|ram|v?cpus?|cores?|type|power)\b",
+    re.IGNORECASE,
+)
+_UNIT_RE: Final = re.compile(r"\b(?:tb|tib|mb|mib|terabytes?|percent)\b|%", re.IGNORECASE)
+_DOUBLE_RE: Final = re.compile(r"\b(?:double|twice)\b", re.IGNORECASE)
+_NUMBER_RE: Final = re.compile(
+    r"(?<![\w.-])(\d{1,6})(?=\s*(?:gb|gib)\b|(?![\w.-]*\w))", re.IGNORECASE
+)
+_TARGET_NUMBER_RE: Final = re.compile(
+    rf"\b(?:to|=|be)\s*\d|\bcount\s*(?:of|=|:)?\s*\d|\b(?:have|run|want|need)\s+\d+\s+{_SERVERS}",
+    re.IGNORECASE,
+)
 _TYPE_RE: Final = re.compile(
-    r"\b(t3a?\.(?:nano|micro|small|medium|large|xlarge)|[mc]6i\.(?:large|xlarge))\b", re.IGNORECASE
+    r"(?<![\w.])([a-z][a-z0-9-]{0,12}\.(?:nano|micro|small|medium|large|metal|\d{0,2}xlarge))(?![\w])",
+    re.IGNORECASE,
 )
 
 
@@ -36,7 +61,7 @@ _TYPE_RE: Final = re.compile(
 class ChangePlan:
     status: str  # "plan" | "refused" | "question"
     resource: str = ""
-    change_kind: str = ""  # "count" | "instance_type"
+    change_kind: str = ""  # "count" | "instance_type" | "root_volume_size_gb"
     old_value: int | str | None = None
     new_value: int | str | None = None
     message: str = ""
@@ -65,8 +90,17 @@ def plan_change_request(
                 message=f"resource does not exist in code: {addr}",
             )
 
-    matched = [addr for addr in sorted(resources) if addr in text or addr.split(".")[-1] in text]
+    def _named(name: str) -> bool:
+        return bool(re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-])", text))
+
+    matched = [a for a in sorted(resources) if _named(a)] or [
+        a for a in sorted(resources) if _named(a.split(".")[-1])
+    ]
     if not matched:
+        if _OTHER_THING_RE.search(text):
+            return ChangePlan(
+                status="refused", message="only servers (aws_instance) can be changed"
+            )
         if len(resources) == 1:
             matched = list(resources.keys())
         elif len(resources) > 1:
@@ -86,35 +120,33 @@ def plan_change_request(
     target = matched[0]
     cur = resources[target]
 
-    if _DOUBLE_RE.search(text):
-        old_c = cur.get("count", 1)
-        if not isinstance(old_c, int):
-            return ChangePlan(status="refused", message=f"current count for {target} is unknown")
-        return ChangePlan(
-            status="plan",
-            resource=target,
-            change_kind="count",
-            old_value=old_c,
-            new_value=old_c * 2,
-            message=f"double count on {target} from {old_c} to {old_c * 2}",
-        )
+    # Judge the words without the resource name, so a server called "web-2" adds no number.
+    words = text
+    for name in (target, target.split(".")[-1]):
+        words = re.sub(rf"(?<![\w.-]){re.escape(name)}(?![\w-])", " ", words)
+    types = {t.lower() for t in _TYPE_RE.findall(words)}
+    words = _TYPE_RE.sub(" ", words)
+    numbers = [int(n) for n in _NUMBER_RE.findall(words)]
+    doubled = bool(_DOUBLE_RE.search(words))
+    about_storage = bool(_STORAGE_WORD_RE.search(words))
+    about_count = bool(_COUNT_WORD_RE.search(words))
+    about_size = bool(_SIZE_WORD_RE.search(words))
 
-    cm = _COUNT_RE.search(text)
-    if cm:
-        new_c = int(cm.group(1))
-        old_c = cur.get("count", 1)
-        return ChangePlan(
-            status="plan",
-            resource=target,
-            change_kind="count",
-            old_value=old_c if isinstance(old_c, int) else None,
-            new_value=new_c,
-            message=f"set count on {target} to {new_c}",
-        )
+    if (
+        _NEGATION_RE.search(words)
+        or len(types) > 1
+        or len(numbers) > 1
+        or _UNIT_RE.search(words)
+        or [bool(types), doubled, bool(numbers)].count(True) > 1
+        or (about_storage and about_count)
+        or len(re.findall(r"\d", words)) != sum(len(str(n)) for n in numbers)
+    ):
+        return _unclear(target)
 
-    tm = _TYPE_RE.search(text)
-    if tm:
-        new_t = tm.group(1).lower()
+    if types:
+        if about_storage:
+            return _unclear(target)
+        new_t = types.pop()
         return ChangePlan(
             status="plan",
             resource=target,
@@ -124,10 +156,44 @@ def plan_change_request(
             message=f"change instance_type on {target} to {new_t}",
         )
 
+    if about_storage:
+        if about_size and not (doubled or numbers):
+            return _unclear(target)
+        kind, label = "root_volume_size_gb", "root disk size (GB)"
+        old: object = cur.get(kind)
+    elif about_size:
+        # "Twice as big" can mean another server type, and there is no rule to pick one.
+        return _unclear(target)
+    else:
+        kind, label = "count", "count"
+        old = cur.get("count", 1)
+
+    if doubled:
+        if kind == "count" and not about_count and re.search(r"\btwice\b", words, re.IGNORECASE):
+            return _unclear(target)
+        if not isinstance(old, int) or isinstance(old, bool):
+            return ChangePlan(status="refused", message=f"current {label} of {target} is unknown")
+        new_value = old * 2
+    elif numbers and _TARGET_NUMBER_RE.search(words) and (about_count or about_storage):
+        new_value = numbers[0]
+    else:
+        return _unclear(target)
+
+    return ChangePlan(
+        status="plan",
+        resource=target,
+        change_kind=kind,
+        old_value=old if isinstance(old, int) else None,
+        new_value=new_value,
+        message=f"change {label} of {target} from {old} to {new_value}",
+    )
+
+
+def _unclear(target: str) -> ChangePlan:
     return ChangePlan(
         status="question",
         message=(
-            "Please specify whether to change instance count or instance type "
-            "(e.g. 'set count to 4')."
+            f"What exactly should change on {target}? Name one change, for example "
+            "'set count to 4', 'change the type to t3.small' or 'set the disk to 50 GB'."
         ),
     )

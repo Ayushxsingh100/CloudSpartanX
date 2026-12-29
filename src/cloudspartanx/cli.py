@@ -106,7 +106,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
         if args.snapshot_out:
             from cloudspartanx.identity import make_account_ref
-            from cloudspartanx.snapshot import build_snapshot, write_snapshot
+            from cloudspartanx.snapshot import build_snapshot, observed_findings, write_snapshot
 
             acct_ref = make_account_ref(account_id_for_snap)
             snap = build_snapshot(
@@ -116,6 +116,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 coverage=scan.coverage,
                 not_checked=scan.not_checked,
             )
+            snap["findings"] = observed_findings(scan, account_ref=acct_ref, region=region_for_snap)
             write_snapshot(snap, Path(args.snapshot_out))
 
         fdoc = build_findings_file(matched, scan.not_checked, is_private=is_private)
@@ -600,29 +601,14 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     try:
         from datetime import UTC, datetime
 
-        from cloudspartanx.guard_eval import evaluate_guard_policy
+        from cloudspartanx.guard_inputs import check_policy_on_snapshot
         from cloudspartanx.guard_policy import load_policy_yaml
-        from cloudspartanx.snapshot import load_snapshot, snapshot_freshness
+        from cloudspartanx.snapshot import load_snapshot
 
         policy = load_policy_yaml(Path(args.policy).read_text(encoding="utf-8"))
         snap = load_snapshot(Path(args.snapshot))
         now = datetime.now(UTC)
-        state = snapshot_freshness(snap, now=now)
-        res_map = {
-            "aws.ec2": ("ec2", "instance"),
-            "aws.security-group": ("ec2", "security_group"),
-            "aws.rds": ("rds", "db_instance"),
-            "aws.ebs": ("ec2", "volume"),
-            "aws.s3": ("s3", "bucket"),
-        }
-        want_svc, want_type = res_map.get(str(policy.get("resource")), ("", ""))
-        resources: list[dict[str, object]] = []
-        for r in snap.get("resources") or []:
-            if r.get("service") == want_svc and r.get("resource_type") == want_type:
-                attrs = dict(r.get("attributes") or {})
-                attrs["Name"] = r.get("name")
-                resources.append(attrs)
-        result = evaluate_guard_policy(policy, resources, now=now, snapshot_state=state)
+        result = check_policy_on_snapshot(policy, snap, now=now)
         print(json.dumps(result, indent=2))
         if result["status"] == "clean":
             return 0

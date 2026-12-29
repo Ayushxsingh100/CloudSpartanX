@@ -28,7 +28,12 @@ def folder_content_hash(folder: Path) -> str:
         if not p.is_file():
             continue
         rel_parts = p.relative_to(root).parts
-        if any(part in _SKIP_DIRS for part in rel_parts):
+        # Downloaded modules are code that Terraform runs, so they count.
+        inside = rel_parts[2:] if rel_parts[:2] == (".terraform", "modules") else rel_parts
+        if any(part in _SKIP_DIRS for part in inside):
+            continue
+        # State and plan files change with every run and are not code.
+        if p.name.endswith((".tfstate", ".tfplan")) or ".tfstate." in p.name:
             continue
         files.append(p)
     files.sort(key=lambda p: p.relative_to(root).as_posix())
@@ -37,8 +42,7 @@ def folder_content_hash(folder: Path) -> str:
         raw = p.read_bytes().replace(b"\r\n", b"\n")
         h.update(rel.encode("utf-8"))
         h.update(b"\0")
-        h.update(raw)
-        h.update(b"\0")
+        h.update(hashlib.sha256(raw).digest())
     return h.hexdigest()
 
 

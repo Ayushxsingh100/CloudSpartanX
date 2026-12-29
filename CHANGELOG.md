@@ -2,7 +2,9 @@
 
 All notable changes are recorded here. No `1.0` tag or release has been published yet.
 
-## Unreleased (Draft PRs stacked on `main`)
+## Unreleased
+
+- **Repairs of Phases 7 to 13 (29 December 2026):** a scan of another account or region no longer fixes findings; projects and users with findings can be deleted (migration `0003`); the API refuses fields that a snapshot must not hold; late scans, ended suppressions, risk score and paging work; a snapshot file holds its findings; the dependency map knows functions, database subnet groups, route tables and volumes, and always names what no scan reads; guard rules work on real snapshot files, see IPv6 and split ranges, and never say clean for data that was not read; unclear change requests get a question; website pages always say "Example data".
 
 - **Phase 7 (`feature/phase-7`):** stable resource identity, `cloudspartanx-snapshot-1`, coverage-aware diff, finding lifecycle & suppressions, versioned risk score (`risk-table-1`), read-only extended checks (RDS, Lambda with env vars dropped, EBS/S3/KMS, CloudTrail/FlowLogs/S3 logging), migration `0002`, API endpoints with RLS, CLI commands.
 - **Phase 8 (`feature/phase-8`):** `cloudspartanx-graph-1` dependency map, cycle-safe reverse impact analysis, four doc-07 scenarios, API endpoints, `cloudspartanx impact` CLI, optional PR `"What this touches"` section.

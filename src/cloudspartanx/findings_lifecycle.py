@@ -97,13 +97,28 @@ def apply_scan_to_findings(
     coverage: dict[str, str],
     scan_time: datetime,
     now: datetime,
+    account_hash: str | None = None,
+    region: str | None = None,
+    newer_complete_reads: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, FindingRecord], list[LifecycleEvent]]:
     """Apply a scan result to existing findings.
 
     Each item in ``observed`` must provide:
     - ``resource_key``, ``rule``, ``cause``, ``severity``, ``required_reads``
     Optional: ``fingerprint`` (computed if omitted).
+
+    With ``account_hash`` and ``region``, a scan can only fix findings of its own
+    account and region. ``newer_complete_reads`` names the reads that a newer scan
+    already did completely: an older scan cannot open a finding there.
     """
+    own_prefixes = (
+        None
+        if account_hash is None or region is None
+        else (
+            f"aws:{account_hash.lower()}:{region.lower()}:",
+            f"aws:{account_hash.lower()}:global:",
+        )
+    )
     scan_utc = scan_time.astimezone(UTC)
     now_utc = now.astimezone(UTC)
     updated: dict[str, FindingRecord] = dict(existing)
@@ -118,6 +133,9 @@ def apply_scan_to_findings(
         seen_fps.add(fp)
         req_reads = tuple(str(r) for r in (obs.get("required_reads") or ()))
         prev = updated.get(fp)
+
+        if prev is None and req_reads and newer_complete_reads.issuperset(req_reads):
+            continue
 
         if prev is None:
             updated[fp] = FindingRecord(
@@ -235,6 +253,8 @@ def apply_scan_to_findings(
         if scan_utc <= prev.last_scan_at.astimezone(UTC):
             continue
         if prev.state not in ("open", "reopened"):
+            continue
+        if own_prefixes is not None and not prev.resource_key.startswith(own_prefixes):
             continue
         all_complete = bool(prev.required_reads) and all(
             coverage.get(r) == "complete" for r in prev.required_reads

@@ -1,4 +1,7 @@
-"""Whole-product end-to-end check on simulated data (Phase 14A).
+"""Check of the building blocks of Phases 7 to 12 with hand-made values (Phase 14A).
+
+This does not prove a release: it does not run the real scan, fix or checker, and
+no command or web page uses the approval, change and drift parts yet.
 
 Runs without AI models and without any real AWS account.
 """
@@ -152,6 +155,7 @@ def run_release_check() -> dict[str, Any]:
     drift = detect_drift(snapshot=snap1, state_by_id={})
 
     return {
+        "scope": "building blocks with hand-made values",
         "snapshot_diff_state": diff.state,
         "findings_count": len(findings),
         "risk_score": risk.score,
@@ -166,7 +170,7 @@ def run_release_check() -> dict[str, Any]:
             diff.state == "fresh"
             and len(findings) == 1
             and risk.score == 85
-            and impact["impact_level"] == "limited"
+            and impact["impact_level"] == "at least limited"
             and guard["status"] == "breach"
             and chg.outcome == PASS
             and ok_use

@@ -1,5 +1,7 @@
 # Phase 14 Report: Release Readiness (No Release)
 
+> **Correction after the review of 29 December 2026:** `tools/release_check.py` checks building blocks with hand-made values. It does **not** prove a release.
+
 **Branch:** `feature/phase-14` (base: `feature/phase-11` at `2d5741c`, PR #14)
 **Status:** DONE (no `1.0` tag, no release published).
 

@@ -1,5 +1,7 @@
 # Phase 10 Report: Change Agent, Cost Check, Assistant, Attack Tests
 
+> **Correction after the review of 29 December 2026:** These are building blocks. There is **no** `change` command, no assistant command, no price list and no MCP server yet, and the change limits are not part of the checker.
+
 **Branch:** `feature/phase-10` (base: `feature/phase-9` at `164353f`, PR #10)
 **Status:** DONE for 10A–10D, 10F, 10G. MCP server (10E) NOT RUN (no extra `mcp==2.4.1` dependency installed in API venv).
 

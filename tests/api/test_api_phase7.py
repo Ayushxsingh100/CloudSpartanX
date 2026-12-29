@@ -22,6 +22,7 @@ from cloudspartanx_api.config import Settings
 from cloudspartanx_api.db import connect
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+_ACCOUNT = "a" * 64
 ALEMBIC_INI = REPO_ROOT / "src" / "cloudspartanx_api" / "migrations" / "alembic.ini"
 
 
@@ -73,7 +74,7 @@ def _sample_snapshot(
 ) -> dict[str, Any]:
     resources = [
         {
-            "key": f"aws:abc:us-east-1:ec2:vpc:{vid}",
+            "key": f"aws:{_ACCOUNT}:us-east-1:ec2:vpc:{vid}",
             "service": "ec2",
             "resource_type": "vpc",
             "aws_id": vid,
@@ -87,7 +88,7 @@ def _sample_snapshot(
     return {
         "schema": "cloudspartanx-snapshot-1",
         "captured_at": captured_at.isoformat(),
-        "account_hash": "a" * 64,
+        "account_hash": _ACCOUNT,
         "account_last4": "9012",
         "region": "us-east-1",
         "coverage": coverage or {"ec2:vpcs": "complete", "ec2:security_group_rules": "complete"},
@@ -117,7 +118,7 @@ def test_phase7_snapshots_findings_and_rls_isolation(pg_api_env: dict[str, Any])
 
     t0 = datetime(2026, 12, 28, 10, 0, 0, tzinfo=UTC)
     finding_in = {
-        "resource_key": "aws:abc:us-east-1:ec2:security_group_rule:sgr-1",
+        "resource_key": f"aws:{_ACCOUNT}:us-east-1:ec2:security_group_rule:sgr-1",
         "rule": "SSH_OPEN_TO_INTERNET",
         "cause": "0.0.0.0/0",
         "severity": "High",
@@ -185,3 +186,114 @@ def test_phase7_snapshots_findings_and_rls_isolation(pg_api_env: dict[str, Any])
     with ThreadPoolExecutor(max_workers=4) as pool:
         codes = list(pool.map(_upload, range(1, 5)))
     assert all(c == 201 for c in codes)
+
+
+def test_phase7_repairs(pg_api_env: dict[str, Any]) -> None:
+    owner_url = pg_api_env["owner_url"]
+    client: TestClient = pg_api_env["client"]
+    _, hdr = _make_user_token(owner_url, "Repairs")
+    now = datetime.now(UTC)
+    finding = {
+        "resource_key": f"aws:{_ACCOUNT}:us-east-1:lambda:function:f",
+        "rule": "LAMBDA_PUBLIC_POLICY",
+        "cause": "policy_principal=*",
+        "severity": "Low",
+        "required_reads": ["ec2:vpcs"],
+    }
+
+    def _project() -> str:
+        return client.post("/v1/projects", json={"name": "r"}, headers=hdr).json()["id"]
+
+    def _send(pid: str, hours_ago: float, **over: Any) -> Any:
+        found = over.pop("findings", [])
+        snap = {**_sample_snapshot(now - timedelta(hours=hours_ago), findings=found), **over}
+        return client.post(f"/v1/projects/{pid}/snapshots", json=snap, headers=hdr)
+
+    def _items(pid: str, query: str = "") -> list[dict[str, Any]]:
+        return client.get(f"/v1/projects/{pid}/findings{query}", headers=hdr).json()["items"]
+
+    pid = _project()
+    assert _send(pid, 5, findings=[finding]).status_code == 201
+
+    # A scan of another account or region never fixes this finding.
+    assert _send(pid, 4, account_hash="b" * 64, resources=[]).status_code == 201
+    assert _send(pid, 4, region="eu-west-1", resources=[]).status_code == 201
+    assert _items(pid)[0]["state"] == "open"
+
+    # A newer scan updates the risk score too.
+    worse = {**finding, "severity": "Critical", "internet_reachable": True}
+    assert _send(pid, 3, findings=[worse]).status_code == 201
+    assert _items(pid)[0]["risk_score"] == 90
+
+    # A suppression that has ended is shown as reopened, without a new upload.
+    fid = _items(pid)[0]["id"]
+    until = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+    body = {"reason": "test", "expires_at": until}
+    path = f"/v1/projects/{pid}/findings/{fid}"
+    assert client.post(f"{path}/suppress", json=body, headers=hdr).status_code == 200
+    assert _items(pid, "?state=suppressed")
+    with connect(owner_url, autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute("UPDATE suppressions SET expires_at = now() WHERE finding_id = %s", (fid,))
+    assert _items(pid, "?state=reopened") and not _items(pid, "?state=suppressed")
+    assert client.get(path, headers=hdr).json()["state"] == "reopened"
+
+    # Refused: a time in the future, a planted secret, a wrong key, an unknown severity.
+    assert _send(pid, -24).status_code == 400
+    vpc = _sample_snapshot(now)["resources"][0]
+    for change in (
+        {"attributes": {"Environment": {"Variables": {"DB_PASS": "planted-value"}}}},
+        {"attributes": {"cidr_block": {"nested": "planted-value"}}},
+        {"UserData": "planted-value"},
+        {"key": f"aws:{'b' * 64}:us-east-1:ec2:vpc:vpc-1"},
+        {"resource_type": "unknown"},
+    ):
+        refused = _send(pid, 1, resources=[{**vpc, **change}])
+        assert refused.status_code == 400, change
+        assert "planted-value" not in refused.text
+    other = {**finding, "resource_key": "aws:other:us-east-1:lambda:function:f"}
+    assert _send(pid, 1, findings=[other]).status_code == 400
+    assert _send(pid, 1, findings=[{**finding, "severity": "Huge"}]).status_code in (400, 422)
+
+    # Reads that nobody asked for are not "complete".
+    asked = _send(pid, 2, coverage={"ec2:vpcs": "not_asked"}).json()
+    assert asked["is_complete"] is False and asked["state"] == "unknown"
+
+    # An older scan that arrives late does not open what a newer scan no longer sees.
+    late = _project()
+    assert _send(late, 1).status_code == 201
+    assert _send(late, 5, findings=[finding]).status_code == 201
+    assert _items(late) == []
+
+    # Every resource can be reached page by page.
+    many = [
+        {**vpc, "key": f"aws:{_ACCOUNT}:us-east-1:ec2:vpc:v{i}", "aws_id": f"v{i}"}
+        for i in range(25)
+    ]
+    big = _project()
+    sid = _send(big, 1, resources=many).json()["id"]
+    seen: set[str] = set()
+    cursor = ""
+    for _ in range(5):
+        url = f"/v1/projects/{big}/resources?snapshot_id={sid}&limit=10{cursor}"
+        page = client.get(url, headers=hdr).json()
+        seen |= {r["aws_id"] for r in page["items"]}
+        if not page["next_cursor"]:
+            break
+        cursor = f"&cursor={page['next_cursor']}"
+    assert len(seen) == 25
+    several = [{**finding, "cause": f"c{i}"} for i in range(5)]
+    assert _send(big, 0.5, findings=several).status_code == 201
+    first = client.get(f"/v1/projects/{big}/findings?limit=3", headers=hdr).json()
+    rest = client.get(
+        f"/v1/projects/{big}/findings?limit=3&cursor={first['next_cursor']}", headers=hdr
+    ).json()
+    assert {f["cause"] for f in first["items"] + rest["items"]} == {f"c{i}" for i in range(5)}
+    assert rest["next_cursor"] is None
+
+    # The history cannot be changed by hand, but it goes when its project or user goes.
+    with connect(owner_url, autocommit=True) as conn, conn.cursor() as cur:
+        for sql in ("DELETE FROM finding_events", "UPDATE finding_events SET reason = 'x'"):
+            with pytest.raises(Exception, match="append-only"):
+                cur.execute(sql)
+    assert client.delete(f"/v1/projects/{pid}", headers=hdr).status_code == 204
+    assert client.delete("/v1/me", headers=hdr).status_code == 204

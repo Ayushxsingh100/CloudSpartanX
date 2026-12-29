@@ -1,10 +1,10 @@
-"""Signed HTTPS webhook sender with SSRF protection (Phase 12F).
+"""Signing and address check for webhooks (Phase 12F). Nothing sends a webhook yet.
 
 - HMAC-SHA256 over ``{timestamp}.{event_id}.{body}``; secret comes from env only.
 - HTTPS only.
 - Refuses private, loopback, link-local, multicast, reserved, and cloud metadata IPs.
-- Never follows redirects.
-- Backoff schedule for at most 5 tries.
+- The sender that is still to be built must connect to the checked address, never follow
+  redirects, and stop after 5 tries.
 """
 
 from __future__ import annotations
@@ -19,6 +19,12 @@ from typing import Final
 MAX_ATTEMPTS: Final = 5
 BACKOFF_SECONDS: Final[tuple[int, ...]] = (1, 5, 15, 60, 300)
 METADATA_IPS: Final[frozenset[str]] = frozenset({"169.254.169.254", "fd00:ec2::254"})
+
+
+_IPV6_WITH_IPV4_INSIDE: Final = tuple(
+    ipaddress.IPv6Network(net)
+    for net in ("64:ff9b::/96", "64:ff9b:1::/48", "2002::/16", "2001::/32")
+)
 
 
 class WebhookRefusedError(ValueError):
@@ -40,8 +46,15 @@ def is_forbidden_ip(ip_str: str) -> bool:
         ip = ipaddress.ip_address(ip_str)
     except ValueError:
         return True
+    if isinstance(ip, ipaddress.IPv6Address):
+        # An IPv4 address can hide inside an IPv6 one.
+        if any(ip in net for net in _IPV6_WITH_IPV4_INSIDE):
+            return True
+        if ip.ipv4_mapped is not None:
+            return is_forbidden_ip(str(ip.ipv4_mapped))
     return bool(
-        ip.is_private
+        not ip.is_global
+        or ip.is_private
         or ip.is_loopback
         or ip.is_link_local
         or ip.is_multicast
@@ -62,11 +75,13 @@ def validate_webhook_url(url: str, *, resolved_ips: list[str] | None = None) -> 
     # Reject IP literals directly if forbidden.
     try:
         ipaddress.ip_address(host)
+        is_literal = True
+    except ValueError:
+        is_literal = False
+    if is_literal:
         if is_forbidden_ip(host):
             raise WebhookRefusedError(f"forbidden webhook IP address: {host}")
         return [host]
-    except ValueError:
-        pass
 
     ips = resolved_ips
     if ips is None:

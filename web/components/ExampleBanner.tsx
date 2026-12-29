@@ -19,8 +19,8 @@ export function ExampleBanner() {
         fontSize: "0.9rem",
       }}
     >
-      <strong>Example data:</strong> <code>NEXT_PUBLIC_API_URL</code> is not set. Values below are
-      built-in simulated examples, not a real AWS account.
+      <strong>Example data:</strong> this page is a preview. The values below are built-in examples,
+      not your AWS account.
     </div>
   );
 }

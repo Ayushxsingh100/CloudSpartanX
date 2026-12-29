@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import re
 from typing import Any, Final
@@ -57,6 +58,19 @@ ALLOWED_RESOURCE_FIELDS: Final[dict[str, frozenset[str]]] = {
     "aws.ebs": frozenset({"VolumeId", "Size", "VolumeType", "Encrypted", "State", "Attachments"}),
     "aws.s3": frozenset({"Name", "public_access_blocked", "default_encryption", "access_logging"}),
 }
+
+_ORDER_OPS: Final[frozenset[str]] = frozenset(
+    {
+        "greater-than",
+        "gt",
+        "greater-than-or-equal",
+        "gte",
+        "less-than",
+        "lt",
+        "less-than-or-equal",
+        "lte",
+    }
+)
 
 MAX_NESTING_DEPTH: Final = 4
 MAX_REGEX_LEN: Final = 128
@@ -117,12 +131,22 @@ def policy_hash(policy: dict[str, Any]) -> str:
     return hashlib.sha256(canonical).hexdigest()
 
 
+def _is_number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
 def _check_regex(pattern: Any) -> None:
     if not isinstance(pattern, str):
         raise PolicyRejectedError("regex pattern must be a string")
     if len(pattern) > MAX_REGEX_LEN:
         raise PolicyRejectedError(f"regex exceeds {MAX_REGEX_LEN} characters")
     if _REDOS_RE.search(pattern):
+        raise PolicyRejectedError("regex rejected: potential catastrophic backtracking")
+    # Look at the shape only: escaped characters and character sets count as one letter.
+    if re.search(r"\\[1-9]|\(\?", pattern):
+        raise PolicyRejectedError("regex rejected: back references and (?...) are not allowed")
+    shape = re.sub(r"\[\^?\]?[^\]]*\]", "x", re.sub(r"\\.", "x", pattern))
+    if re.search(r"\)[*+{]", shape) or len(re.findall(r"[*+]|\{\d*,\d*\}", shape)) > 2:
         raise PolicyRejectedError("regex rejected: potential catastrophic backtracking")
     try:
         re.compile(pattern)
@@ -172,21 +196,38 @@ def _validate_filter(
             op = str(flt.get("op", "gt"))
             if op not in ("gt", "gte", "lt", "lte", "eq"):
                 raise PolicyRejectedError(f"operator not allowed: {op}")
+            limits = [flt[k] for k in ("hours", "days") if k in flt]
+            if len(limits) != 1 or not _is_number(limits[0]) or limits[0] <= 0:
+                raise PolicyRejectedError("instance-age needs exactly one limit: hours or days")
             fields_used.add("LaunchTime")
             return
         if ftype == "ingress":
             if resource != "aws.security-group":
                 raise PolicyRejectedError("ingress filter is only allowed on aws.security-group")
-            allowed_keys = {"type", "Ports", "FromPort", "ToPort", "IpProtocol", "Cidr"}
+            allowed_keys = {"type", "Ports", "Cidr", "CidrV6"}
             extra = set(flt) - allowed_keys
             if extra:
                 raise PolicyRejectedError(f"unknown fields in ingress: {sorted(extra)}")
+            ports = flt.get("Ports", [])
+            if not isinstance(ports, list) or not all(
+                isinstance(p, int) and not isinstance(p, bool) and 0 <= p <= 65535 for p in ports
+            ):
+                raise PolicyRejectedError("Ports must be a list of port numbers")
+            for name, version in (("Cidr", 4), ("CidrV6", 6)):
+                if name not in flt:
+                    continue
+                try:
+                    net = ipaddress.ip_network(str(flt[name]))
+                except ValueError as exc:
+                    raise PolicyRejectedError(f"{name} is not a network range") from exc
+                if net.version != version:
+                    raise PolicyRejectedError(f"{name} must be an IPv{version} range")
             fields_used.add("IpPermissions")
             return
 
     # Value filter
     if "key" in flt:
-        allowed_keys = {"type", "key", "value", "op", "value_type"}
+        allowed_keys = {"type", "key", "value", "op"}
         extra = set(flt) - allowed_keys
         if extra:
             raise PolicyRejectedError(f"unknown fields in value filter: {sorted(extra)}")
@@ -196,8 +237,15 @@ def _validate_filter(
         op = str(flt.get("op", "equal"))
         if op not in ALLOWED_OPS:
             raise PolicyRejectedError(f"operator not allowed: {op}")
+        wanted = flt.get("value")
+        if op not in ("absent", "present") and wanted is None:
+            raise PolicyRejectedError("a value filter needs a value")
+        if op in ("in", "not-in") and (not isinstance(wanted, list) or not wanted):
+            raise PolicyRejectedError(f"{op} needs a list of values")
+        if op in _ORDER_OPS and not _is_number(wanted):
+            raise PolicyRejectedError(f"{op} needs a number")
         if op == "regex":
-            _check_regex(flt.get("value"))
+            _check_regex(wanted)
         fields_used.add(field_name)
         return
 

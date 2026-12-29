@@ -15,6 +15,9 @@ cloudspartanx snapshot diff --old snap1.json --new snap2.json
 # Filter findings from a JSON file
 cloudspartanx findings --file findings.json --severity High
 
+# Make a snapshot file with its findings (simulated AWS)
+cloudspartanx scan --code terraform --fake --snapshot-out snap.json
+
 # Check reverse impact of changing a resource
 cloudspartanx impact --snapshot snap.json --resource <resource_key>
 
