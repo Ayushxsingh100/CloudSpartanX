@@ -23,6 +23,10 @@ api = [
     "cryptography==51.0.1",
 ]
 
+mcp = [
+    "mcp==2.4.1",
+]
+
 [project.scripts]
 cloudspartanx = "cloudspartanx.cli:main"
 
@@ -38,6 +42,7 @@ where = ["src"]
 include = ["cloudspartanx*"]
 
 [tool.setuptools.package-data]
+cloudspartanx = ["data/*.json"]
 cloudspartanx_api = ["migrations/alembic.ini"]
 
 [tool.black]

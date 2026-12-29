@@ -715,6 +715,94 @@ def _guard_explain(args: argparse.Namespace, now: Any) -> int:
     return 0
 
 
+def _cmd_change(args: argparse.Namespace) -> int:
+    try:
+        from cloudspartanx.change_command import format_change, run_change
+
+        provider, model_name = None, ""
+        if args.model:
+            from cloudspartanx.fixer import make_provider
+
+            provider, _, model_name, notice = make_provider(args.model)
+            if notice:
+                print(notice)
+        if bool(args.snapshot) != bool(args.state):
+            raise ValueError("the impact needs both --snapshot and --state")
+        result = run_change(
+            Path(args.code),
+            args.request,
+            output_dir=Path(args.output) if args.output else None,
+            github=args.github,
+            base_branch=args.base,
+            snapshot=Path(args.snapshot) if args.snapshot else None,
+            state=Path(args.state) if args.state else None,
+            provider=provider,
+            model_name=model_name,
+        )
+        print(format_change(result))
+        return result.exit_code
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
+def _cmd_cost(args: argparse.Namespace) -> int:
+    try:
+        from cloudspartanx.cost import estimate_code
+
+        estimate = estimate_code(Path(args.code))
+        if args.json:
+            print(json.dumps(estimate.to_dict() if estimate else None, indent=2))
+        else:
+            print(f"Cost: {estimate.label if estimate else 'nothing with a price in this code'}")
+        return 0
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
+def _cmd_ask(args: argparse.Namespace) -> int:
+    try:
+        from cloudspartanx.assistant import ProjectFacts, ask, load_findings
+        from cloudspartanx.guard_rules import load_rules_file
+        from cloudspartanx.snapshot import load_snapshot
+
+        facts = ProjectFacts(
+            snapshot=load_snapshot(Path(args.snapshot)) if args.snapshot else None,
+            rules=load_rules_file(Path(args.guard_rules)) if args.guard_rules else None,
+            code_dir=Path(args.code) if args.code else None,
+        )
+        # A snapshot file holds its findings, unless a file with findings is named.
+        listed = args.findings or args.snapshot
+        facts.findings = load_findings(Path(listed)) if listed else None
+        provider, model_name = None, ""
+        if args.model:
+            from cloudspartanx.fixer import make_provider
+
+            provider, _, model_name, notice = make_provider(args.model)
+            if notice:
+                print(notice)
+        answer = ask(args.question, facts, provider=provider, model_name=model_name)
+        print(answer.text)
+        if answer.sources:
+            print("Sources: " + ", ".join(answer.sources[:20]))
+        return 0 if answer.status == "ok" else 2
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
+def _cmd_mcp(args: argparse.Namespace) -> int:
+    try:
+        from cloudspartanx.mcp_server import build_server
+
+        build_server([Path(r) for r in args.root]).run("stdio")
+        return 0
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cloudspartanx",
@@ -893,6 +981,37 @@ def build_parser() -> argparse.ArgumentParser:
         p_gx.add_argument("--rules", required=True, help="Rules file made with guard explain --out")
         p_gx.add_argument("--snapshot", required=True, nargs="+", help="Snapshot JSON files")
         p_gx.set_defaults(func=_cmd_guard)
+
+    p_chg = sub.add_parser("change", help="Turn a wish in plain words into a checked change")
+    p_chg.add_argument("--code", required=True, help="Folder with the Terraform code")
+    p_chg.add_argument("--request", required=True, help="For example: double my EC2 instances")
+    p_chg.add_argument("--output", help="Folder for patch.diff and the pull request text")
+    p_chg.add_argument("--github", action="store_true", help="Open a pull request, only on a Pass")
+    p_chg.add_argument("--base", default="main", help="Branch the pull request goes to")
+    p_chg.add_argument("--snapshot", help="Snapshot JSON, to show what the change touches")
+    p_chg.add_argument("--state", help="Terraform state file, to find the server in the snapshot")
+    p_chg.add_argument("--model", help="AI model for requests the program cannot read")
+    p_chg.set_defaults(func=_cmd_change)
+
+    p_cost = sub.add_parser("cost", help="Estimate what Terraform code costs per month")
+    p_cost.add_argument("--code", required=True, help="Folder with the Terraform code")
+    p_cost.add_argument("--json", action="store_true", help="Print JSON")
+    p_cost.set_defaults(func=_cmd_cost)
+
+    p_ask = sub.add_parser("ask", help="Ask a question about findings, impact, rules or cost")
+    p_ask.add_argument("question")
+    p_ask.add_argument("--findings", help="JSON file with findings")
+    p_ask.add_argument("--snapshot", help="Snapshot JSON file")
+    p_ask.add_argument("--guard-rules", help="JSON file with guard rules")
+    p_ask.add_argument("--code", help="Folder with the Terraform code")
+    p_ask.add_argument("--model", help="AI model that may choose which question this is")
+    p_ask.set_defaults(func=_cmd_ask)
+
+    p_mcp = sub.add_parser("mcp", help="Read-only MCP server on standard input and output")
+    p_mcp.add_argument(
+        "--root", action="append", required=True, help="Folder it may read (can be repeated)"
+    )
+    p_mcp.set_defaults(func=_cmd_mcp)
 
     return parser
 

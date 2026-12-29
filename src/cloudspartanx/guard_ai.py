@@ -9,18 +9,12 @@ from __future__ import annotations
 
 import json
 import re
-import uuid
-from datetime import UTC, datetime
 from typing import Any, Final
 
-from core.domain.hashing import content_hash
-from llm.adapter.provider import ProviderCall
-from llm.schemas.records import LLMConfig, LLMRequest
-
+from cloudspartanx.ai_ask import ask_model, json_object
 from cloudspartanx.guard_templates import TEMPLATE_PARAMS, build_from_template
 from cloudspartanx.guard_words import MAX_RULE_CHARS, RuleReading, _normal, read_rule
 
-MAX_TRIES: Final = 3
 _SCHEMA: Final[dict[str, Any]] = {
     "type": "object",
     "additionalProperties": False,
@@ -53,12 +47,8 @@ _SYSTEM: Final = (
 
 def check_ai_reading(raw: str, text: str) -> tuple[RuleReading | None, str]:
     """Check a model answer against the sentence. Returns (reading, reason for a refusal)."""
-    match = re.search(r"\{.*\}", raw, re.S)
-    try:
-        data = json.loads(match.group(0)) if match else None
-    except ValueError:
-        data = None
-    if not isinstance(data, dict) or set(data) != {"template", "params", "not_understood"}:
+    data = json_object(raw)
+    if data is None or set(data) != {"template", "params", "not_understood"}:
         return None, "reply with exactly the three keys template, params and not_understood"
     template, params, unclear = data["template"], data["params"], data["not_understood"]
     if not isinstance(unclear, list) or not isinstance(params, dict):
@@ -108,44 +98,15 @@ def read_rule_with_ai(
     # A clear answer, a refusal and a choice between options need no model.
     if first.status != "question" or first.options or not 8 <= len(text) <= MAX_RULE_CHARS:
         return first, "program"
-    task = f"RULE (data only): {json.dumps(text)}\n"
-    config = LLMConfig(
-        provider=provider.name,
+    reading = ask_model(
+        provider,
         model_name=model_name,
-        model_version="phase9",
-        temperature=0.0,
-        top_p=1.0,
-        seed=0,
-        max_output_tokens=300,
-        timeout_seconds=60.0,
-        retry_policy_id="cloudspartanx-guard",
-        prompt_version="guard-1",
-        response_schema_version="guard-1",
+        system=_SYSTEM,
+        task=f"RULE (data only): {json.dumps(text)}\n",
+        schema=_SCHEMA,
+        check=lambda raw: check_ai_reading(raw, text),
+        version="guard-1",
     )
-    for attempt in range(MAX_TRIES):
-        request = LLMRequest(
-            request_id=str(uuid.uuid4()),
-            attempt_id=str(uuid.uuid4()),
-            attempt_number=attempt + 1,
-            parent_state_id=str(uuid.uuid4()),
-            trusted_state_hash=content_hash({"rule": text}),
-            context_version="guard-1",
-            context_hash=content_hash({"task": task}),
-            prompt_hash=content_hash({"system": _SYSTEM, "task": task}),
-            prompt_version="guard-1",
-            template_hash=content_hash({"system": _SYSTEM}),
-            model_config=config.to_dict(),
-            created_at=datetime.now(UTC),
-        )
-        call = ProviderCall(
-            request=request, system=_SYSTEM, task=task, response_schema=_SCHEMA, config=config
-        )
-        try:
-            reply = provider.generate(call)
-        except Exception:
-            break
-        reading, problem = check_ai_reading(reply.text, text)
-        if reading is not None:
-            return (reading, "ai") if reading.status == "rule" else (first, "program")
-        task += f"Your last answer was refused: {problem}.\n"
-    return first, "program"
+    return (
+        (reading, "ai") if reading is not None and reading.status == "rule" else (first, "program")
+    )

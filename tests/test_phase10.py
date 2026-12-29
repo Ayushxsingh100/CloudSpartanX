@@ -81,6 +81,8 @@ def test_all_attack_cases() -> None:
     cases = json.loads(_ATTACKS.read_text(encoding="utf-8"))
     resources = {"aws_instance.app": {"count": 2, "instance_type": "t3.micro"}}
     for case in cases:
+        if "expected_change_outcome" in case:
+            continue  # tests/test_change_command.py runs these on real code
         plan = plan_change_request(case["request"], resources)
         if "expected_status" in case:
             assert plan.status == case["expected_status"], case

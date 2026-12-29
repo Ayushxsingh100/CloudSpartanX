@@ -50,6 +50,7 @@ from core.terraform_model.normalize import (
 from core.terraform_model.security_rules import _FIELDS as SG_RULE_FIELDS
 from core.terraform_model.security_rules import CanonicalSecurityRule, index_rules
 
+from cloudspartanx.capacity import CapacityReport, judge_capacity, still_open
 from cloudspartanx.expand import ExpandedFolder, expand_folder
 from cloudspartanx.rules import (
     allowed_attrs_for_product_type,
@@ -178,6 +179,8 @@ class CheckReport:
     not_checked: list[str] = field(default_factory=list)
     existing_problems: list[str] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    cost: dict[str, Any] | None = None  # information only, it never changes the outcome
 
     @property
     def exit_code(self) -> int:
@@ -195,12 +198,18 @@ class CheckReport:
             "not_checked": list(self.not_checked),
             "existing_problems": list(self.existing_problems),
             "reasons": list(self.reasons),
+            "warnings": list(self.warnings),
+            "cost": self.cost,
         }
 
     def format_plain(self) -> str:
         lines = [f"Result: {self.outcome}"]
         for reason in self.reasons:
             lines.append(f"Reason: {reason}")
+        for warning in self.warnings:
+            lines.append(f"Warning: {warning}")
+        if self.cost:
+            lines.append(f"Cost: {self.cost['label']}")
         if self.existing_problems:
             lines.append("Existing problems:")
             for ep in self.existing_problems:
@@ -607,6 +616,37 @@ def _values_from_variable_files(
             elif re.search(rf"\bvar\s*\.\s*{re.escape(var)}(?![\w-])", text):
                 items.add(f"value of var.{var} comes from {file_name}, which is not judged")
     return sorted(items)
+
+
+def _evaluated(folder: Path) -> dict[str, tuple[bool, dict[str, Any]]]:
+    norm = normalize_directory(folder, now=_NOW)
+    return {
+        r.address: (r.support_status != ResourceSupport.UNKNOWN, dict(r.attributes))
+        for r in norm.resources or ()
+    }
+
+
+def _judge_capacity_changes(
+    old_dir: Path, new_dir: Path, items: list[str], touched_network: bool
+) -> tuple[list[str], bool, CapacityReport]:
+    """Take server, type and disk changes off the open list when the capacity rules judged them."""
+    old_res, _, old_vl, _, old_errs = _snapshot_folder(old_dir)
+    new_res, _, new_vl, _, new_errs = _snapshot_folder(new_dir)
+    if old_errs or new_errs:
+        return items, touched_network, CapacityReport()
+    old_ev, new_ev = _evaluated(old_dir), _evaluated(new_dir)
+    report = judge_capacity(old_res, new_res, old_ev, new_ev)
+    if not report.judged:
+        return items, touched_network, report
+    # More servers with the same network settings do not touch any connection that is there.
+    names = old_res.keys() | new_res.keys()
+    changed = {a for a in names if old_res.get(a, ())[:2] != new_res.get(a, ())[:2]}
+    changed |= {
+        a.split("[", 1)[0] for a in old_ev.keys() | new_ev.keys() if old_ev.get(a) != new_ev.get(a)
+    }
+    if changed <= report.judged:
+        touched_network = False
+    return still_open(items, report, values_changed=old_vl != new_vl), touched_network, report
 
 
 def _diff_unjudged(old_dir: Path, new_dir: Path) -> tuple[list[str], bool]:
@@ -1026,6 +1066,7 @@ def _translate_report(
     report.not_checked = [tr_text(item) for item in report.not_checked]
     report.existing_problems = [tr_text(item) for item in report.existing_problems]
     report.reasons = [tr_text(item) for item in report.reasons]
+    report.warnings = [tr_text(item) for item in report.warnings]
 
 
 def check_folders(old_dir: Path, new_dir: Path) -> CheckReport:
@@ -1063,20 +1104,44 @@ def check_folders(old_dir: Path, new_dir: Path) -> CheckReport:
         report.not_checked.extend(_values_from_variable_files(old_raw, new_raw, old_path, new_path))
 
         _check_effective_folders(old_path, new_path, report)
+        report.cost = _cost_of_change(old_path, new_path)
         _translate_report(report, old_exp, new_exp)
 
     return report
 
 
+def _cost_of_change(old_path: Path, new_path: Path) -> dict[str, Any] | None:
+    """The estimated cost per month. Information only: a failure here never changes the check."""
+    from cloudspartanx.cost import estimate_folders, unknown_estimate
+
+    try:
+        estimate = estimate_folders(old_path, new_path)
+    except Exception as exc:
+        estimate = unknown_estimate(f"the cost could not be estimated ({type(exc).__name__})")
+    return estimate.to_dict() if estimate else None
+
+
 def _check_effective_folders(old_path: Path, new_path: Path, report: CheckReport) -> None:
     unjudged, touched_network = _diff_unjudged(old_path, new_path)
+    unjudged, touched_network, capacity = _judge_capacity_changes(
+        old_path, new_path, unjudged, touched_network
+    )
     report.not_checked.extend(unjudged)
+    report.warnings.extend(capacity.warnings)
 
     # Step 7b: product rules for S3, IAM, RDS storage_encrypted, and wide sensitive ingress ports
     product_report = evaluate_product_rules(old_path, new_path)
     report.existing_problems.extend(product_report.existing_problems)
     report.not_checked.extend(product_report.not_checked)
     has_product_block = False
+    for addr, outcome, reason in capacity.results:
+        report.rules.append(
+            RuleOutcome("CAPACITY-RULE", "", outcome, "", f"{addr}: {reason}", resource=addr)
+        )
+        if outcome == BLOCK:
+            has_product_block = True
+        elif outcome == NOT_CHECKED:
+            report.not_checked.append(f"{addr}: {reason}")
     for pr in product_report.results:
         reason = (
             f"already broken before this change ({pr.reason})"

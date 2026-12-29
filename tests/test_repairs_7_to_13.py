@@ -276,7 +276,7 @@ def test_scan_writes_a_snapshot_with_its_findings(tmp_path: Path, monkeypatch: A
         ("upgrade web to 3", ("question", "", None)),
         ("set web count to 3 and to 9", ("question", "", None)),
         ("set web to t3.small and 4 servers", ("question", "", None)),
-        ("add 2 servers to web", ("question", "", None)),
+        ("add 2 servers to web", ("plan", "count", 4)),
         ("set the disk of web to 1 TB", ("question", "", None)),
         ("double my database", ("refused", "", None)),
     ],

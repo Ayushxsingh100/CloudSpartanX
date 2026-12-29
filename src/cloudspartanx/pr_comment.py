@@ -42,6 +42,8 @@ def build_comment_body(
     rules: list[tuple[str, str, str, str]] = (),
     not_checked: list[str] = (),
     note: str = "",
+    cost: str = "",
+    warnings: list[str] = (),
 ) -> str:
     """Build a bounded, escaped Markdown PR comment with hidden marker and commit SHA."""
     marker_id = folder_marker_id(code_path)
@@ -52,8 +54,11 @@ def build_comment_body(
         "",
         f"- **Folder:** {escape_comment_text(code_path)}",
         f"- **Commit:** `{safe_sha[:7].lower()}`",
-        # Reserved for Phase 10 cost estimate section.
     ]
+    if cost:
+        lines.append(f"- **Cost:** {escape_comment_text(cost)}")
+    for warning in warnings:
+        lines.append(f"- **Warning:** {escape_comment_text(warning)}")
     if note:
         lines.append(f"- **Note:** {escape_comment_text(note)}")
     if reasons:
