@@ -45,6 +45,7 @@ from llm.schemas.records import (
 from llm.schemas.repair_response import RESPONSE_SCHEMA_VERSION, RepairStatus
 from llm.validation.patch import PatchValidator, TerraformCheck
 
+from cloudspartanx.assistant import ai_enabled
 from cloudspartanx.checker import BLOCK, NOT_CHECKED, PASS, CheckReport, check_folders
 from cloudspartanx.gemini_provider import GEMINI_FREE_TIER_WARNING, GeminiProvider
 from cloudspartanx.guide import GUIDE_VERSION, GuidedProvider, code_for
@@ -514,6 +515,8 @@ def make_provider(
     if model_spec == "scripted":
         replies = scripted_replies if scripted_replies is not None else _scripted_demo_replies()
         return FakeProvider(replies), "fake", "scripted", SCRIPTED_NOTICE
+    if not ai_enabled():
+        raise ValueError("AI is switched off (CSX_AI_ENABLED). Everything else works without it.")
     if model_spec.startswith("ollama:"):
         model_name = model_spec.split(":", 1)[1].strip()
         if not model_name:

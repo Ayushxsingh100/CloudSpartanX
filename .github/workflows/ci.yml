@@ -36,7 +36,7 @@ jobs:
       - name: Install engine, product, and dev tools
         run: |
           python -m pip install --no-deps -e ./engine
-          python -m pip install -e ".[fake]"
+          python -m pip install -e ".[fake,mcp]"
           python -m pip install pytest black ruff
       - name: Formatting (black)
         run: black --check src tests

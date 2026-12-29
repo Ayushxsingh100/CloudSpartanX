@@ -169,9 +169,10 @@ def _commit_identity(repo: Path) -> list[str]:
 def propose_fix(
     old_dir: Path,
     new_dir: Path,
-    fix_result: FixResult,
+    fix_result: FixResult | None,
     *,
     problem_summary: str,
+    change_text: tuple[str, str] | None = None,
     output_dir: Path | None = None,
     github: bool = False,
     repo_root: Path | None = None,
@@ -183,7 +184,12 @@ def propose_fix(
     code_subdir: str = ".",
     ai_explanation: dict[str, str] | None = None,
 ) -> ProposalResult:
-    """Re-verify the exact files and either write a dry-run folder or open a GitHub PR."""
+    """Re-verify the exact files and either write a dry-run folder or open a GitHub PR.
+
+    A change that a person asked for has no fix result. Then ``change_text`` is (title, body).
+    """
+    if (fix_result is None) == (change_text is None):
+        raise ValueError("give either a fix result or the text of a change")
     old_path = Path(old_dir)
     new_path = Path(new_dir)
     old_check_dir = old_path / code_subdir if code_subdir != "." else old_path
@@ -195,11 +201,12 @@ def propose_fix(
             f"re-check did not pass ({recheck.outcome}): {'; '.join(recheck.reasons)}"
         )
 
-    is_s3 = (
+    is_s3 = fix_result is not None and (
         fix_result.target_sg_address.startswith("aws_s3_bucket.")
         or ".aws_s3_bucket." in fix_result.target_sg_address
     )
-    if not is_s3:
+    ssh_guard = fix_result is not None and not is_s3
+    if ssh_guard:
         guard_ok, guard_violations = check_ssh_extra_guard(
             new_check_dir, fix_result.target_sg_address, old_dir=old_check_dir
         )
@@ -210,15 +217,18 @@ def propose_fix(
 
     dirs = source_dirs(old_path, old_check_dir)
     diff_text = _unified_diff(old_path, new_path, dirs)
-    problem = "public access" if is_s3 else "open SSH"
-    title = f"Fix {problem} on {fix_result.target_sg_address}"
-    body = _format_pr_body(
-        problem_summary=problem_summary,
-        fix_result=fix_result,
-        recheck=recheck,
-        diff_text=diff_text,
-        ai_explanation=ai_explanation,
-    )
+    if change_text is not None:
+        title, body = change_text
+    else:
+        problem = "public access" if is_s3 else "open SSH"
+        title = f"Fix {problem} on {fix_result.target_sg_address}"
+        body = _format_pr_body(
+            problem_summary=problem_summary,
+            fix_result=fix_result,
+            recheck=recheck,
+            diff_text=diff_text,
+            ai_explanation=ai_explanation,
+        )
 
     if output_dir is not None:
         out = Path(output_dir)
@@ -300,7 +310,7 @@ def propose_fix(
                             f"worktree re-check did not pass ({wt_check.outcome}): "
                             f"{'; '.join(wt_check.reasons)}"
                         )
-                    if not is_s3:
+                    if ssh_guard:
                         wt_guard_ok, wt_guard_violations = check_ssh_extra_guard(
                             wt_new_check, fix_result.target_sg_address, old_dir=wt_base_check
                         )

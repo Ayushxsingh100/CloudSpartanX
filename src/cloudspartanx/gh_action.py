@@ -50,6 +50,11 @@ def format_job_summary(
     if report.outcome == NOT_CHECKED and not_checked_mode == "warn":
         lines.append("- **Note:** Not checked is a warning only; it is **not** a Pass.")
 
+    if report.cost:
+        lines.append(f"- **Cost:** {escape_md(report.cost['label'])}")
+    for warning in report.warnings:
+        lines.append(f"- **Warning:** {escape_md(warning)}")
+
     if report.reasons:
         lines.extend(["", "### Reasons"])
         for reason in report.reasons:
@@ -199,6 +204,8 @@ def _maybe_post_pr_comment(
             rules=[(r.invariant_id, r.pair, r.outcome, r.reason) for r in report.rules],
             not_checked=list(report.not_checked),
             note=note,
+            cost=str((report.cost or {}).get("label", "")),
+            warnings=list(report.warnings),
         )
         upsert_pr_comment(
             api_url=api_url,

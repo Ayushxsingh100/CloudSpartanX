@@ -46,6 +46,40 @@ cloudspartanx scan --code terraform --fake --guard-rules guard-rules.json
 
 Always read the line "It checks this". It is made from the rule itself. If your sentence is not clear, you get a question and no rule. A scan cannot check tags other than the name, other regions, prices, or how much something is used.
 
+## Change servers with a sentence
+
+```powershell
+# Shows the change, the check, the cost and the warnings. Your files stay as they are.
+cloudspartanx change --code terraform --request "double my EC2 instances"
+
+# The same, and open a pull request if the check says Pass
+cloudspartanx change --code terraform --request "add 2 servers to web" --github
+
+# What does this code cost per month?
+cloudspartanx cost --code terraform
+```
+
+You can ask for more servers, another server type, a larger main disk or one more disk. One sentence is one change. If it is not clear, you get a question. The cost is an estimate for `us-east-1`. Traffic, public IP addresses, backups and taxes are not in it.
+
+A higher limit than 5 new servers or 500 GB needs `CSX_MAX_NEW_SERVERS` or `CSX_MAX_STORAGE_GB`. Other server types need `CSX_ALLOWED_SERVER_TYPES`.
+
+## Ask questions
+
+```powershell
+cloudspartanx ask "how many high findings are there" --snapshot snap.json
+cloudspartanx ask "what depends on sg-0123456789" --snapshot snap.json
+cloudspartanx ask "which guard rules are broken" --snapshot snap.json --guard-rules guard-rules.json
+```
+
+## Use it from an AI tool (MCP)
+
+```powershell
+pip install -e ".[mcp]"
+cloudspartanx mcp --root C:\path\to\terraform
+```
+
+The server has four read-only tools: check two folders, explain a finding, show the impact, estimate the cost. It reads only below the folders you name, and it has no network port.
+
 ## Key safety rules
 
 - An unknown value is never a Pass.

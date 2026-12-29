@@ -25,6 +25,7 @@ _FORBIDDEN_PATTERNS: Final[tuple[tuple[str, str], ...]] = (
     ("\\.\\./|\\.\\.\\\\|/etc/", "path traversal is refused"),
 )
 
+MAX_REQUEST_CHARS: Final = 500
 _NEGATION_RE: Final = re.compile(
     r"\b(?:don'?t|do\s+not|never|not|no|without|undo|cancel|stop|instead\s+of|unless|if)\b",
     re.IGNORECASE,
@@ -40,6 +41,39 @@ _STORAGE_WORD_RE: Final = re.compile(
 )
 _SIZE_WORD_RE: Final = re.compile(
     r"\b(?:size|bigger|larger|smaller|faster|stronger|memory|ram|v?cpus?|cores?|type|power)\b",
+    re.IGNORECASE,
+)
+_ONE_SERVER_RE: Final = re.compile(r"\b(?:server|instance|machine)\b", re.IGNORECASE)
+_MANY_SERVERS_RE: Final = re.compile(
+    r"\b(?:count|number|how\s+many|servers|instances|machines|copies|replicas)\b", re.IGNORECASE
+)
+# A second wish, a condition or a time. One request is one change.
+_MORE_RE: Final = re.compile(
+    r"\b(?:and|then|also|plus|but|except|only|after|before|when|until|tomorrow|tonight|weekends?)\b|&",
+    re.IGNORECASE,
+)
+_ADD_RE: Final = re.compile(r"\b(?:add|launch|create|start|attach|give)\b", re.IGNORECASE)
+_ADD_SERVERS_RE: Final = re.compile(
+    rf"\b(?:add|launch|create|start)\s+\d+\s+(?:more\s+|new\s+|extra\s+)*{_SERVERS}\b",
+    re.IGNORECASE,
+)
+_NEW_DISK_RE: Final = re.compile(
+    r"\b(?:add|attach|create|give)\b.*?\b(?:\d+\s*-?\s*(?:gb|gib)\s+(?:(?:new|extra|encrypted)\s+)*"
+    r"(?:disk|volume)|(?:disk|volume)\s+(?:of|with)\s+\d+\s*(?:gb|gib))\b",
+    re.IGNORECASE,
+)
+_WORD_NUMBERS: Final = {
+    "a": 1,
+    "an": 1,
+    "one": 1,
+    "another": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+}
+_WORD_NUMBER_RE: Final = re.compile(
+    rf"\b(an?|one|another|two|three|four|five)(?=\s+(?:more\s+|new\s+|extra\s+)*{_SERVERS}\b)",
     re.IGNORECASE,
 )
 _UNIT_RE: Final = re.compile(r"\b(?:tb|tib|mb|mib|terabytes?|percent)\b|%", re.IGNORECASE)
@@ -61,10 +95,31 @@ _TYPE_RE: Final = re.compile(
 class ChangePlan:
     status: str  # "plan" | "refused" | "question"
     resource: str = ""
-    change_kind: str = ""  # "count" | "instance_type" | "root_volume_size_gb"
+    change_kind: str = ""  # "count" | "instance_type" | "root_volume_size_gb" | "new_disk_gb"
     old_value: int | str | None = None
     new_value: int | str | None = None
     message: str = ""
+
+
+_LABELS: Final = {"count": "count", "root_volume_size_gb": "root disk size (GB)"}
+
+
+def make_plan(target: str, kind: str, current: dict[str, object], value: int | str) -> ChangePlan:
+    old = current.get(kind, 1 if kind == "count" else None)
+    if kind == "new_disk_gb":
+        message = f"add one new encrypted disk of {value} GB to {target}"
+    elif kind == "instance_type":
+        message = f"change instance_type on {target} to {value}"
+    else:
+        message = f"change {_LABELS[kind]} of {target} from {old} to {value}"
+    return ChangePlan(
+        status="plan",
+        resource=target,
+        change_kind=kind,
+        old_value=old if isinstance(old, (int, str)) else None,
+        new_value=value,
+        message=message,
+    )
 
 
 def plan_change_request(
@@ -75,6 +130,11 @@ def plan_change_request(
     text = str(request_text or "").strip()
     if not text:
         return ChangePlan(status="question", message="What resource and change would you like?")
+
+    if len(text) > MAX_REQUEST_CHARS:
+        return ChangePlan(
+            status="refused", message=f"a request can have {MAX_REQUEST_CHARS} letters"
+        )
 
     low = text.lower()
     for pat, reason in _FORBIDDEN_PATTERNS:
@@ -124,6 +184,9 @@ def plan_change_request(
     words = text
     for name in (target, target.split(".")[-1]):
         words = re.sub(rf"(?<![\w.-]){re.escape(name)}(?![\w-])", " ", words)
+    words = re.sub(r"\bec2\b", " ", words, flags=re.IGNORECASE)
+    if _ADD_RE.search(words) and not re.search(r"\d", words):
+        words = _WORD_NUMBER_RE.sub(lambda m: str(_WORD_NUMBERS[m.group(1).lower()]), words)
     types = {t.lower() for t in _TYPE_RE.findall(words)}
     words = _TYPE_RE.sub(" ", words)
     numbers = [int(n) for n in _NUMBER_RE.findall(words)]
@@ -132,8 +195,13 @@ def plan_change_request(
     about_count = bool(_COUNT_WORD_RE.search(words))
     about_size = bool(_SIZE_WORD_RE.search(words))
 
+    adding = bool(_ADD_RE.search(words))
+    if about_storage and _ONE_SERVER_RE.search(words) and not _MANY_SERVERS_RE.search(words):
+        about_count = False  # "the disk of my server" is about the disk
+
     if (
         _NEGATION_RE.search(words)
+        or _MORE_RE.search(words)
         or len(types) > 1
         or len(numbers) > 1
         or _UNIT_RE.search(words)
@@ -146,21 +214,23 @@ def plan_change_request(
     if types:
         if about_storage:
             return _unclear(target)
-        new_t = types.pop()
-        return ChangePlan(
-            status="plan",
-            resource=target,
-            change_kind="instance_type",
-            old_value=str(cur.get("instance_type") or ""),
-            new_value=new_t,
-            message=f"change instance_type on {target} to {new_t}",
-        )
+        return _unclear(target) if adding else make_plan(target, "instance_type", cur, types.pop())
+
+    if adding:
+        old = cur.get("count", 1)
+        if len(numbers) == 1 and _NEW_DISK_RE.search(words) and not about_count:
+            return make_plan(target, "new_disk_gb", cur, numbers[0])
+        if len(numbers) != 1 or about_storage or not _ADD_SERVERS_RE.search(words):
+            return _unclear(target)
+        if not isinstance(old, int) or isinstance(old, bool):
+            return ChangePlan(status="refused", message=f"current count of {target} is unknown")
+        return make_plan(target, "count", cur, old + numbers[0])
 
     if about_storage:
         if about_size and not (doubled or numbers):
             return _unclear(target)
         kind, label = "root_volume_size_gb", "root disk size (GB)"
-        old: object = cur.get(kind)
+        old = cur.get(kind)
     elif about_size:
         # "Twice as big" can mean another server type, and there is no rule to pick one.
         return _unclear(target)
@@ -179,14 +249,7 @@ def plan_change_request(
     else:
         return _unclear(target)
 
-    return ChangePlan(
-        status="plan",
-        resource=target,
-        change_kind=kind,
-        old_value=old if isinstance(old, int) else None,
-        new_value=new_value,
-        message=f"change {label} of {target} from {old} to {new_value}",
-    )
+    return make_plan(target, kind, cur, new_value)
 
 
 def _unclear(target: str) -> ChangePlan:
@@ -194,6 +257,7 @@ def _unclear(target: str) -> ChangePlan:
         status="question",
         message=(
             f"What exactly should change on {target}? Name one change, for example "
-            "'set count to 4', 'change the type to t3.small' or 'set the disk to 50 GB'."
+            "'set count to 4', 'add 2 servers', 'change the type to t3.small', "
+            "'set the disk to 50 GB' or 'add a 50 GB disk'."
         ),
     )
