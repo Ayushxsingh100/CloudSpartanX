@@ -74,6 +74,47 @@ Invoke-RestMethod -Method Post -Uri "$url/guard/rules/$($saved.id)/on" -Headers 
 
 From then on the rule runs on every snapshot that you upload, and what breaks it becomes a finding. Other calls: `POST .../guard/read` (only look), `GET .../guard/rules`, `PUT` and `DELETE .../guard/rules/{id}`, `POST .../off`, `GET .../try`, `GET .../replay`, `GET .../guard/conflicts`. An unclear sentence answers with `422` and a question.
 
+## Approvals
+
+```powershell
+$env:CSX_API_URL = "http://127.0.0.1:8000"
+$env:CSX_API_TOKEN = $token
+
+# The server checks the change. Only a Pass can wait for an approval.
+cloudspartanx approval request --project <project> --old .\old --new .\new --resource aws_instance.web
+
+# Another owner or approver looks at it and approves the version they saw
+cloudspartanx approval show --project <project> --id <id>
+cloudspartanx approval approve --project <project> --id <id> --version <first 12 letters> --reason "Needed for the sale"
+
+# Right before use: yes only if exactly this code is approved and passes now
+cloudspartanx approval verify --project <project> --id <id> --old .\old --new .\new
+
+# After the merge. The next complete scan can make it Trusted.
+cloudspartanx approval merged --project <project> --id <id>
+cloudspartanx upload --project <project> --snapshot snap.json
+```
+
+The endpoints are `POST` and `GET .../fixes`, `GET .../fixes/{id}`, `POST .../fixes/{id}/decision`, `POST .../fixes/{id}/verify` and `POST .../fixes/{id}/merged`.
+
+## Messages to a webhook
+
+Off by default. Set `CSX_WEBHOOK_URL` in `.env` and start it with `docker compose -p csx-phase6 --profile webhook up -d`. An `.env` file from before this version also needs `CSX_DB_SENDER_PASSWORD` and `CSX_WEBHOOK_SECRET`, each a long random text.
+
+Events: `finding.serious`, `guard_rule.broken`, `drift.found`, `fix.waiting`, `fix.approved`, `fix.rejected`. Check the signature before you trust a message:
+
+```python
+import hashlib, hmac, time
+
+def is_real(secret: bytes, headers, body: bytes) -> bool:
+    stamp, event = headers["X-CSX-Timestamp"], headers["X-CSX-Event-Id"]
+    good = hmac.new(secret, f"{stamp}.{event}.".encode() + body, hashlib.sha256).hexdigest()
+    fresh = abs(time.time() - int(stamp)) < 300
+    return fresh and hmac.compare_digest(headers["X-CSX-Signature"], "sha256=" + good)
+```
+
+A message can arrive twice, so remember the event IDs that you have seen.
+
 ## Stop
 
 ```powershell

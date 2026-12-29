@@ -42,6 +42,7 @@ from cloudspartanx_api.config import (
     Settings,
 )
 from cloudspartanx_api.db import append_audit_event, connect, tx_lock, user_tx
+from cloudspartanx_api.fix_routes import add_fix_routes, end_approvals_of
 from cloudspartanx_api.schemas import (
     CreateProjectRequest,
     CreateTokenRequest,
@@ -958,6 +959,8 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             )
             row = cur.fetchone()
             assert row is not None
+            if body.role == "viewer":
+                end_approvals_of(cur, pid, uid)
             append_audit_event(
                 cur,
                 project_id=pid,
@@ -997,6 +1000,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                         409, "last_owner", "Conflict", "Project must keep at least one owner."
                     )
             cur.execute("DELETE FROM members WHERE project_id = %s AND user_id = %s", (pid, uid))
+            end_approvals_of(cur, pid, uid)
             append_audit_event(
                 cur,
                 project_id=pid,
@@ -1463,6 +1467,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             check_resource_record,
             snapshot_freshness,
         )
+        from cloudspartanx_api.fix_routes import messages_for_findings, prove_after_merge
         from cloudspartanx_api.guard_routes import run_rules_on_upload
 
         pid = _parse_uuid(project_id)
@@ -1744,6 +1749,24 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                     ),
                 )
 
+            opened = [updated_map[e.fingerprint] for e in events if e.to_state != e.from_state]
+            messages_for_findings(
+                cur,
+                pid,
+                [
+                    (r.rule, r.severity, r.resource_key)
+                    for r in opened
+                    if r.state in ("open", "reopened")
+                ],
+            )
+            prove_after_merge(
+                cur,
+                pid,
+                account_hash=body.account_hash,
+                captured_at=captured_at,
+                complete=is_complete,
+                coverage=dict(body.coverage),
+            )
             append_audit_event(
                 cur,
                 project_id=pid,
@@ -2219,6 +2242,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
     from cloudspartanx_api.guard_routes import add_guard_routes
 
     add_guard_routes(app, get_principal, _require_db)
+    add_fix_routes(app, get_principal, _require_db)
 
     # --- /v1/projects/{id}/graph & /impact (Phase 8D) ---
     @app.get("/v1/projects/{project_id}/graph")

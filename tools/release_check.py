@@ -1,7 +1,7 @@
 """Check of the building blocks of Phases 7 to 12 with hand-made values (Phase 14A).
 
-This does not prove a release: it does not run the real scan, fix or checker, and
-no command or web page uses the approval, change and drift parts yet.
+This does not prove a release: it does not run the real scan, fix or checker.
+The tests of each phase do that.
 
 Runs without AI models and without any real AWS account.
 """

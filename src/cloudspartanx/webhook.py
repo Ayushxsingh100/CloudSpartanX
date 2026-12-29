@@ -1,10 +1,10 @@
-"""Signing and address check for webhooks (Phase 12F). Nothing sends a webhook yet.
+"""Signing and address check for webhooks (Phase 12F).
 
 - HMAC-SHA256 over ``{timestamp}.{event_id}.{body}``; secret comes from env only.
 - HTTPS only.
 - Refuses private, loopback, link-local, multicast, reserved, and cloud metadata IPs.
-- The sender that is still to be built must connect to the checked address, never follow
-  redirects, and stop after 5 tries.
+- ``cloudspartanx_api.sender`` connects to the checked address, never follows redirects, and
+  stops after 5 tries.
 """
 
 from __future__ import annotations

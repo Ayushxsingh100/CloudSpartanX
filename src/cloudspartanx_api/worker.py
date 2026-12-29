@@ -16,6 +16,7 @@ from typing import Any, Final
 
 import psycopg
 
+from cloudspartanx.code_bundle import bundle_hash
 from cloudspartanx_api.config import (
     JOB_CLEANUP_INTERVAL_SECONDS,
     JOB_LEASE_SECONDS,
@@ -109,6 +110,7 @@ def cleanup_expired_inputs(database_url: str) -> int:
         cur.execute("DELETE FROM job_inputs WHERE expires_at <= now()")
         deleted = int(cur.rowcount or 0)
         cur.execute("DELETE FROM idempotency_keys WHERE expires_at <= now()")
+        cur.execute("DELETE FROM outbox_events WHERE created_at < now() - interval '7 days'")
         cur.execute("DELETE FROM rate_limits WHERE window_start < now() - interval '1 hour'")
         return deleted
 
@@ -275,10 +277,18 @@ def process_job(
             run_status = _map_outcome_status(str(result.get("outcome", "")))
             cur.execute(
                 """
-                INSERT INTO runs (project_id, source, reported_status, status, severity, payload)
-                VALUES (%s, 'server_check', NULL, %s, '', %s::jsonb)
+                INSERT INTO runs (project_id, source, reported_status, status, severity, payload,
+                                  job_id, old_hash, new_hash)
+                VALUES (%s, 'server_check', NULL, %s, '', %s::jsonb, %s, %s, %s)
                 """,
-                (project_id, run_status, json.dumps(result)),
+                (
+                    project_id,
+                    run_status,
+                    json.dumps(result),
+                    job_id,
+                    bundle_hash(job["old_files"]),
+                    bundle_hash(job["new_files"]),
+                ),
             )
             cur.execute("DELETE FROM job_inputs WHERE job_id = %s", (job_id,))
             append_audit_event(

@@ -37,6 +37,7 @@ services:
       CSX_MIGRATION_DATABASE_URL: postgresql://csx_owner:${CSX_DB_OWNER_PASSWORD}@db:5432/${CSX_DB_NAME:-cloudspartanx}
       CSX_DB_API_PASSWORD: ${CSX_DB_API_PASSWORD:?Run py -3.12 tools/dev_env.py first}
       CSX_DB_WORKER_PASSWORD: ${CSX_DB_WORKER_PASSWORD:?Run py -3.12 tools/dev_env.py first}
+      CSX_DB_SENDER_PASSWORD: ${CSX_DB_SENDER_PASSWORD:-}
     command:
       - sh
       - -ec
@@ -47,6 +48,8 @@ services:
           cur = conn.cursor(); \
           cur.execute(sql.SQL('ALTER ROLE csx_api WITH LOGIN PASSWORD {}').format(sql.Literal(os.environ['CSX_DB_API_PASSWORD']))); \
           cur.execute(sql.SQL('ALTER ROLE csx_worker WITH LOGIN PASSWORD {}').format(sql.Literal(os.environ['CSX_DB_WORKER_PASSWORD']))); \
+          pw = os.environ.get('CSX_DB_SENDER_PASSWORD', ''); \
+          pw and cur.execute(sql.SQL('ALTER ROLE csx_sender WITH LOGIN PASSWORD {}').format(sql.Literal(pw))); \
           conn.close()"
     depends_on:
       db:
@@ -68,6 +71,7 @@ services:
     environment:
       CSX_DATABASE_URL: postgresql://csx_api:${CSX_DB_API_PASSWORD}@db:5432/${CSX_DB_NAME:-cloudspartanx}
       CSX_CORS_ORIGINS: ${CSX_CORS_ORIGINS:-}
+      CSX_APPROVAL_DAYS: ${CSX_APPROVAL_DAYS:-7}
       CSX_SUPABASE_JWKS_URL: ${CSX_SUPABASE_JWKS_URL:-}
       CSX_SUPABASE_ISSUER: ${CSX_SUPABASE_ISSUER:-}
       CSX_SUPABASE_AUDIENCE: ${CSX_SUPABASE_AUDIENCE:-}
@@ -118,6 +122,32 @@ services:
       timeout: 5s
       retries: 5
     restart: unless-stopped
+
+  # Off by default. Start it with: docker compose --profile webhook up -d
+  sender:
+    profiles: ["webhook"]
+    image: csx-phase6-app
+    command: ["python", "-m", "cloudspartanx_api.sender"]
+    environment:
+      CSX_DATABASE_URL: postgresql://csx_sender:${CSX_DB_SENDER_PASSWORD:-}@db:5432/${CSX_DB_NAME:-cloudspartanx}
+      CSX_WEBHOOK_URL: ${CSX_WEBHOOK_URL:-}
+      CSX_WEBHOOK_SECRET: ${CSX_WEBHOOK_SECRET:-}
+      CSX_WEBHOOK_NAMES: ${CSX_WEBHOOK_NAMES:-false}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - api_edge
+      - internal
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 256m
+    restart: on-failure:3
 
 networks:
   api_edge:

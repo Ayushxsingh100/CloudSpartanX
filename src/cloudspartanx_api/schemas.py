@@ -231,3 +231,30 @@ class SwitchGuardRuleRequest(StrictModel):
 class SuppressFindingRequest(StrictModel):
     reason: str = Field(min_length=1, max_length=500)
     expires_at: str
+
+
+_HASH: Final = r"^[0-9a-f]{64}$"
+
+
+class VerifyFixRequest(StrictModel):
+    before_hash: str = Field(pattern=_HASH)
+    after_hash: str = Field(pattern=_HASH)
+    other_hash: str = Field(default="", pattern=r"^([0-9a-f]{64})?$")
+
+
+class RegisterFixRequest(VerifyFixRequest):
+    job_id: str
+    resource: str = Field(pattern=r"^[A-Za-z0-9_.\[\]\"/:-]{1,300}$")
+    change_kind: str = Field(pattern=r"^[a-z0-9_]{1,64}$")
+    pr_url: str = Field(
+        default="",
+        max_length=300,
+        pattern=r"^(https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+)?$",
+    )
+    finding_id: str | None = None
+
+
+class DecideFixRequest(StrictModel):
+    version_hash: str = Field(pattern=_HASH)
+    decision: Literal["approved", "rejected"]
+    reason: str = Field(min_length=1, max_length=500)
