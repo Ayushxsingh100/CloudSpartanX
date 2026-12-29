@@ -59,6 +59,21 @@ After a failed job, `POST .../jobs/{id}/retry` needs the same two sets of files 
 
 To try everything at once, run `py -3.12 tools/compose_smoke.py`. It adds one user and one project.
 
+## Guard rules
+
+```powershell
+$rule = @{ words = "No database may be public"; severity = "High" } | ConvertTo-Json
+$saved = Invoke-RestMethod -Method Post -Uri "$url/guard/rules" -Headers $headers `
+  -ContentType "application/json" -Body $rule
+$saved.plain   # read this first: it is what the rule really checks
+
+$hash = @{ policy_hash = $saved.policy_hash } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "$url/guard/rules/$($saved.id)/on" -Headers $headers `
+  -ContentType "application/json" -Body $hash
+```
+
+From then on the rule runs on every snapshot that you upload, and what breaks it becomes a finding. Other calls: `POST .../guard/read` (only look), `GET .../guard/rules`, `PUT` and `DELETE .../guard/rules/{id}`, `POST .../off`, `GET .../try`, `GET .../replay`, `GET .../guard/conflicts`. An unclear sentence answers with `422` and a question.
+
 ## Stop
 
 ```powershell

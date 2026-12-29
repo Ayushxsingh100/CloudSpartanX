@@ -7,7 +7,7 @@ The first version of this report said DONE for parts that were not finished. Thi
 | --- | --- | --- | --- |
 | 7 Inventory, findings, risk | Works on simulated AWS | Snapshot with findings, comparison, states, risk score, database, API | An upload command, a run on real AWS |
 | 8 Dependency map | Works on simulated AWS | Map and impact for networks, servers, databases, functions | Roles behind servers, load balancers, links from the Terraform code |
-| 9 Guard rules | Partly | 8 rule types, proof cases, `guard check` on a snapshot file | Rules in plain English, switching on, alerts, API and worker job |
+| 9 Guard rules | Works on simulated AWS | Rules in plain English, 13 rule types, questions, saving and switching in the API, alerts, comparison and replay | A run with a real AI model, a page on the website, the example export for Phase 11 |
 | 10 Change agent, cost | Building blocks only | Reading a request, change limits, cost formula | The command that writes the change and opens a pull request, a price list, assistant, MCP server |
 | 11 Own small model | Preparation only | Data set maker, scorer | Better test questions, training |
 | 12 Approval and drift | Building blocks only | Approval rules, folder hash, drift comparison, address check for webhooks | Database, API, commands, sending |

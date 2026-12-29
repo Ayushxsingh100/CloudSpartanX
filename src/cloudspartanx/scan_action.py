@@ -102,6 +102,18 @@ def build_findings_file(
     }
 
 
+def guard_finding_item(rule: dict[str, Any], resource_key: str) -> dict[str, Any]:
+    """A broken guard rule as a finding. The alert shows it, and no fixer takes it."""
+    resource = ":".join(resource_key.split(":")[3:])  # without the account part
+    return {
+        "address": mask_accounts(f"{rule['policy']['name']}: {resource}"),
+        "type": "GUARD_RULE",
+        "severity": str(rule["severity"]),
+        "file": "",
+        "line": 0,
+    }
+
+
 def write_findings_file(doc: dict[str, Any], path: Path) -> Path:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)

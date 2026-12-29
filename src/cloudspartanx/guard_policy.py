@@ -8,8 +8,6 @@ import json
 import re
 from typing import Any, Final
 
-import yaml
-
 ALLOWED_POLICY_FIELDS: Final[frozenset[str]] = frozenset(
     {"name", "resource", "filters", "description"}
 )
@@ -73,6 +71,14 @@ _ORDER_OPS: Final[frozenset[str]] = frozenset(
 )
 
 MAX_NESTING_DEPTH: Final = 4
+# The field that names one resource.
+ID_FIELDS: Final[dict[str, str]] = {
+    "aws.ec2": "InstanceId",
+    "aws.security-group": "GroupId",
+    "aws.rds": "DBInstanceIdentifier",
+    "aws.ebs": "VolumeId",
+    "aws.s3": "Name",
+}
 MAX_REGEX_LEN: Final = 128
 MAX_POLICY_BYTES: Final = 1_000_000
 
@@ -84,41 +90,39 @@ class PolicyRejectedError(ValueError):
     """Raised when a guard policy violates the strict allowlist."""
 
 
-class _StrictSafeLoader(yaml.SafeLoader):
-    pass
-
-
-def _no_duplicates_constructor(
-    loader: _StrictSafeLoader, node: yaml.MappingNode, deep: bool = False
-) -> dict[Any, Any]:
-    mapping: dict[Any, Any] = {}
-    for key_node, value_node in node.value:
-        key = loader.construct_object(key_node, deep=deep)
-        if key in mapping:
-            raise PolicyRejectedError(f"duplicate YAML key: {key}")
-        mapping[key] = loader.construct_object(value_node, deep=deep)
-    return mapping
-
-
-_StrictSafeLoader.add_constructor(
-    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
-    _no_duplicates_constructor,
-)
-
-
-def _compose_node_no_alias(self: _StrictSafeLoader, parent: Any, index: Any) -> Any:
-    if self.check_event(yaml.AliasEvent):
-        raise PolicyRejectedError("YAML aliases are not allowed")
-    return yaml.SafeLoader.compose_node(self, parent, index)
-
-
-_StrictSafeLoader.compose_node = _compose_node_no_alias  # type: ignore[method-assign]
-
-
 def load_policy_yaml(text: str) -> dict[str, Any]:
     """Safely load a single guard policy YAML without aliases or duplicate keys."""
     if len(text.encode("utf-8")) > MAX_POLICY_BYTES:
         raise PolicyRejectedError("policy exceeds 1 MB limit")
+    # Imported lazily so the API container (which handles JSON only) does not need PyYAML.
+    import yaml
+
+    class _StrictSafeLoader(yaml.SafeLoader):
+        pass
+
+    def _no_duplicates_constructor(
+        loader: _StrictSafeLoader, node: yaml.MappingNode, deep: bool = False
+    ) -> dict[Any, Any]:
+        mapping: dict[Any, Any] = {}
+        for key_node, value_node in node.value:
+            key = loader.construct_object(key_node, deep=deep)
+            if key in mapping:
+                raise PolicyRejectedError(f"duplicate YAML key: {key}")
+            mapping[key] = loader.construct_object(value_node, deep=deep)
+        return mapping
+
+    _StrictSafeLoader.add_constructor(
+        yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
+        _no_duplicates_constructor,
+    )
+
+    def _compose_node_no_alias(self: _StrictSafeLoader, parent: Any, index: Any) -> Any:
+        if self.check_event(yaml.AliasEvent):
+            raise PolicyRejectedError("YAML aliases are not allowed")
+        return yaml.SafeLoader.compose_node(self, parent, index)
+
+    _StrictSafeLoader.compose_node = _compose_node_no_alias  # type: ignore[method-assign]
+
     data = yaml.load(text, Loader=_StrictSafeLoader)  # noqa: S506
     if not isinstance(data, dict):
         raise PolicyRejectedError("policy must be a YAML mapping")

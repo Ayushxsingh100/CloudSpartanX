@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Final
 
-from cloudspartanx.guard_eval import evaluate_guard_policy
+from cloudspartanx.guard_eval import _parse_iso, evaluate_guard_policy
 from cloudspartanx.guard_policy import validate_policy
 from cloudspartanx.snapshot import snapshot_freshness
 
@@ -70,6 +70,7 @@ def guard_resources(snapshot: dict[str, Any], resource: str) -> list[dict[str, A
     for rec in records:
         if (rec.get("service"), rec.get("resource_type")) != want:
             continue
+        key = {"ResourceKey": rec.get("key")}
         a = rec.get("attributes") or {}
         rid = rec.get("aws_id")
         if resource == "aws.ec2":
@@ -77,6 +78,7 @@ def guard_resources(snapshot: dict[str, Any], resource: str) -> list[dict[str, A
                 continue  # AWS still lists a deleted server for about an hour.
             out.append(
                 {
+                    **key,
                     "InstanceId": rid,
                     "InstanceType": a.get("instance_type"),
                     "State": a.get("state"),
@@ -89,6 +91,7 @@ def guard_resources(snapshot: dict[str, Any], resource: str) -> list[dict[str, A
         elif resource == "aws.security-group":
             out.append(
                 {
+                    **key,
                     "GroupId": rid,
                     "GroupName": rec.get("name"),
                     "VpcId": a.get("vpc_id"),
@@ -98,6 +101,7 @@ def guard_resources(snapshot: dict[str, Any], resource: str) -> list[dict[str, A
         elif resource == "aws.rds":
             out.append(
                 {
+                    **key,
                     "DBInstanceIdentifier": rid,
                     "Engine": a.get("engine"),
                     "PubliclyAccessible": a.get("publicly_accessible"),
@@ -109,6 +113,7 @@ def guard_resources(snapshot: dict[str, Any], resource: str) -> list[dict[str, A
         elif resource == "aws.ebs":
             out.append(
                 {
+                    **key,
                     "VolumeId": rid,
                     "Size": a.get("size"),
                     "VolumeType": a.get("volume_type"),
@@ -118,7 +123,7 @@ def guard_resources(snapshot: dict[str, Any], resource: str) -> list[dict[str, A
                 }
             )
         else:
-            out.append({"Name": rid, **{k: a.get(k) for k in _S3_FIELD_READS}})
+            out.append({**key, "Name": rid, **{k: a.get(k) for k in _S3_FIELD_READS}})
     return out
 
 
@@ -136,8 +141,13 @@ def check_policy_on_snapshot(
     coverage = given if isinstance(given, dict) else {}
     reads = {name: coverage.get(name, "not_asked") for name in needed}
     state = snapshot_freshness({**snapshot, "coverage": reads}, now=now)
+    # A server is as old as it was when the snapshot was taken. What happened later is unknown.
+    taken = _parse_iso(snapshot.get("captured_at"))
     result = evaluate_guard_policy(
-        policy, guard_resources(snapshot, resource), now=now, snapshot_state=state
+        policy,
+        guard_resources(snapshot, resource),
+        now=min(taken, now) if taken else now,
+        snapshot_state=state,
     )
     result["reads"] = reads
     result["captured_at"] = snapshot.get("captured_at")

@@ -8,7 +8,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
-from cloudspartanx.guard_policy import partition_missing_fields, validate_policy
+from cloudspartanx.guard_policy import ID_FIELDS, partition_missing_fields, validate_policy
 from cloudspartanx.rules import _is_wide_public_cidr
 
 
@@ -161,6 +161,10 @@ def evaluate_guard_policy(
     - A stale or partial snapshot NEVER returns ``clean``.
     """
     required_fields = validate_policy(policy)
+    only = _scope_ids(policy)
+    if only is not None:
+        id_field = ID_FIELDS[policy["resource"]]
+        resources = [r for r in resources if r.get(id_field) is None or r[id_field] in only]
     checkable, missing = partition_missing_fields(resources, required_fields)
 
     breaches: list[dict[str, Any]] = []
@@ -188,9 +192,73 @@ def evaluate_guard_policy(
     }
 
 
+_KINDS = {
+    "aws.ec2": "servers",
+    "aws.security-group": "security groups",
+    "aws.rds": "databases",
+    "aws.ebs": "disks",
+    "aws.s3": "buckets",
+}
+_OP_WORDS = {
+    "equal": "is",
+    "eq": "is",
+    "not-equal": "is not",
+    "ne": "is not",
+    "in": "is one of",
+    "not-in": "is not one of",
+    "regex": "matches the pattern",
+    "glob": "matches",
+    "gt": "is more than",
+    "greater-than": "is more than",
+    "gte": "is at least",
+    "greater-than-or-equal": "is at least",
+    "lt": "is less than",
+    "less-than": "is less than",
+    "lte": "is at most",
+    "less-than-or-equal": "is at most",
+}
+
+
+def _scope_ids(policy: dict[str, Any]) -> list[Any] | None:
+    """IDs that a rule is limited to by its first filter, or None when it is about all."""
+    first = policy["filters"][0]
+    if first.get("key") == ID_FIELDS[policy["resource"]] and first.get("op") == "in":
+        return list(first["value"])
+    return None
+
+
+def _say(value: Any) -> str:
+    if isinstance(value, list):
+        return ", ".join(str(v) for v in value)
+    return str(value).lower() if isinstance(value, bool) else str(value)
+
+
+def _filter_words(flt: dict[str, Any]) -> str:
+    for word, joiner in (("and", " and "), ("or", " or ")):
+        if word in flt:
+            return "(" + joiner.join(_filter_words(f) for f in flt[word]) + ")"
+    if "not" in flt:
+        return "not (" + " and ".join(_filter_words(f) for f in flt["not"]) + ")"
+    if flt.get("type") == "instance-age":
+        amount = f"{flt['hours']:g} hours" if "hours" in flt else f"{flt['days']:g} days"
+        return f"the time since the start {_OP_WORDS[str(flt.get('op', 'gt'))]} {amount}"
+    if flt.get("type") == "ingress":
+        ports = _say(flt["Ports"]) if flt.get("Ports") else "any"
+        sources = [str(flt[k]) for k in ("Cidr", "CidrV6") if k in flt]
+        places = ["the whole internet" if s in ("0.0.0.0/0", "::/0") else s for s in sources]
+        kind = " (IPv6)" if sources == ["::/0"] else ""
+        return f"port {ports} is open to {' or '.join(places) or 'anybody'}{kind}"
+    if "key" in flt:
+        op = str(flt.get("op", "equal"))
+        if op in ("absent", "present"):
+            return f"{flt['key']} is {op}"
+        return f"{flt['key']} {_OP_WORDS[op]} {_say(flt['value'])}"
+    field_name, expected = next(iter(flt.items()))
+    return f"{field_name} is {_say(expected)}"
+
+
 def describe_policy_plain(policy: dict[str, Any]) -> str:
-    """Generate a plain-English summary directly from the policy (never by AI)."""
-    parts = [f"Checks `{policy.get('resource')}`"]
-    for flt in policy.get("filters") or []:
-        parts.append(str(flt))
-    return "; ".join(parts)
+    """Say in plain English what a policy really checks. Made from its filters, never by AI."""
+    kind = _KINDS.get(str(policy.get("resource")), str(policy.get("resource")))
+    where = " and ".join(_filter_words(f) for f in policy.get("filters") or [])
+    return f"Finds {kind} where {where}. A value that was not read gives Not checked."

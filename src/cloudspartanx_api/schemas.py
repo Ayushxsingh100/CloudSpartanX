@@ -211,6 +211,23 @@ class UploadSnapshotRequest(StrictModel):
     findings: list[SnapshotFindingInput] = Field(default_factory=list, max_length=20_000)
 
 
+class ReadGuardRuleRequest(StrictModel):
+    words: str = Field(min_length=1, max_length=300)
+
+
+class SaveGuardRuleRequest(StrictModel):
+    """Only words: the program reads them. With template and params: a choice the user made."""
+
+    words: str = Field(min_length=1, max_length=300)
+    template: str | None = Field(default=None, max_length=64)
+    params: dict[str, Any] | None = None
+    severity: Literal["Critical", "High", "Medium", "Low"] = "Medium"
+
+
+class SwitchGuardRuleRequest(StrictModel):
+    policy_hash: str = Field(min_length=64, max_length=64)
+
+
 class SuppressFindingRequest(StrictModel):
     reason: str = Field(min_length=1, max_length=500)
     expires_at: str

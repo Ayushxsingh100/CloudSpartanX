@@ -20,6 +20,10 @@ inputs:
     description: "Output path for the masked findings JSON file"
     required: false
     default: "cloudspartanx-findings.json"
+  guard-rules:
+    description: "Optional path to a guard rules file made with `cloudspartanx guard explain --out`"
+    required: false
+    default: ""
 
 outputs:
   outcome:
@@ -54,6 +58,7 @@ runs:
         CSX_REGION: ${{ inputs.region }}
         CSX_STATE_FILE: ${{ inputs.state-file }}
         CSX_STATE_S3: ${{ inputs.state-s3 }}
+        CSX_GUARD_RULES: ${{ inputs.guard-rules }}
         CSX_FINDINGS_OUT: ${{ inputs.findings-out }}
         GH_TOKEN: ${{ github.token }}
         GITHUB_REPOSITORY: ${{ github.repository }}
@@ -66,12 +71,18 @@ runs:
           state_args=(--state "$CSX_STATE_FILE")
         fi
 
+        guard_args=()
+        if [ -n "$CSX_GUARD_RULES" ]; then
+          guard_args=(--guard-rules "$CSX_GUARD_RULES")
+        fi
+
         set +e
         python -I -m cloudspartanx.cli scan \
           --code "$CSX_CODE" \
           --aws \
           --region "$CSX_REGION" \
           "${state_args[@]}" \
+          "${guard_args[@]}" \
           --findings-out "$CSX_FINDINGS_OUT"
         rc=$?
         set -e

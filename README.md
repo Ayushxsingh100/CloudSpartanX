@@ -66,3 +66,5 @@ Beyond the CLI, CloudSpartanX provides an optional FastAPI + PostgreSQL 17 servi
 ## License
 
 Apache License 2.0 — see [`LICENSE`](LICENSE). Verification engine adapted from [DAIL](https://github.com/Ayushxsingh100/DAIL) (`dail-v1.0`).
+
+Any third-party material remains subject to its applicable license and attribution obligations.
