@@ -10,6 +10,7 @@ export function SiteHeader() {
         <nav aria-label="Main navigation" className="nav-links">
           <Link href="/">Demo</Link>
           <Link href="/runs">Runs</Link>
+          <Link href="/dashboard">Dashboard</Link>
           <Link href="/login">Sign in</Link>
         </nav>
       </div>

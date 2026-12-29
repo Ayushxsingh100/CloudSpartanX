@@ -70,7 +70,7 @@ services:
     image: csx-phase6-app
     environment:
       CSX_DATABASE_URL: postgresql://csx_api:${CSX_DB_API_PASSWORD}@db:5432/${CSX_DB_NAME:-cloudspartanx}
-      CSX_CORS_ORIGINS: ${CSX_CORS_ORIGINS:-}
+      CSX_CORS_ORIGINS: ${CSX_CORS_ORIGINS:-http://localhost:3000}
       CSX_APPROVAL_DAYS: ${CSX_APPROVAL_DAYS:-7}
       CSX_SUPABASE_JWKS_URL: ${CSX_SUPABASE_JWKS_URL:-}
       CSX_SUPABASE_ISSUER: ${CSX_SUPABASE_ISSUER:-}

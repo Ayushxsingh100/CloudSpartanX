@@ -232,10 +232,14 @@ def test_phase7_repairs(pg_api_env: dict[str, Any]) -> None:
     path = f"/v1/projects/{pid}/findings/{fid}"
     assert client.post(f"{path}/suppress", json=body, headers=hdr).status_code == 200
     assert _items(pid, "?state=suppressed")
+    assert client.get(path, headers=hdr).json()["accepted"]["reason"] == "test"
     with connect(owner_url, autocommit=True) as conn, conn.cursor() as cur:
         cur.execute("UPDATE suppressions SET expires_at = now() WHERE finding_id = %s", (fid,))
     assert _items(pid, "?state=reopened") and not _items(pid, "?state=suppressed")
-    assert client.get(path, headers=hdr).json()["state"] == "reopened"
+    ended = client.get(path, headers=hdr).json()
+    assert ended["state"] == "reopened" and ended["accepted"] is None
+    scans = client.get(f"/v1/projects/{pid}/snapshots", headers=hdr).json()["items"]
+    assert {s["freshness"] for s in scans} <= {"fresh", "stale", "partial", "unknown"}
 
     # Refused: a time in the future, a planted secret, a wrong key, an unknown severity.
     assert _send(pid, -24).status_code == 400

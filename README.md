@@ -43,6 +43,8 @@ Copy the workflow from [`docs/GITHUB_ACTION.md`](docs/GITHUB_ACTION.md) (pinned 
 
 Static Next.js 16 site with a one-click demo at `/` (recorded run plus an in-browser Pyodide checker), GitHub sign-in at `/login`, and a personal run dashboard at `/runs`.
 
+The project pages (`/dashboard`, `/resources`, `/findings`, `/map`, `/guard`, `/approvals`, `/history`, `/settings`) read the API if `NEXT_PUBLIC_API_URL` is set. Without it they show example data. See [`docs/API.md`](docs/API.md).
+
 ```bash
 cd web && npm ci && npm run build
 ```

@@ -6,7 +6,8 @@
     "predev": "node scripts/build-checker.mjs",
     "dev": "next dev",
     "prebuild": "node scripts/build-checker.mjs",
-    "build": "next build"
+    "build": "next build",
+    "test": "node --experimental-strip-types --test lib/platform.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.49.1",
