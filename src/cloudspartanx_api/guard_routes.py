@@ -275,7 +275,12 @@ def add_guard_routes(
         pid, rid = _parse_uuid(project_id), _parse_uuid(rule_id)
         with connect(require_db()) as conn, user_tx(conn, principal.user_id) as cur:
             _require_project_access(cur, principal, pid, action="read")
-            return _shown(_one(cur, pid, rid))
+            row = _one(cur, pid, rid)
+        try:
+            examples = prepare_rule(row["template"], row["params"])["examples"]
+        except ValueError:
+            examples = []  # no longer proven: it cannot be switched on either
+        return {**_shown(row), "examples": examples}
 
     @app.put("/v1/projects/{project_id}/guard/rules/{rule_id}")
     def change_guard_rule(

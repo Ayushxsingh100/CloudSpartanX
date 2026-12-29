@@ -97,6 +97,29 @@ cloudspartanx upload --project <project> --snapshot snap.json
 
 The endpoints are `POST` and `GET .../fixes`, `GET .../fixes/{id}`, `POST .../fixes/{id}/decision`, `POST .../fixes/{id}/verify` and `POST .../fixes/{id}/merged`.
 
+## Website with your own data
+
+The project pages of the website read the API that runs on your computer.
+
+```powershell
+# 1. In the main folder: start the API and get a token (see the top of this page)
+
+# 2. If you have no scan yet: make a project with an example from a simulated AWS account
+$env:CSX_API_URL = "http://127.0.0.1:8000"
+$env:CSX_API_TOKEN = $token
+python tools/example_project.py
+
+# 3. Start the website, open http://localhost:3000/dashboard and type the token there
+cd web
+npm ci
+$env:NEXT_PUBLIC_API_URL = "http://127.0.0.1:8000"
+npm run dev
+```
+
+The API answers a website only if its address is in `CSX_CORS_ORIGINS`. Empty means `http://localhost:3000`. The page forgets a typed token when you reload it.
+
+Without `NEXT_PUBLIC_API_URL` the pages show `web/data/example-api.json`. These are real answers of the API, saved with `python tools/example_project.py --record web/data/example-api.json`. Save them again after a change of the API.
+
 ## Messages to a webhook
 
 Off by default. Set `CSX_WEBHOOK_URL` in `.env` and start it with `docker compose -p csx-phase6 --profile webhook up -d`. An `.env` file from before this version also needs `CSX_DB_SENDER_PASSWORD` and `CSX_WEBHOOK_SECRET`, each a long random text.

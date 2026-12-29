@@ -359,3 +359,165 @@ h4 {
     font-size: 1.45rem;
   }
 }
+
+/* --- Project pages --- */
+
+input,
+select {
+  max-width: 100%;
+  padding: 0.45rem 0.6rem;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+input[type="checkbox"] {
+  width: 1.1rem;
+  height: 1.1rem;
+  vertical-align: middle;
+}
+
+select:focus-visible,
+[role="link"]:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.nav-links {
+  flex-wrap: wrap;
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.tabs a {
+  padding: 0.35rem 0.7rem;
+  border-radius: 8px;
+  color: var(--text);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.tabs a:hover {
+  background: var(--surface-alt);
+}
+
+.tabs a[aria-current="page"] {
+  background: var(--primary);
+  color: var(--primary-text);
+}
+
+.notice-warn {
+  border-left-color: var(--warn-text);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+
+.choice {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 1rem;
+}
+
+.big {
+  margin: 0.25rem 0;
+  font-size: 1.9rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.break {
+  overflow-wrap: anywhere;
+}
+
+.wide-input {
+  width: 100%;
+}
+
+.map-box {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-alt);
+}
+
+.map-box svg {
+  display: block;
+  margin: 0 auto;
+}
+
+.map-node rect {
+  fill: var(--surface);
+  stroke: var(--muted);
+}
+
+.map-node text {
+  fill: var(--text);
+  font-size: 12px;
+}
+
+.map-node.center rect {
+  stroke: var(--primary);
+  stroke-width: 3;
+}
+
+.map-node.unknown rect {
+  fill: var(--warn-bg);
+  stroke: var(--warn-text);
+  stroke-dasharray: 5 4;
+}
+
+.map-node.unknown text {
+  fill: var(--warn-text);
+}
+
+.map-node[role="link"] {
+  cursor: pointer;
+}
+
+.map-line {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+}
+
+.map-line.unknown {
+  stroke: var(--warn-text);
+  stroke-dasharray: 5 4;
+}
+
+@media print {
+  .no-print,
+  .site-header {
+    display: none !important;
+  }
+  .card,
+  tr {
+    break-inside: avoid;
+  }
+  .table-wrap {
+    overflow: visible;
+  }
+}

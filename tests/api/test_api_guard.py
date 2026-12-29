@@ -65,6 +65,8 @@ def test_guard_rule_from_words_to_a_finding(pg_api_env: dict[str, Any]) -> None:
     assert saved.status_code == 201, saved.text
     rid, digest = saved.json()["id"], saved.json()["policy_hash"]
     assert saved.json()["state"] == "verified"
+    shown = client.get(f"{rules}/{rid}", headers=ann).json()["examples"]
+    assert shown == saved.json()["examples"] and len(shown) >= 3
     upload(0, True)
     assert state() == []
 

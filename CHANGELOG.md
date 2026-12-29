@@ -4,6 +4,8 @@ All notable changes are recorded here. No `1.0` tag or release has been publishe
 
 ## Unreleased
 
+- **Website with real data (Phase 13, 29 December 2026):** the eight project pages read the API: dashboard, resources, findings, map, guard rules, fixes, history and settings. You can accept a finding, write and switch rules, decide about a fix, and manage members and tokens there. Without an API they show saved real answers, marked as example data. The API now also gives the age state of a scan, the test cases of a rule, the reason of an accepted finding, and the cost in a check result.
+
 - **Approvals, drift and messages (Phase 12, 29 December 2026):** approvals for one exact version of a change, in the database (migration `0005`), the API and `cloudspartanx approval`; a merged fix is Trusted only after a later complete scan; `cloudspartanx drift` compares the Terraform state with a snapshot; `cloudspartanx upload`; signed webhook messages from a separate process that is off by default. Nothing is applied to AWS.
 
 - **Change command, cost, assistant and MCP server (Phase 10, 29 December 2026):** the check can now judge more servers, another server type, a larger root disk and a new encrypted disk; `cloudspartanx change` turns a sentence into a checked Terraform change and, with `--github`, into a pull request; monthly cost from the public AWS price list in the report and the pull request comment; `cloudspartanx cost`, `ask` and `mcp`; one switch for all AI models (`CSX_AI_ENABLED`); no real model run.

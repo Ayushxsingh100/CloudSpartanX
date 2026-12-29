@@ -1797,6 +1797,8 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         cursor: str | None = Query(default=None),
         principal: Principal = Depends(get_principal),
     ) -> dict[str, Any]:
+        from cloudspartanx.snapshot import snapshot_freshness
+
         pid = _parse_uuid(project_id)
         after = _decode_cursor(cursor)
         after_sql = "AND (captured_at, id) < (%s, %s)" if after else ""
@@ -1816,6 +1818,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             )
             rows = cur.fetchall()
         has_more, rows = len(rows) > limit, rows[:limit]
+        now = datetime.now(UTC)
         return {
             "next_cursor": (
                 _encode_cursor(rows[-1]["captured_at"], str(rows[-1]["id"])) if has_more else None
@@ -1829,6 +1832,9 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                     "region": r["region"],
                     "captured_at": r["captured_at"].isoformat(),
                     "is_complete": bool(r["is_complete"]),
+                    "freshness": snapshot_freshness(
+                        {**r, "captured_at": r["captured_at"].isoformat()}, now=now
+                    ),
                     "coverage": r["coverage"],
                     "not_checked": r["not_checked"],
                     "created_at": r["created_at"].isoformat(),
@@ -2075,6 +2081,15 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 (pid, fid),
             )
             ev_rows = cur.fetchall()
+            cur.execute(
+                """
+                SELECT reason, expires_at FROM suppressions
+                WHERE project_id = %s AND finding_id = %s AND ended_at IS NULL
+                  AND expires_at > now()
+                """,
+                (pid, fid),
+            )
+            accepted = cur.fetchone()
         return {
             "id": str(r["id"]),
             "source": "uploaded",
@@ -2090,6 +2105,8 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             "first_seen_at": r["first_seen_at"].isoformat(),
             "last_seen_at": r["last_seen_at"].isoformat(),
             "last_scan_at": r["last_scan_at"].isoformat(),
+            "accepted": accepted
+            and {"reason": accepted["reason"], "expires_at": accepted["expires_at"].isoformat()},
             "events": [
                 {
                     "id": str(e["id"]),

@@ -10,7 +10,8 @@
 - **Approvals:** an approval counts for one exact version and needs a Pass from the server. A database trigger checks the same rules again. `approval verify` answers no on every error.
 - **Drift:** only listed fields are read from a state file, and findings hold no values.
 - **Webhook SSRF defense:** off by default. HTTPS only; connects to the checked address, follows no redirects, and refuses private, loopback, link-local, multicast, reserved, and cloud metadata IPs (`169.254.169.254`).
-- **CSV injection defense:** `web/lib/platformData.ts` prefixes `=`, `+`, `-`, `@` with `'`.
+- **Website:** an API token that is typed in stays in the memory of the page. The API address must be `https`, or this computer. An answer of an unknown shape is an error. Data is shown as text and never as HTML.
+- **CSV injection defense:** `web/lib/platform.ts` prefixes `=`, `+`, `-`, `@` with `'`.
 
 ## Not yet verified / Out of scope
 

@@ -42,6 +42,7 @@ out = {
     "reasons": list(report.reasons),
     "not_checked": list(report.not_checked),
     "existing_problems": list(report.existing_problems),
+    "cost": report.cost,
     "rules": [
         {
             "rule": r.invariant_id,

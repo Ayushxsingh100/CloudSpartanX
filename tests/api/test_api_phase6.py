@@ -657,6 +657,7 @@ def test_worker_claims_executes_creates_server_check_and_deletes_inputs(
     assert run_once(pg_env["worker"]) is True
     result = client.get(f"/v1/projects/{pid}/jobs/{jid}", headers=h1).json()["result"]
     assert result["outcome"] == "NOT_CHECKED" and result["not_checked"]
+    assert "cost" in result
 
 
 def test_worker_timeout_fails_after_three_tries_and_retry_needs_the_files(
