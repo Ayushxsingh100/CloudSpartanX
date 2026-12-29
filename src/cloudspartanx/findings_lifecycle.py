@@ -2,7 +2,7 @@
 
 Rules:
 - Fingerprint = SHA-256(resource_key, rule, cause).
-- States: open, fixed, reopened, suppressed.
+- States: open, fixed, reopened, suppressed, and closed (its guard rule was switched off).
 - Suppressions require a non-empty reason and expire in <= 180 days; expired
   suppressions automatically reopen.
 - A finding is marked ``fixed`` ONLY on a newer scan where ALL required reads
@@ -19,7 +19,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
 MAX_SUPPRESSION_DAYS: Final = 180
-VALID_STATES: Final[frozenset[str]] = frozenset({"open", "fixed", "reopened", "suppressed"})
+VALID_STATES: Final[frozenset[str]] = frozenset(
+    {"open", "fixed", "reopened", "suppressed", "closed"}
+)
 
 
 def finding_fingerprint(resource_key: str, rule: str, cause: str) -> str:
@@ -100,6 +102,7 @@ def apply_scan_to_findings(
     account_hash: str | None = None,
     region: str | None = None,
     newer_complete_reads: frozenset[str] = frozenset(),
+    not_judged: frozenset[tuple[str, str]] = frozenset(),
 ) -> tuple[dict[str, FindingRecord], list[LifecycleEvent]]:
     """Apply a scan result to existing findings.
 
@@ -110,6 +113,9 @@ def apply_scan_to_findings(
     With ``account_hash`` and ``region``, a scan can only fix findings of its own
     account and region. ``newer_complete_reads`` names the reads that a newer scan
     already did completely: an older scan cannot open a finding there.
+
+    ``not_judged`` holds pairs of (resource_key, rule) that this scan saw but could not
+    judge. Such a finding keeps its state.
     """
     own_prefixes = (
         None
@@ -176,7 +182,7 @@ def apply_scan_to_findings(
             )
             continue
 
-        if prev.state == "fixed":
+        if prev.state in ("fixed", "closed"):
             updated[fp] = replace(
                 prev,
                 severity=str(obs["severity"]),
@@ -188,7 +194,7 @@ def apply_scan_to_findings(
                 LifecycleEvent(
                     fingerprint=fp,
                     event_type="reopened",
-                    from_state="fixed",
+                    from_state=prev.state,
                     to_state="reopened",
                     at=scan_utc,
                     reason="finding returned on newer scan",
@@ -255,6 +261,8 @@ def apply_scan_to_findings(
         if prev.state not in ("open", "reopened"):
             continue
         if own_prefixes is not None and not prev.resource_key.startswith(own_prefixes):
+            continue
+        if (prev.resource_key, prev.rule) in not_judged:
             continue
         all_complete = bool(prev.required_reads) and all(
             coverage.get(r) == "complete" for r in prev.required_reads

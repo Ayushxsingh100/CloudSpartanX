@@ -8,8 +8,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from cloudspartanx.guard_eval import describe_policy_plain, evaluate_guard_policy
-from cloudspartanx.guard_policy import policy_hash
-from cloudspartanx.guard_templates import build_from_template
+from cloudspartanx.guard_policy import ID_FIELDS, policy_hash
+from cloudspartanx.guard_templates import FLAG_TEMPLATES, build_from_template
 
 
 @dataclass(frozen=True)
@@ -37,7 +37,8 @@ def _perm(proto: str, low: int | None, high: int | None, **sources: Any) -> dict
 def _cases_for_spec(spec: dict[str, Any], now: datetime) -> list[tuple[str, dict[str, Any], str]]:
     """Return list of (label, resource, expected_status: breach|clean|not_checked)."""
     tid = spec.get("template")
-    if tid == "gpu_max_hours":
+    if tid in ("gpu_max_hours", "max_hours"):
+        gpu = tid == "gpu_max_hours"
         h = float(spec["hours"])
 
         def _srv(kind: str, age: float, state: str = "running") -> dict[str, Any]:
@@ -58,7 +59,7 @@ def _cases_for_spec(spec: dict[str, Any], now: datetime) -> list[tuple[str, dict
                 for kind in ("trn1.2xlarge", "inf2.xlarge")
             ),
             *(
-                (f"non_gpu_{kind}", _srv(kind, h + 1000), "clean")
+                (f"non_gpu_{kind}", _srv(kind, h + 1000), "clean" if gpu else "breach")
                 for kind in ("t3.micro", "m6i.large", "c7g.large", "r6g.large", "i4i.large")
             ),
             ("gpu_stopped", _srv("g5.xlarge", over, "stopped"), "clean"),
@@ -67,7 +68,11 @@ def _cases_for_spec(spec: dict[str, Any], now: datetime) -> list[tuple[str, dict
                 {"InstanceType": "g5.xlarge", "State": "running"},
                 "not_checked",
             ),
-            ("missing_type", {"LaunchTime": now.isoformat(), "State": "running"}, "not_checked"),
+            *(
+                [("missing_type", {**_srv("", over), "InstanceType": None}, "not_checked")]
+                if gpu
+                else []
+            ),
             ("missing_state", {**_srv("g5.xlarge", over), "State": None}, "not_checked"),
         ]
     if tid == "max_instance_type":
@@ -109,17 +114,17 @@ def _cases_for_spec(spec: dict[str, Any], now: datetime) -> list[tuple[str, dict
             *((label, {"IpPermissions": perms}, want) for label, perms, want in cases),
             ("missing_rules", {"GroupId": "sg-miss"}, "not_checked"),
         ]
-    if tid in ("rds_encrypted", "no_public_rds", "rds_min_backup_days", "unattached_volume"):
-        field_name, bad, good = {
-            "rds_encrypted": ("StorageEncrypted", [False], [True]),
-            "no_public_rds": ("PubliclyAccessible", [True], [False]),
-            "unattached_volume": ("State", ["available"], ["in-use"]),
-            "rds_min_backup_days": (
-                "BackupRetentionPeriod",
-                sorted({0, int(spec.get("min_days", 1)) - 1}),
-                [int(spec.get("min_days", 1)), int(spec.get("min_days", 1)) + 1],
-            ),
-        }[str(tid)]
+    if tid in FLAG_TEMPLATES or tid in ("rds_min_backup_days", "unattached_volume"):
+        bad: list[Any]
+        good: list[Any]
+        if tid in FLAG_TEMPLATES:
+            _, _, field_name, breaks, _ = FLAG_TEMPLATES[str(tid)]
+            bad, good = [breaks], [not breaks]
+        elif tid == "unattached_volume":
+            field_name, bad, good = "State", ["available"], ["in-use"]
+        else:
+            field_name, days = "BackupRetentionPeriod", int(spec["min_days"])
+            bad, good = sorted({0, days - 1}), [days, days + 1]
         return [
             *((f"bad_{v}", {field_name: v}, "breach") for v in bad),
             *((f"good_{v}", {field_name: v}, "clean") for v in good),
@@ -143,6 +148,27 @@ def _cases_for_spec(spec: dict[str, Any], now: datetime) -> list[tuple[str, dict
     return []
 
 
+# Add a twin case for a named resource.
+# This checks that the rule selects only the intended resource.
+# Keep the proof cases independent of live AWS.
+def _cases_for_named(
+    cases: list[tuple[str, dict[str, Any], str]], id_field: str, ids: list[str]
+) -> list[tuple[str, dict[str, Any], str]]:
+    """A rule about named resources must be right for each of them and catch nothing else.
+
+    Every breaking case also gets a twin: the same resource with another ID, which is clean.
+    """
+    out: list[tuple[str, dict[str, Any], str]] = []
+    for n, (label, resource, expected) in enumerate(cases):
+        out.append((label, {**resource, id_field: ids[n % len(ids)]}, expected))
+        if expected == "breach":
+            out.append((f"twin_of_{label}", {**resource, id_field: f"{ids[0]}-twin"}, "clean"))
+    for rid in ids:
+        first = next(res for _, res, want in cases if want == "breach")
+        out.append((f"named_{rid}", {**first, id_field: rid}, "breach"))
+    return out
+
+
 def verify_policy(
     policy: dict[str, Any],
     spec: dict[str, Any] | None,
@@ -163,6 +189,8 @@ def verify_policy(
             tested_status="not_fully_tested",
         )
     cases = _cases_for_spec(spec, now_utc)
+    if spec.get("only_ids") and policy.get("resource") in ID_FIELDS:
+        cases = _cases_for_named(cases, ID_FIELDS[policy["resource"]], spec["only_ids"])
     if not cases:
         return VerificationResult(
             passed=False,

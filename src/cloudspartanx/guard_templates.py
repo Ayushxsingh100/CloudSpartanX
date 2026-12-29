@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Final
 
-from cloudspartanx.guard_policy import validate_policy
+from cloudspartanx.guard_policy import ID_FIELDS, validate_policy
 
 UNCHECKABLE_PHRASES: Final[tuple[str, ...]] = (
     "not used",
@@ -21,6 +21,64 @@ UNCHECKABLE_PHRASES: Final[tuple[str, ...]] = (
 GPU_TYPES_REGEX: Final = r"^(p|g|gr|trn|inf|dl|vt)[0-9]"
 
 
+# Rules about one yes-or-no setting: name, resource, field, the value that breaks the rule.
+FLAG_TEMPLATES: Final[dict[str, tuple[str, str, str, bool, str]]] = {
+    "rds_encrypted": (
+        "rds-storage-encrypted",
+        "aws.rds",
+        "StorageEncrypted",
+        False,
+        "Flag databases with unencrypted storage",
+    ),
+    "no_public_rds": (
+        "no-public-rds",
+        "aws.rds",
+        "PubliclyAccessible",
+        True,
+        "Flag databases that can be reached from the internet",
+    ),
+    "rds_deletion_protection": (
+        "rds-deletion-protection",
+        "aws.rds",
+        "DeletionProtection",
+        False,
+        "Flag databases without deletion protection",
+    ),
+    "ebs_encrypted": (
+        "ebs-encrypted",
+        "aws.ebs",
+        "Encrypted",
+        False,
+        "Flag disks that are not encrypted",
+    ),
+    "s3_block_public": (
+        "s3-block-public",
+        "aws.s3",
+        "public_access_blocked",
+        False,
+        "Flag buckets that do not block all public access",
+    ),
+    "s3_encrypted": (
+        "s3-default-encryption",
+        "aws.s3",
+        "default_encryption",
+        False,
+        "Flag buckets without default encryption",
+    ),
+}
+# Which values each template needs. "only_ids" is allowed everywhere.
+TEMPLATE_PARAMS: Final[dict[str, tuple[str, ...]]] = {
+    "gpu_max_hours": ("hours",),
+    "max_hours": ("hours",),
+    "max_instance_type": ("allowed_types",),
+    "no_open_port": ("port",),
+    "rds_min_backup_days": ("min_days",),
+    "unattached_volume": (),
+    "name_matches_pattern": ("pattern",),
+    **dict.fromkeys(FLAG_TEMPLATES, ()),
+}
+
+
 @dataclass(frozen=True)
 class GuardTemplateResult:
     status: str  # "ok" | "refused" | "question"
@@ -33,21 +91,23 @@ def build_from_template(template_id: str, params: dict[str, Any]) -> GuardTempla
     """Build a validated guard policy and typed spec from a known template."""
     tid = str(template_id or "").strip().lower()
 
-    if tid == "gpu_max_hours":
+    if tid in ("gpu_max_hours", "max_hours"):
         hours = float(params["hours"])
         if not 0 < hours < 100_000:
-            raise ValueError("hours must be above 0")
+            raise ValueError("hours must be above 0 and below 100000")
+        gpu = tid == "gpu_max_hours"
+        gpu_filter = {
+            "type": "value",
+            "key": "InstanceType",
+            "op": "regex",
+            "value": GPU_TYPES_REGEX,
+        }
         policy = {
-            "name": f"gpu-max-{hours:g}h",
+            "name": f"{'gpu' if gpu else 'server'}-max-{hours:g}h",
             "resource": "aws.ec2",
-            "description": f"Flag running GPU instances older than {hours:g} hours",
+            "description": f"Flag {'GPU ' if gpu else ''}servers running over {hours:g} hours",
             "filters": [
-                {
-                    "type": "value",
-                    "key": "InstanceType",
-                    "op": "regex",
-                    "value": GPU_TYPES_REGEX,
-                },
+                *([gpu_filter] if gpu else []),
                 {"type": "instance-age", "op": "gt", "hours": hours},
                 {"State": "running"},
             ],
@@ -82,14 +142,6 @@ def build_from_template(template_id: str, params: dict[str, Any]) -> GuardTempla
             ],
         }
         spec = {"template": tid, "port": port}
-    elif tid == "rds_encrypted":
-        policy = {
-            "name": "rds-storage-encrypted",
-            "resource": "aws.rds",
-            "description": "Flag RDS instances with unencrypted storage",
-            "filters": [{"StorageEncrypted": False}],
-        }
-        spec = {"template": tid}
     elif tid == "rds_min_backup_days":
         days = int(params["min_days"])
         if not 1 <= days <= 35:
@@ -111,12 +163,13 @@ def build_from_template(template_id: str, params: dict[str, Any]) -> GuardTempla
             "filters": [{"type": "value", "key": "State", "op": "equal", "value": "available"}],
         }
         spec = {"template": tid}
-    elif tid == "no_public_rds":
+    elif tid in FLAG_TEMPLATES:
+        name, resource, field_name, bad, description = FLAG_TEMPLATES[tid]
         policy = {
-            "name": "no-public-rds",
-            "resource": "aws.rds",
-            "description": "Flag publicly accessible RDS instances",
-            "filters": [{"PubliclyAccessible": True}],
+            "name": name,
+            "resource": resource,
+            "description": description,
+            "filters": [{field_name: bad}],
         }
         spec = {"template": tid}
     elif tid == "name_matches_pattern":
@@ -132,6 +185,21 @@ def build_from_template(template_id: str, params: dict[str, Any]) -> GuardTempla
         spec = {"template": tid, "pattern": pattern}
     else:
         return GuardTemplateResult(status="refused", message=f"unknown template: {template_id}")
+
+    only_ids = params.get("only_ids")
+    if only_ids:
+        if not isinstance(only_ids, list) or not all(isinstance(i, str) and i for i in only_ids):
+            raise ValueError("only_ids must be a list of resource IDs")
+        # The rule is about these resources and about nothing else.
+        scope = {
+            "type": "value",
+            "key": ID_FIELDS[policy["resource"]],
+            "op": "in",
+            "value": sorted(set(only_ids)),
+        }
+        policy["filters"] = [scope, *policy["filters"]]
+        policy["name"] += "-named"
+        spec["only_ids"] = sorted(set(only_ids))
 
     validate_policy(policy)
     return GuardTemplateResult(status="ok", policy=policy, spec=spec, message="ok")

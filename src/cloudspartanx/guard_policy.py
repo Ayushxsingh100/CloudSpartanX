@@ -73,6 +73,14 @@ _ORDER_OPS: Final[frozenset[str]] = frozenset(
 )
 
 MAX_NESTING_DEPTH: Final = 4
+# The field that names one resource.
+ID_FIELDS: Final[dict[str, str]] = {
+    "aws.ec2": "InstanceId",
+    "aws.security-group": "GroupId",
+    "aws.rds": "DBInstanceIdentifier",
+    "aws.ebs": "VolumeId",
+    "aws.s3": "Name",
+}
 MAX_REGEX_LEN: Final = 128
 MAX_POLICY_BYTES: Final = 1_000_000
 

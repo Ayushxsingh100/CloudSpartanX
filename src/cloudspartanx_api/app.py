@@ -1456,12 +1456,14 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             apply_scan_to_findings,
             finding_fingerprint,
         )
+        from cloudspartanx.guard_rules import RULE_PREFIX
         from cloudspartanx.risk import compute_risk_score
         from cloudspartanx.snapshot import (
             MAX_FUTURE_MINUTES,
             check_resource_record,
             snapshot_freshness,
         )
+        from cloudspartanx_api.guard_routes import run_rules_on_upload
 
         pid = _parse_uuid(project_id)
         try:
@@ -1489,6 +1491,13 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 "invalid_finding",
                 "Finding refused",
                 "a finding does not belong to the account and region of the snapshot",
+            )
+        if any(f.rule.strip().upper().startswith(RULE_PREFIX) for f in body.findings):
+            raise ApiError(
+                400,
+                "invalid_finding",
+                "Finding refused",
+                "only the server makes findings of guard rules",
             )
         is_complete = bool(body.coverage) and set(body.coverage.values()) == {"complete"}
         clean_payload = redact_and_scrub(body.model_dump(by_alias=True, exclude={"findings"}))
@@ -1618,7 +1627,9 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 )
                 id_by_fp[fr["fingerprint"]] = str(fr["id"])
 
-            obs_list = [f.model_dump() for f in body.findings]
+            guard_found, not_judged = run_rules_on_upload(cur, pid, clean_payload, captured_at)
+            all_found = [*body.findings, *guard_found]
+            obs_list = [f.model_dump() for f in all_found]
             updated_map, events = apply_scan_to_findings(
                 existing_map,
                 obs_list,
@@ -1628,10 +1639,9 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 account_hash=body.account_hash,
                 region=body.region,
                 newer_complete_reads=newer_reads,
+                not_judged=not_judged,
             )
-            obs_by_fp = {
-                finding_fingerprint(f.resource_key, f.rule, f.cause): f for f in body.findings
-            }
+            obs_by_fp = {finding_fingerprint(f.resource_key, f.rule, f.cause): f for f in all_found}
             for fp, rec in updated_map.items():
                 if rec is existing_map.get(fp):
                     continue
@@ -2110,6 +2120,8 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             prev_state = str(row["state"])
             if prev_state == "fixed":
                 raise ApiError(409, "already_fixed", "Conflict", "This finding is already fixed.")
+            if prev_state == "closed":
+                raise ApiError(409, "already_closed", "Conflict", "Its guard rule is switched off.")
             cur.execute(
                 """
                 UPDATE suppressions SET ended_at = now()
@@ -2203,6 +2215,10 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                     target_id=fid,
                 )
         return Response(status_code=204)
+
+    from cloudspartanx_api.guard_routes import add_guard_routes
+
+    add_guard_routes(app, get_principal, _require_db)
 
     # --- /v1/projects/{id}/graph & /impact (Phase 8D) ---
     @app.get("/v1/projects/{project_id}/graph")

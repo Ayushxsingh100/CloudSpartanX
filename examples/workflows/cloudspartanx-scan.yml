@@ -38,6 +38,8 @@ jobs:
           code: infra/envs/prod
           region: us-east-1
           state-s3: s3://<STATE_BUCKET>/<STATE_KEY>
+          # Optional: your guard rules, made with `cloudspartanx guard explain --rule "..." --out ...`
+          # guard-rules: .cloudspartanx/guard-rules.json
           findings-out: ${{ runner.temp }}/cloudspartanx-findings.json
 
       - name: Propose fixes (AWS credentials cleared)

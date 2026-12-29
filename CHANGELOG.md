@@ -4,6 +4,8 @@ All notable changes are recorded here. No `1.0` tag or release has been publishe
 
 ## Unreleased
 
+- **Guard rules in plain English (Phase 9, 29 December 2026):** a sentence becomes a proven rule, a question or a reason why a scan cannot check it; 13 rule types; rules about named resources; an optional AI reader that may only choose a rule type (tested with recorded replies, no real model run); compare rules and try them on old snapshots; saved rules in the API with switching on and off by hash (migration `0004`); rules that are on run on every uploaded snapshot and make findings; `scan --guard-rules` puts broken rules into the existing alert.
+
 - **Repairs of Phases 7 to 13 (29 December 2026):** a scan of another account or region no longer fixes findings; projects and users with findings can be deleted (migration `0003`); the API refuses fields that a snapshot must not hold; late scans, ended suppressions, risk score and paging work; a snapshot file holds its findings; the dependency map knows functions, database subnet groups, route tables and volumes, and always names what no scan reads; guard rules work on real snapshot files, see IPv6 and split ranges, and never say clean for data that was not read; unclear change requests get a question; website pages always say "Example data".
 
 - **Phase 7 (`feature/phase-7`):** stable resource identity, `cloudspartanx-snapshot-1`, coverage-aware diff, finding lifecycle & suppressions, versioned risk score (`risk-table-1`), read-only extended checks (RDS, Lambda with env vars dropped, EBS/S3/KMS, CloudTrail/FlowLogs/S3 logging), migration `0002`, API endpoints with RLS, CLI commands.

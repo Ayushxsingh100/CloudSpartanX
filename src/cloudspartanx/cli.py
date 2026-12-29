@@ -11,6 +11,7 @@ import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from cloudspartanx.checker import check_folders, write_report_json
 from cloudspartanx.history import DEFAULT_HISTORY_PATH, append_event
@@ -50,6 +51,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             detect_repo_private,
             download_s3_state,
             format_scan_summary,
+            guard_finding_item,
             parse_s3_uri,
             write_findings_file,
         )
@@ -63,6 +65,13 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         else:
             is_private = os.environ.get("CSX_REPO_PRIVATE", "").lower() == "true"
 
+        extended = bool(args.snapshot_out or args.guard_rules)
+        guard_rules: list[dict[str, Any]] = []
+        if args.guard_rules:
+            from cloudspartanx.guard_rules import load_rules_file
+
+            guard_rules = load_rules_file(Path(args.guard_rules))
+
         if args.fake:
             from moto import mock_aws
 
@@ -70,7 +79,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
             with mock_aws():
                 deployed = simulated_deploy(code_dir)
-                scan = scan_aws(deployed.session, include_extended=bool(args.snapshot_out))
+                scan = scan_aws(deployed.session, include_extended=extended)
                 state_path = Path(args.state) if args.state else deployed.state_path
                 smap = load_state_map(state_path)
                 matched, warnings = match_findings(scan, smap, code_dir)
@@ -91,7 +100,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             session = create_read_only_session(profile=args.profile, region=args.region)
             last4, region = account_last4_and_region(session)
             banner = f"Scanning AWS account ...{last4} (region: {region}, read-only)."
-            scan = scan_aws(session, allow_real_aws=True, include_extended=bool(args.snapshot_out))
+            scan = scan_aws(session, allow_real_aws=True, include_extended=extended)
             account_id_for_snap = session.client("sts").get_caller_identity().get("Account", "")
             region_for_snap = region
             if args.state_s3:
@@ -104,7 +113,15 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 smap = load_state_map(Path(args.state))
             matched, warnings = match_findings(scan, smap, code_dir)
 
-        if args.snapshot_out:
+        if args.guard_rules and not args.snapshot_out:
+            # Guard rules need the wider reads. They do not switch on its other findings.
+            wider = {f.finding_type for f in scan.extended_findings}
+            matched = [m for m in matched if m.finding.finding_type not in wider]
+        guard_lines: list[str] = []
+        guard_items: list[dict[str, Any]] = []
+        if extended:
+            from datetime import UTC, datetime
+
             from cloudspartanx.identity import make_account_ref
             from cloudspartanx.snapshot import build_snapshot, observed_findings, write_snapshot
 
@@ -116,10 +133,25 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 coverage=scan.coverage,
                 not_checked=scan.not_checked,
             )
+            for number, rule in enumerate(guard_rules, start=1):
+                from cloudspartanx.guard_rules import run_rule
+
+                short, breaches, _ = run_rule(rule["policy"], snap, now=datetime.now(UTC))
+                guard_lines.append(
+                    f"  {number}. {rule['words']}: {short['status']} "
+                    f"({short['breaches']} found, {short['not_checked']} not checked)"
+                )
+                if short["not_checked"] or short["snapshot_state"] != "fresh":
+                    scan.not_checked.append(f"guard rule {number} could not be fully checked")
+                guard_items += [
+                    guard_finding_item(rule, str(res.get("ResourceKey") or "")) for res in breaches
+                ]
             snap["findings"] = observed_findings(scan, account_ref=acct_ref, region=region_for_snap)
-            write_snapshot(snap, Path(args.snapshot_out))
+            if args.snapshot_out:
+                write_snapshot(snap, Path(args.snapshot_out))
 
         fdoc = build_findings_file(matched, scan.not_checked, is_private=is_private)
+        fdoc["findings"] += guard_items
         if args.findings_out:
             write_findings_file(fdoc, Path(args.findings_out))
         if args.json:
@@ -147,6 +179,9 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                     print(mask_accounts(f"  - {item}"))
             extra = [w for w in warnings if w not in scan.not_checked]
             print(mask_accounts(format_scan_plain(matched, extra, scan.not_checked)))
+            if guard_lines:
+                print("Guard rules (no automatic fix):")
+                print(mask_accounts("\n".join(guard_lines)))
         return 2 if scan.not_checked else 0
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -601,23 +636,83 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     try:
         from datetime import UTC, datetime
 
-        from cloudspartanx.guard_inputs import check_policy_on_snapshot
         from cloudspartanx.guard_policy import load_policy_yaml
         from cloudspartanx.snapshot import load_snapshot
 
-        policy = load_policy_yaml(Path(args.policy).read_text(encoding="utf-8"))
-        snap = load_snapshot(Path(args.snapshot))
         now = datetime.now(UTC)
-        result = check_policy_on_snapshot(policy, snap, now=now)
-        print(json.dumps(result, indent=2))
-        if result["status"] == "clean":
-            return 0
-        if result["status"] == "breach":
-            return 1
-        return 2
+        if args.guard_command == "explain":
+            return _guard_explain(args, now)
+        if args.guard_command == "check":
+            from cloudspartanx.guard_inputs import check_policy_on_snapshot
+
+            policy = load_policy_yaml(Path(args.policy).read_text(encoding="utf-8"))
+            result = check_policy_on_snapshot(policy, load_snapshot(Path(args.snapshot)), now=now)
+            print(json.dumps(result, indent=2))
+            return {"clean": 0, "breach": 1}.get(result["status"], 2)
+
+        from cloudspartanx.guard_compare import compare_rules, replay_rule
+        from cloudspartanx.guard_rules import load_rules_file
+
+        rules = load_rules_file(Path(args.rules))
+        snapshots = [load_snapshot(Path(p)) for p in args.snapshot]
+        if args.guard_command == "compare":
+            pairs = [(f"{n}. {r['words']}", r["policy"]) for n, r in enumerate(rules, start=1)]
+            latest = max(snapshots, key=lambda s: str(s.get("captured_at")))
+            print(json.dumps(compare_rules(pairs, latest, now=now), indent=2))
+        else:
+            out = [
+                {"words": r["words"], **replay_rule(r["policy"], snapshots, now=now)} for r in rules
+            ]
+            print(json.dumps(out, indent=2))
+        return 0
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 3
+
+
+def _guard_explain(args: argparse.Namespace, now: Any) -> int:
+    """Show what a sentence would check: 0 is a proven rule, 2 a question or a refusal."""
+    from cloudspartanx.guard_rules import add_to_rules_file, prepare_rule, run_rule
+    from cloudspartanx.guard_words import read_rule
+    from cloudspartanx.snapshot import load_snapshot
+
+    snap = load_snapshot(Path(args.snapshot)) if args.snapshot else None
+    reader = "program"
+    if args.model:
+        from cloudspartanx.fixer import make_provider
+        from cloudspartanx.guard_ai import read_rule_with_ai
+
+        provider, _, model_name, notice = make_provider(args.model)
+        print(notice)
+        reading, reader = read_rule_with_ai(
+            args.rule, provider, model_name=model_name, snapshot=snap
+        )
+    else:
+        reading = read_rule(args.rule, snapshot=snap)
+    if reading.status != "rule":
+        print(f"{'Question' if reading.status == 'question' else 'Refused'}: {reading.message}")
+        for opt in reading.options:
+            count = opt.get("matches")
+            print(f"  - {opt['label']}" + (f" (finds {count} now)" if count is not None else ""))
+        return 2
+    rule = prepare_rule(reading.template, reading.params)
+    print(f"Your words:     {args.rule}")
+    print(f"It checks this: {rule['plain']}")
+    if reader == "ai":
+        print("An AI model chose the kind of rule. Read the line above with care.")
+    print("Proven on made-up examples, for instance:")
+    for example in rule["examples"]:
+        print(f"  - {example['case']}: {example['actual']}")
+    if snap is not None:
+        short = run_rule(rule["policy"], snap, now=now)[0]
+        print(
+            f"In this snapshot: {short['status']} ({short['breaches']} found, "
+            f"{short['not_checked']} not checked)"
+        )
+    if args.out:
+        total = add_to_rules_file(Path(args.out), args.rule, rule, args.severity)
+        print(f"Added to {args.out}, which now holds {total} rule(s).")
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -656,6 +751,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--state-s3", help="S3 URI (s3://bucket/key) of the Terraform state file")
     p_scan.add_argument("--findings-out", help="Write masked cloudspartanx-findings-1 JSON file")
     p_scan.add_argument("--snapshot-out", help="Write cloudspartanx-snapshot-1 JSON file")
+    p_scan.add_argument("--guard-rules", help="Also run the guard rules of this file")
     p_scan.add_argument("--json", help="Optional path to write the JSON findings")
     p_scan.set_defaults(func=_cmd_scan)
 
@@ -782,6 +878,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_gc.add_argument("--snapshot", required=True, help="Path to cloudspartanx-snapshot-1 JSON")
     p_gc.add_argument("--policy", required=True, help="Path to guard policy YAML")
     p_gc.set_defaults(func=_cmd_guard)
+    p_ge = guard_sub.add_parser("explain", help="Show what a rule in plain English would check")
+    p_ge.add_argument("--rule", required=True, help="The rule, for example 'no database is public'")
+    p_ge.add_argument("--snapshot", help="Try it on this snapshot, and look up named resources")
+    p_ge.add_argument("--model", help="Ask this AI model when the program does not understand")
+    p_ge.add_argument("--out", help="Add the proven rule to this rules file")
+    p_ge.add_argument("--severity", choices=("Critical", "High", "Medium", "Low"), default="Medium")
+    p_ge.set_defaults(func=_cmd_guard)
+    for cmd, text in (
+        ("compare", "Find rules that find nothing, the same, or partly the same"),
+        ("replay", "Show what the rules would have found in older snapshots"),
+    ):
+        p_gx = guard_sub.add_parser(cmd, help=text)
+        p_gx.add_argument("--rules", required=True, help="Rules file made with guard explain --out")
+        p_gx.add_argument("--snapshot", required=True, nargs="+", help="Snapshot JSON files")
+        p_gx.set_defaults(func=_cmd_guard)
 
     return parser
 

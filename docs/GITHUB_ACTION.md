@@ -62,6 +62,7 @@ See [`examples/workflows/cloudspartanx-scan.yml`](../examples/workflows/cloudspa
 - **Public repositories:** workflow artifacts can be downloaded by anyone, so the example runs scan and fix in **one job** with the findings file kept only in `${{ runner.temp }}`. `AWS_*` variables and credential files are cleared before the fix step starts. Only counts are printed in logs, job summaries, issues, and webhooks.
 - **Private repositories:** you may split scan and fix into two jobs and pass the findings file via an artifact with `retention-days: 1`.
 - **Exit codes:** exit code `2` (`Not checked`) does not stop the workflow or lose the findings file; exit code `3` (tool error) skips fixing and still runs the alert step (`if: always()`).
+- **Guard rules:** make a file with `cloudspartanx guard explain --rule "..." --out .cloudspartanx/guard-rules.json`, commit it, and give its path as `guard-rules` to `actions/scan`. Broken rules then show up in the same alert issue. The role needs the read permissions for the wider scan in `docs/AWS_SETUP.md`. Without them the scan says Not checked. A public repository also shows your rules to everyone, so do not write private names into them.
 - **Second scan:** after a person merges and applies a fix pull request, run `cloudspartanx verify --aws` (for SSH or S3) with your state file to mark the fix **Trusted**.
 
 Four things to know first:

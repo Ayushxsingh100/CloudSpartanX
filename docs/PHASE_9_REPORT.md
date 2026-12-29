@@ -1,6 +1,30 @@
 # Phase 9 Report: Guard Rules in Plain English
 
-> **Correction after the review of 29 December 2026:** `guard check` now works on a real snapshot file. Before the repair, 7 of the 8 rule types could not. The rules in plain English, switching on, alerts and the worker job are **not built**. The real Cloud Custodian was run on the proof cases on 29 December 2026: it gives the same answers, except that it does not see a port that is opened to the internet in two halves, and it cannot judge "all traffic". Our own check decides.
+> **State on 29 December 2026:** finished except for the points under "Not done". The sections further down describe the first version of 28 December.
+
+## What was added on 29 December
+
+- **Plain English without AI (`guard_words.py`):** a sentence gives a rule, a question, or a reason why a scan cannot check it. A word that is not understood, an exception, a second condition or a wish in the other direction gives a question. Tags, regions and usage are not covered by the scan.
+- **AI reader (`guard_ai.py`, only with `--model`):** the model may only name a rule type and its values, at most 3 tries. Numbers and names must be in the sentence. It gets no resource. Tested with recorded replies. Real model: **NOT RUN**.
+- **Rule types:** 13 instead of 8, and rules about named resources. Each is proven on made-up cases before it is saved.
+- **Readback:** the text "It checks this" is made by code from the policy.
+- **Saved rules (migration `0004`, `guard_routes.py`):** save, change, delete, switch on and off, try, replay, compare. Only an owner or approver may change something. Switching on needs the hash of the version that the person looked at. A change makes a new version that is not on.
+- **Running:** every uploaded snapshot is checked against the rules that are on. Broken rules become findings with the normal states. A resource that could not be judged keeps its finding. A rule that is switched off closes its findings, which is not the same as fixed.
+- **Alerts:** `scan --guard-rules` and the input `guard-rules` of the scan action put broken rules into the findings file, so the one existing alert issue shows them. There is no automatic fix for them, except where the normal scan finds the same problem.
+
+## Different from the plan
+
+- Rules run directly when a snapshot is uploaded, and not as a job of the worker. This needs only our own evaluator, takes little time, and leaves no moment where a snapshot is stored and its rules have not run.
+- Cloud Custodian is a second opinion in `tools/guard/`. It is not in the image. Our own evaluator decides, because Custodian does not see a port that is opened in two halves and says nothing about missing values.
+
+## Not done
+
+- A run with a real AI model.
+- The export of examples for Phase 11, which belongs to that phase.
+- A page for guard rules on the website that reads the API (Phase 13).
+- A run on real AWS.
+
+# First version (28 December)
 
 **Branch:** `feature/phase-9` (base: `feature/phase-8` at `c8e8795`, PR #9)
 **Status:** DONE (Cloud Custodian separate venv runner prepared; not executed with live `c7n` install locally to avoid downloading extra deps in the API venv).
