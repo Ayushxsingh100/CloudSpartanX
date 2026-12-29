@@ -48,7 +48,9 @@ from cloudspartanx_api.schemas import (
     RenameProjectRequest,
     SetMemberRequest,
     StartCheckRequest,
+    SuppressFindingRequest,
     UploadRunRequest,
+    UploadSnapshotRequest,
     redact_and_scrub,
 )
 
@@ -129,6 +131,29 @@ def _decode_cursor(cursor: str | None) -> tuple[datetime, str] | None:
         padded = cursor + "=" * (-len(cursor) % 4)
         data = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
         return datetime.fromisoformat(data["t"]), str(uuid.UUID(data["i"]))
+    except Exception as exc:
+        raise ApiError(400, "invalid_cursor", "Invalid pagination cursor") from exc
+
+
+# A suppression that has ended counts as reopened, also before the next upload.
+_FINDING_STATE_SQL = """CASE WHEN f.state = 'suppressed' AND NOT EXISTS (
+                     SELECT 1 FROM suppressions s
+                     WHERE s.finding_id = f.id AND s.ended_at IS NULL AND s.expires_at > now()
+                   ) THEN 'reopened' ELSE f.state END"""
+
+
+def _encode_finding_cursor(score: int, seen: datetime, item_id: str) -> str:
+    raw = json.dumps([int(score), seen.isoformat(), item_id], separators=(",", ":"))
+    return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def _decode_finding_cursor(cursor: str | None) -> tuple[int, datetime, str] | None:
+    if not cursor:
+        return None
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        score, seen, item_id = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
+        return int(score), datetime.fromisoformat(seen), str(uuid.UUID(item_id))
     except Exception as exc:
         raise ApiError(400, "invalid_cursor", "Invalid pagination cursor") from exc
 
@@ -1417,6 +1442,818 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             ],
             "next_cursor": next_cursor,
         }
+
+    # --- /v1/projects/{id}/snapshots, /resources, /findings (Phase 7G) ---
+    @app.post("/v1/projects/{project_id}/snapshots", status_code=201)
+    def upload_snapshot(
+        project_id: str,
+        body: UploadSnapshotRequest,
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        from cloudspartanx.findings_lifecycle import (
+            FindingRecord,
+            Suppression,
+            apply_scan_to_findings,
+            finding_fingerprint,
+        )
+        from cloudspartanx.risk import compute_risk_score
+        from cloudspartanx.snapshot import (
+            MAX_FUTURE_MINUTES,
+            check_resource_record,
+            snapshot_freshness,
+        )
+
+        pid = _parse_uuid(project_id)
+        try:
+            captured_at = datetime.fromisoformat(body.captured_at.replace("Z", "+00:00"))
+            if captured_at.tzinfo is None:
+                captured_at = captured_at.replace(tzinfo=UTC)
+            captured_at = captured_at.astimezone(UTC)
+        except ValueError as exc:
+            raise ApiError(400, "invalid_timestamp", "Invalid captured_at timestamp") from exc
+
+        now = datetime.now(UTC)
+        if captured_at > now + timedelta(minutes=MAX_FUTURE_MINUTES):
+            raise ApiError(400, "invalid_timestamp", "captured_at is in the future")
+        for raw in body.resources:
+            problem = check_resource_record(raw, account_hash=body.account_hash, region=body.region)
+            if problem:
+                raise ApiError(400, "invalid_resource", "Resource refused", problem)
+        own_prefixes = (
+            f"aws:{body.account_hash.lower()}:{body.region.lower()}:",
+            f"aws:{body.account_hash.lower()}:global:",
+        )
+        if not all(f.resource_key.startswith(own_prefixes) for f in body.findings):
+            raise ApiError(
+                400,
+                "invalid_finding",
+                "Finding refused",
+                "a finding does not belong to the account and region of the snapshot",
+            )
+        is_complete = bool(body.coverage) and set(body.coverage.values()) == {"complete"}
+        clean_payload = redact_and_scrub(body.model_dump(by_alias=True, exclude={"findings"}))
+
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="write_ops")
+            tx_lock(cur, "snapshots", pid)
+
+            cur.execute(
+                """
+                INSERT INTO snapshots
+                  (project_id, account_hash, account_last4, region, captured_at,
+                   is_complete, coverage, not_checked, payload, created_by)
+                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s)
+                RETURNING id, project_id, account_hash, account_last4, region,
+                          captured_at, is_complete, coverage, not_checked, created_at
+                """,
+                (
+                    pid,
+                    body.account_hash,
+                    body.account_last4,
+                    body.region,
+                    captured_at,
+                    is_complete,
+                    json.dumps(body.coverage),
+                    json.dumps(redact_and_scrub(body.not_checked)),
+                    json.dumps(clean_payload),
+                    principal.user_id,
+                ),
+            )
+            snap_row = cur.fetchone()
+            assert snap_row is not None
+            snap_id = str(snap_row["id"])
+
+            # What newer scans of the same account and region already read completely.
+            cur.execute(
+                """
+                SELECT coverage FROM snapshots
+                WHERE project_id = %s AND account_hash = %s AND region = %s AND captured_at > %s
+                """,
+                (pid, body.account_hash, body.region, captured_at),
+            )
+            newer_reads = frozenset(
+                read
+                for newer in cur.fetchall()
+                for read, read_state in (newer["coverage"] or {}).items()
+                if read_state == "complete"
+            )
+
+            for rec in clean_payload.get("resources") or []:
+                if not isinstance(rec, dict):
+                    continue
+                cur.execute(
+                    """
+                    INSERT INTO resources
+                      (project_id, snapshot_id, resource_key, service, resource_type,
+                       aws_id, region, name, read_name, attributes)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                    """,
+                    (
+                        pid,
+                        snap_id,
+                        rec.get("key"),
+                        str(rec.get("service") or "unknown")[:64],
+                        str(rec.get("resource_type") or "unknown")[:64],
+                        str(rec.get("aws_id") or ""),
+                        str(rec.get("region") or body.region),
+                        str(rec.get("name") or ""),
+                        str(rec.get("read") or ""),
+                        json.dumps(rec.get("attributes") or {}),
+                    ),
+                )
+
+            # Enforce max 100 snapshots per project, never deleting the last complete snapshot.
+            cur.execute(
+                """
+                SELECT id, is_complete FROM snapshots
+                WHERE project_id = %s
+                ORDER BY captured_at DESC, id DESC
+                """,
+                (pid,),
+            )
+            all_snaps = cur.fetchall()
+            if len(all_snaps) > 100:
+                last_complete_id = next((str(s["id"]) for s in all_snaps if s["is_complete"]), None)
+                for old_s in all_snaps[100:]:
+                    if str(old_s["id"]) != last_complete_id:
+                        cur.execute("DELETE FROM snapshots WHERE id = %s", (old_s["id"],))
+
+            # Update finding lifecycle from observed findings.
+            cur.execute(
+                """
+                SELECT f.id, f.fingerprint, f.resource_key, f.rule, f.cause, f.severity,
+                       f.state, f.required_reads, f.first_seen_at, f.last_seen_at, f.last_scan_at,
+                       s.reason AS sup_reason, s.expires_at AS sup_expires,
+                       s.created_at AS sup_created, s.created_by AS sup_actor
+                FROM findings f
+                LEFT JOIN suppressions s ON s.finding_id = f.id AND s.ended_at IS NULL
+                WHERE f.project_id = %s
+                """,
+                (pid,),
+            )
+            existing_map: dict[str, FindingRecord] = {}
+            id_by_fp: dict[str, str] = {}
+            for fr in cur.fetchall():
+                sup = None
+                if fr["sup_expires"] is not None:
+                    sup = Suppression(
+                        reason=str(fr["sup_reason"] or ""),
+                        expires_at=fr["sup_expires"],
+                        created_at=fr["sup_created"],
+                        actor_id=str(fr["sup_actor"]) if fr["sup_actor"] else None,
+                    )
+                existing_map[fr["fingerprint"]] = FindingRecord(
+                    fingerprint=fr["fingerprint"],
+                    resource_key=fr["resource_key"],
+                    rule=fr["rule"],
+                    cause=fr["cause"],
+                    severity=fr["severity"],
+                    state=fr["state"],
+                    required_reads=tuple(fr["required_reads"] or ()),
+                    first_seen_at=fr["first_seen_at"],
+                    last_seen_at=fr["last_seen_at"],
+                    last_scan_at=fr["last_scan_at"],
+                    suppression=sup,
+                )
+                id_by_fp[fr["fingerprint"]] = str(fr["id"])
+
+            obs_list = [f.model_dump() for f in body.findings]
+            updated_map, events = apply_scan_to_findings(
+                existing_map,
+                obs_list,
+                coverage=body.coverage,
+                scan_time=captured_at,
+                now=now,
+                account_hash=body.account_hash,
+                region=body.region,
+                newer_complete_reads=newer_reads,
+            )
+            obs_by_fp = {
+                finding_fingerprint(f.resource_key, f.rule, f.cause): f for f in body.findings
+            }
+            for fp, rec in updated_map.items():
+                if rec is existing_map.get(fp):
+                    continue
+                obs_f = obs_by_fp.get(fp)
+                risk = compute_risk_score(
+                    rec.severity,
+                    internet_reachable=obs_f.internet_reachable if obs_f else None,
+                    reaches_db=obs_f.reaches_db if obs_f else None,
+                    sensitive_data=obs_f.sensitive_data if obs_f else None,
+                )
+                if fp not in id_by_fp:
+                    fid = str(uuid.uuid4())
+                    cur.execute(
+                        """
+                        INSERT INTO findings
+                          (id, project_id, fingerprint, resource_key, rule, cause, severity,
+                           state, risk_score, risk_at_least, risk_details, required_reads,
+                           first_seen_at, last_seen_at, last_scan_at)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb,
+                                %s::jsonb, %s, %s, %s)
+                        """,
+                        (
+                            fid,
+                            pid,
+                            fp,
+                            rec.resource_key,
+                            rec.rule,
+                            rec.cause,
+                            rec.severity,
+                            rec.state,
+                            risk.score,
+                            risk.at_least,
+                            json.dumps(risk.to_dict()),
+                            json.dumps(list(rec.required_reads)),
+                            rec.first_seen_at,
+                            rec.last_seen_at,
+                            rec.last_scan_at,
+                        ),
+                    )
+                    id_by_fp[fp] = fid
+                else:
+                    cur.execute(
+                        """
+                        UPDATE findings
+                        SET severity = %s, state = %s, last_seen_at = %s, last_scan_at = %s,
+                            updated_at = now()
+                        WHERE id = %s
+                        """,
+                        (
+                            rec.severity,
+                            rec.state,
+                            rec.last_seen_at,
+                            rec.last_scan_at,
+                            id_by_fp[fp],
+                        ),
+                    )
+                    if obs_f is not None:
+                        cur.execute(
+                            """
+                            UPDATE findings
+                            SET risk_score = %s, risk_at_least = %s, risk_details = %s::jsonb,
+                                required_reads = %s::jsonb
+                            WHERE id = %s
+                            """,
+                            (
+                                risk.score,
+                                risk.at_least,
+                                json.dumps(risk.to_dict()),
+                                json.dumps(obs_f.required_reads),
+                                id_by_fp[fp],
+                            ),
+                        )
+
+            for ev in events:
+                fid = id_by_fp.get(ev.fingerprint)
+                if not fid:
+                    continue
+                if ev.event_type == "suppression_expired":
+                    cur.execute(
+                        """
+                        UPDATE suppressions SET ended_at = now()
+                        WHERE finding_id = %s AND ended_at IS NULL
+                        """,
+                        (fid,),
+                    )
+                cur.execute(
+                    """
+                    INSERT INTO finding_events
+                      (project_id, finding_id, event_type, from_state, to_state, reason, actor_id)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        pid,
+                        fid,
+                        ev.event_type,
+                        ev.from_state,
+                        ev.to_state,
+                        ev.reason,
+                        principal.user_id,
+                    ),
+                )
+
+            append_audit_event(
+                cur,
+                project_id=pid,
+                actor_id=principal.user_id,
+                action="snapshot.uploaded",
+                target_id=snap_id,
+            )
+
+        return {
+            "id": snap_id,
+            "source": "uploaded",
+            "project_id": pid,
+            "account_hash": snap_row["account_hash"],
+            "account_last4": snap_row["account_last4"],
+            "region": snap_row["region"],
+            "captured_at": snap_row["captured_at"].isoformat(),
+            "is_complete": bool(snap_row["is_complete"]),
+            "state": snapshot_freshness(clean_payload, now=now),
+            "coverage": snap_row["coverage"],
+            "not_checked": snap_row["not_checked"],
+            "resource_count": len(body.resources),
+        }
+
+    @app.get("/v1/projects/{project_id}/snapshots")
+    def list_snapshots(
+        project_id: str,
+        limit: int = Query(default=DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+        cursor: str | None = Query(default=None),
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        pid = _parse_uuid(project_id)
+        after = _decode_cursor(cursor)
+        after_sql = "AND (captured_at, id) < (%s, %s)" if after else ""
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="read")
+            cur.execute(
+                f"""
+                SELECT id, account_hash, account_last4, region, captured_at,
+                       is_complete, coverage, not_checked, created_at
+                FROM snapshots
+                WHERE project_id = %s {after_sql}
+                ORDER BY captured_at DESC, id DESC
+                LIMIT %s
+                """,
+                (pid, *(after or ()), limit + 1),
+            )
+            rows = cur.fetchall()
+        has_more, rows = len(rows) > limit, rows[:limit]
+        return {
+            "next_cursor": (
+                _encode_cursor(rows[-1]["captured_at"], str(rows[-1]["id"])) if has_more else None
+            ),
+            "items": [
+                {
+                    "id": str(r["id"]),
+                    "source": "uploaded",
+                    "account_hash": r["account_hash"],
+                    "account_last4": r["account_last4"],
+                    "region": r["region"],
+                    "captured_at": r["captured_at"].isoformat(),
+                    "is_complete": bool(r["is_complete"]),
+                    "coverage": r["coverage"],
+                    "not_checked": r["not_checked"],
+                    "created_at": r["created_at"].isoformat(),
+                }
+                for r in rows
+            ],
+        }
+
+    @app.get("/v1/projects/{project_id}/snapshots/compare")
+    def compare_snapshots(
+        project_id: str,
+        old: str = Query(...),
+        new: str = Query(...),
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        from cloudspartanx.snapshot import diff_snapshots
+
+        pid = _parse_uuid(project_id)
+        old_id = _parse_uuid(old)
+        new_id = _parse_uuid(new)
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="read")
+            cur.execute(
+                "SELECT id, payload FROM snapshots WHERE project_id = %s AND id IN (%s, %s)",
+                (pid, old_id, new_id),
+            )
+            rows = {str(r["id"]): r["payload"] for r in cur.fetchall()}
+        if old_id not in rows or new_id not in rows:
+            raise ApiError(404, "not_found", "Not found")
+        try:
+            diff = diff_snapshots(rows[old_id], rows[new_id], now=datetime.now(UTC))
+        except ValueError as exc:
+            raise ApiError(400, "invalid_comparison", str(exc)) from exc
+        return diff.to_dict()
+
+    @app.get("/v1/projects/{project_id}/snapshots/{snapshot_id}")
+    def get_snapshot(
+        project_id: str,
+        snapshot_id: str,
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        pid = _parse_uuid(project_id)
+        sid = _parse_uuid(snapshot_id)
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="read")
+            cur.execute(
+                """
+                SELECT id, account_hash, account_last4, region, captured_at,
+                       is_complete, coverage, not_checked, payload, created_at
+                FROM snapshots
+                WHERE project_id = %s AND id = %s
+                """,
+                (pid, sid),
+            )
+            row = cur.fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "Not found")
+        return {
+            "id": str(row["id"]),
+            "source": "uploaded",
+            "account_hash": row["account_hash"],
+            "account_last4": row["account_last4"],
+            "region": row["region"],
+            "captured_at": row["captured_at"].isoformat(),
+            "is_complete": bool(row["is_complete"]),
+            "coverage": row["coverage"],
+            "not_checked": row["not_checked"],
+            "payload": row["payload"],
+            "created_at": row["created_at"].isoformat(),
+        }
+
+    @app.get("/v1/projects/{project_id}/resources")
+    def list_resources(
+        project_id: str,
+        snapshot_id: str | None = Query(default=None),
+        service: str | None = Query(default=None),
+        resource_type: str | None = Query(default=None, alias="type"),
+        limit: int = Query(default=DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+        cursor: str | None = Query(default=None),
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        pid = _parse_uuid(project_id)
+        sid = _parse_uuid(snapshot_id) if snapshot_id else None
+        where = ["project_id = %s"]
+        params: list[Any] = [pid]
+        if sid:
+            where.append("snapshot_id = %s")
+            params.append(sid)
+        if service:
+            where.append("service = %s")
+            params.append(service)
+        if resource_type:
+            where.append("resource_type = %s")
+            params.append(resource_type)
+        after = _decode_cursor(cursor)
+        if after:
+            where.append("(created_at, id) < (%s, %s)")
+            params.extend(after)
+        params.append(limit + 1)
+        sql = f"""
+            SELECT id, snapshot_id, resource_key, service, resource_type, aws_id,
+                   region, name, attributes, created_at
+            FROM resources
+            WHERE {' AND '.join(where)}
+            ORDER BY created_at DESC, id DESC
+            LIMIT %s
+        """
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="read")
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+        has_more, rows = len(rows) > limit, rows[:limit]
+        return {
+            "next_cursor": (
+                _encode_cursor(rows[-1]["created_at"], str(rows[-1]["id"])) if has_more else None
+            ),
+            "items": [
+                {
+                    "id": str(r["id"]),
+                    "snapshot_id": str(r["snapshot_id"]),
+                    "resource_key": r["resource_key"],
+                    "service": r["service"],
+                    "resource_type": r["resource_type"],
+                    "aws_id": r["aws_id"],
+                    "region": r["region"],
+                    "name": r["name"],
+                    "attributes": r["attributes"],
+                    "created_at": r["created_at"].isoformat(),
+                }
+                for r in rows
+            ],
+        }
+
+    @app.get("/v1/projects/{project_id}/findings")
+    def list_findings(
+        project_id: str,
+        rule: str | None = Query(default=None, alias="type"),
+        state: str | None = Query(default=None),
+        severity: str | None = Query(default=None),
+        min_score: int | None = Query(default=None, ge=0, le=100),
+        limit: int = Query(default=DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+        cursor: str | None = Query(default=None),
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        pid = _parse_uuid(project_id)
+        where = ["project_id = %s"]
+        params: list[Any] = [pid]
+        if rule:
+            where.append("rule = %s")
+            params.append(rule)
+        if state:
+            where.append(f"({_FINDING_STATE_SQL}) = %s")
+            params.append(state)
+        if severity:
+            where.append("severity = %s")
+            params.append(severity)
+        if min_score is not None:
+            where.append("risk_score >= %s")
+            params.append(min_score)
+        after = _decode_finding_cursor(cursor)
+        if after:
+            where.append("(risk_score, last_seen_at, id) < (%s, %s, %s)")
+            params.extend(after)
+        params.append(limit + 1)
+        sql = f"""
+            SELECT id, fingerprint, resource_key, rule, cause, severity,
+                   {_FINDING_STATE_SQL} AS state,
+                   risk_score, risk_at_least, risk_details, required_reads,
+                   first_seen_at, last_seen_at, last_scan_at
+            FROM findings f
+            WHERE {' AND '.join(where)}
+            ORDER BY risk_score DESC, last_seen_at DESC, id DESC
+            LIMIT %s
+        """
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="read")
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+        has_more, rows = len(rows) > limit, rows[:limit]
+        last = rows[-1] if rows else None
+        return {
+            "next_cursor": (
+                _encode_finding_cursor(last["risk_score"], last["last_seen_at"], str(last["id"]))
+                if has_more and last
+                else None
+            ),
+            "items": [
+                {
+                    "id": str(r["id"]),
+                    "source": "uploaded",
+                    "fingerprint": r["fingerprint"],
+                    "resource_key": r["resource_key"],
+                    "rule": r["rule"],
+                    "cause": r["cause"],
+                    "severity": r["severity"],
+                    "state": r["state"],
+                    "risk_score": int(r["risk_score"]),
+                    "risk_at_least": bool(r["risk_at_least"]),
+                    "risk_details": r["risk_details"],
+                    "first_seen_at": r["first_seen_at"].isoformat(),
+                    "last_seen_at": r["last_seen_at"].isoformat(),
+                    "last_scan_at": r["last_scan_at"].isoformat(),
+                }
+                for r in rows
+            ],
+        }
+
+    @app.get("/v1/projects/{project_id}/findings/{finding_id}")
+    def get_finding(
+        project_id: str,
+        finding_id: str,
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        pid = _parse_uuid(project_id)
+        fid = _parse_uuid(finding_id)
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="read")
+            cur.execute(
+                f"""
+                SELECT id, fingerprint, resource_key, rule, cause, severity,
+                       {_FINDING_STATE_SQL} AS state,
+                       risk_score, risk_at_least, risk_details, required_reads,
+                       first_seen_at, last_seen_at, last_scan_at
+                FROM findings f
+                WHERE project_id = %s AND id = %s
+                """,
+                (pid, fid),
+            )
+            r = cur.fetchone()
+            if r is None:
+                raise ApiError(404, "not_found", "Not found")
+            cur.execute(
+                """
+                SELECT id, seq, event_type, from_state, to_state, reason, actor_id, created_at
+                FROM finding_events
+                WHERE project_id = %s AND finding_id = %s
+                ORDER BY seq ASC
+                """,
+                (pid, fid),
+            )
+            ev_rows = cur.fetchall()
+        return {
+            "id": str(r["id"]),
+            "source": "uploaded",
+            "fingerprint": r["fingerprint"],
+            "resource_key": r["resource_key"],
+            "rule": r["rule"],
+            "cause": r["cause"],
+            "severity": r["severity"],
+            "state": r["state"],
+            "risk_score": int(r["risk_score"]),
+            "risk_at_least": bool(r["risk_at_least"]),
+            "risk_details": r["risk_details"],
+            "first_seen_at": r["first_seen_at"].isoformat(),
+            "last_seen_at": r["last_seen_at"].isoformat(),
+            "last_scan_at": r["last_scan_at"].isoformat(),
+            "events": [
+                {
+                    "id": str(e["id"]),
+                    "seq": int(e["seq"]),
+                    "event_type": e["event_type"],
+                    "from_state": e["from_state"],
+                    "to_state": e["to_state"],
+                    "reason": e["reason"],
+                    "actor_id": str(e["actor_id"]) if e["actor_id"] else None,
+                    "created_at": e["created_at"].isoformat(),
+                }
+                for e in ev_rows
+            ],
+        }
+
+    @app.post("/v1/projects/{project_id}/findings/{finding_id}/suppress")
+    def suppress_finding(
+        project_id: str,
+        finding_id: str,
+        body: SuppressFindingRequest,
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        from cloudspartanx.findings_lifecycle import validate_suppression
+
+        pid = _parse_uuid(project_id)
+        fid = _parse_uuid(finding_id)
+        try:
+            exp = datetime.fromisoformat(body.expires_at.replace("Z", "+00:00"))
+            if exp.tzinfo is None:
+                exp = exp.replace(tzinfo=UTC)
+            sup = validate_suppression(
+                reason=body.reason,
+                expires_at=exp,
+                now=datetime.now(UTC),
+                actor_id=principal.user_id,
+            )
+        except ValueError as exc:
+            raise ApiError(400, "invalid_suppression", str(exc)) from exc
+
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="write_ops")
+            tx_lock(cur, "snapshots", pid)
+            cur.execute(
+                "SELECT state FROM findings WHERE project_id = %s AND id = %s",
+                (pid, fid),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise ApiError(404, "not_found", "Not found")
+            prev_state = str(row["state"])
+            if prev_state == "fixed":
+                raise ApiError(409, "already_fixed", "Conflict", "This finding is already fixed.")
+            cur.execute(
+                """
+                UPDATE suppressions SET ended_at = now()
+                WHERE project_id = %s AND finding_id = %s AND ended_at IS NULL
+                """,
+                (pid, fid),
+            )
+            cur.execute(
+                """
+                INSERT INTO suppressions (project_id, finding_id, reason, expires_at, created_by)
+                VALUES (%s, %s, %s, %s, %s)
+                RETURNING id, reason, expires_at, created_at
+                """,
+                (pid, fid, sup.reason, sup.expires_at, principal.user_id),
+            )
+            srow = cur.fetchone()
+            assert srow is not None
+            cur.execute(
+                "UPDATE findings SET state = 'suppressed', updated_at = now() WHERE id = %s",
+                (fid,),
+            )
+            cur.execute(
+                """
+                INSERT INTO finding_events
+                  (project_id, finding_id, event_type, from_state, to_state, reason, actor_id)
+                VALUES (%s, %s, 'suppressed', %s, 'suppressed', %s, %s)
+                """,
+                (pid, fid, prev_state, sup.reason, principal.user_id),
+            )
+            append_audit_event(
+                cur,
+                project_id=pid,
+                actor_id=principal.user_id,
+                action="finding.suppressed",
+                target_id=fid,
+            )
+        return {
+            "id": str(srow["id"]),
+            "finding_id": fid,
+            "state": "suppressed",
+            "reason": srow["reason"],
+            "expires_at": srow["expires_at"].isoformat(),
+        }
+
+    @app.delete("/v1/projects/{project_id}/findings/{finding_id}/suppress", status_code=204)
+    def end_suppression(
+        project_id: str,
+        finding_id: str,
+        principal: Principal = Depends(get_principal),
+    ) -> Response:
+        pid = _parse_uuid(project_id)
+        fid = _parse_uuid(finding_id)
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="write_ops")
+            tx_lock(cur, "snapshots", pid)
+            cur.execute(
+                "SELECT state FROM findings WHERE project_id = %s AND id = %s",
+                (pid, fid),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise ApiError(404, "not_found", "Not found")
+            prev_state = str(row["state"])
+            cur.execute(
+                """
+                UPDATE suppressions SET ended_at = now()
+                WHERE project_id = %s AND finding_id = %s AND ended_at IS NULL
+                """,
+                (pid, fid),
+            )
+            if prev_state == "suppressed":
+                cur.execute(
+                    "UPDATE findings SET state = 'reopened', updated_at = now() WHERE id = %s",
+                    (fid,),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO finding_events
+                      (project_id, finding_id, event_type, from_state, to_state, reason, actor_id)
+                    VALUES (%s, %s, 'suppression_ended', 'suppressed', 'reopened',
+                            'suppression ended by user', %s)
+                    """,
+                    (pid, fid, principal.user_id),
+                )
+                append_audit_event(
+                    cur,
+                    project_id=pid,
+                    actor_id=principal.user_id,
+                    action="finding.suppression_ended",
+                    target_id=fid,
+                )
+        return Response(status_code=204)
+
+    # --- /v1/projects/{id}/graph & /impact (Phase 8D) ---
+    @app.get("/v1/projects/{project_id}/graph")
+    def get_graph(
+        project_id: str,
+        snapshot_id: str = Query(...),
+        resource: str = Query(...),
+        depth: int = Query(default=2, ge=1, le=6),
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        from cloudspartanx.dep_graph import build_graph, subgraph_around
+
+        pid = _parse_uuid(project_id)
+        sid = _parse_uuid(snapshot_id)
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="read")
+            cur.execute(
+                "SELECT payload FROM snapshots WHERE project_id = %s AND id = %s",
+                (pid, sid),
+            )
+            row = cur.fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "Not found")
+        graph = build_graph(row["payload"])
+        return subgraph_around(graph, resource, depth=depth)
+
+    @app.get("/v1/projects/{project_id}/impact")
+    def get_impact(
+        project_id: str,
+        snapshot_id: str = Query(...),
+        resource: str = Query(...),
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        from cloudspartanx.dep_graph import build_graph, compute_impact
+
+        pid = _parse_uuid(project_id)
+        sid = _parse_uuid(snapshot_id)
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="read")
+            cur.execute(
+                "SELECT payload FROM snapshots WHERE project_id = %s AND id = %s",
+                (pid, sid),
+            )
+            row = cur.fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "Not found")
+        snap = row["payload"]
+        graph = build_graph(snap)
+        return compute_impact(graph, resource, snapshot=snap, now=datetime.now(UTC))
 
     return app
 

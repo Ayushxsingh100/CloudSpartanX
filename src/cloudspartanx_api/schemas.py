@@ -186,3 +186,31 @@ class StartCheckRequest(StrictModel):
     @classmethod
     def _check_new(cls, v: dict[str, str]) -> dict[str, str]:
         return validate_tf_bundle(v, "new_files")
+
+
+class SnapshotFindingInput(StrictModel):
+    resource_key: str = Field(min_length=1, max_length=500)
+    rule: str = Field(min_length=1, max_length=120)
+    cause: str = Field(min_length=1, max_length=500)
+    severity: Literal["Critical", "High", "Medium", "Low"]
+    required_reads: list[str] = Field(min_length=1, max_length=20)
+    internet_reachable: bool | None = None
+    reaches_db: bool | None = None
+    sensitive_data: bool | None = None
+
+
+class UploadSnapshotRequest(StrictModel):
+    schema_: Literal["cloudspartanx-snapshot-1"] = Field(alias="schema")
+    captured_at: str
+    account_hash: str = Field(min_length=16, max_length=128)
+    account_last4: str = Field(min_length=4, max_length=4)
+    region: str = Field(min_length=1, max_length=64)
+    coverage: dict[str, Literal["complete", "partial", "failed", "not_asked"]]
+    resources: list[dict[str, Any]] = Field(default_factory=list, max_length=20_000)
+    not_checked: list[str] = Field(default_factory=list)
+    findings: list[SnapshotFindingInput] = Field(default_factory=list, max_length=20_000)
+
+
+class SuppressFindingRequest(StrictModel):
+    reason: str = Field(min_length=1, max_length=500)
+    expires_at: str

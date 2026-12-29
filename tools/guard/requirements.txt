@@ -1,0 +1,6 @@
+# Isolated virtual environment for Cloud Custodian (Phase 9).
+# Incompatible with the API extra's cryptography/boto3 versions — never install together.
+c7n==0.9.53
+cryptography==50.0.1
+boto3==1.43.103
+PyYAML==6.0.5
