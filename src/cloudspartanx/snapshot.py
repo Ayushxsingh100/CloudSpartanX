@@ -30,6 +30,8 @@ DEFAULT_FRESHNESS_HOURS: Final = 24
 
 MAX_FUTURE_MINUTES: Final = 10
 
+OPTIONAL_COVERAGE: Final = frozenset({"ec2:ebs_snapshots"})
+
 # Attributes that were added for the money guard. Older snapshots do not have them.
 _ADDED_LATER: Final = frozenset(
     {
@@ -141,6 +143,7 @@ SNAPSHOT_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
         "ec2:nat_gateways",
         frozenset({"vpc_id", "subnet_id", "state", "connectivity_type"}),
     ),
+    ("ec2", "ebs_snapshot"): ("ec2:ebs_snapshots", frozenset({"volume_id", "size", "public"})),
     ("ec2", "eip"): (
         "ec2:addresses",
         frozenset({"allocation_id", "instance_id", "association_id", "public_ip"}),
@@ -734,6 +737,25 @@ def build_snapshot(
             )
         )
 
+    for copy in getattr(inventory, "ebs_snapshots", ()):
+        resources.append(
+            _resource_record(
+                account_ref=account_ref,
+                region=region,
+                service="ec2",
+                resource_type="ebs_snapshot",
+                aws_id=copy.get("SnapshotId"),
+                name=_tag_name(copy.get("Tags")),
+                attributes={
+                    "volume_id": copy.get("VolumeId"),
+                    "size": copy.get("VolumeSize"),
+                    "public": copy.get("Public"),
+                },
+                read_name="ec2:ebs_snapshots",
+                tags=copy.get("Tags", []),
+            )
+        )
+
     for eip in getattr(inventory, "eips", ()):
         resources.append(
             _resource_record(
@@ -1132,7 +1154,9 @@ def states_that_count(coverage: dict[str, Any]) -> set[str]:
     return {
         state
         for name, state in coverage.items()
-        if not (regional and state == "not_asked" and services[name] in GLOBAL_SERVICES)
+        # A read with an optional permission does not make the rest of a snapshot incomplete.
+        if name not in OPTIONAL_COVERAGE
+        and not (regional and state == "not_asked" and services[name] in GLOBAL_SERVICES)
     }
 
 

@@ -320,6 +320,41 @@ def _read_groups_alarms_network(r: Reader) -> dict[str, list[dict[str, Any]]]:
     }
 
 
+_MOST_COPIES = 500
+
+
+def _read_disk_copies(r: Reader) -> dict[str, list[dict[str, Any]]]:
+    """The account's own disk copies, and whether everyone may use each one.
+
+    The permission is optional. A refusal marks this read only, so that the rest stays whole.
+    """
+    read = "ec2:ebs_snapshots"
+    r.mark(read, "complete")
+    copies: list[dict[str, Any]] = []
+    try:
+        account = str(r.client("sts").get_caller_identity().get("Account") or "")
+        client = r.client("ec2")
+        for page in client.get_paginator("describe_snapshots").paginate(OwnerIds=["self"]):
+            # Only the account's own: a copy of someone else is not this account's risk.
+            mine = (c for c in page.get("Snapshots") or [] if c.get("OwnerId") == account)
+            copies.extend(mine)
+    except Exception:
+        r.mark(read, "partial" if copies else "failed")
+    if len(copies) > _MOST_COPIES:
+        r.mark(read, "partial")
+    for copy in copies[:_MOST_COPIES]:
+        try:
+            answer = r.client("ec2").describe_snapshot_attribute(
+                SnapshotId=copy.get("SnapshotId"), Attribute="createVolumePermission"
+            )
+            allowed = answer.get("CreateVolumePermissions") or []
+            copy["Public"] = any(p.get("Group") == "all" for p in allowed)
+        except Exception:
+            copy["Public"] = None
+            r.mark(read, "partial")
+    return {"ebs_snapshots": copies[:_MOST_COPIES]}
+
+
 def _iam_tags(r: Reader, op: str, key: str, name: str) -> list[dict[str, Any]] | None:
     answer = r.call("iam:tags", "iam", op, **{key: name})
     return None if answer is None else answer.get("Tags") or []
@@ -373,6 +408,7 @@ def read_account_services(
         _read_ecs,
         _read_load_balancers,
         _read_groups_alarms_network,
+        _read_disk_copies,
     ]
     if global_services:
         steps.append(_read_iam)

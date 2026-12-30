@@ -82,6 +82,12 @@ READ_ONLY_OPERATIONS: Final[frozenset[str]] = frozenset(
     }
 )
 
+# Read-only calls with a permission of their own that is not part of the scan role. Without it,
+# only the check for public disk copies is "not checked"; see docs/AWS_SETUP.md.
+OPTIONAL_READ_OPERATIONS: Final[frozenset[str]] = frozenset(
+    {"ec2:DescribeSnapshots", "ec2:DescribeSnapshotAttribute"}
+)
+
 # Calls that the AWS login itself makes for role, web identity and SSO profiles. They only hand
 # out temporary credentials and are not part of the scan.
 LOGIN_OPERATIONS: Final[frozenset[str]] = frozenset(
@@ -137,7 +143,8 @@ def _guard_handler(model: Any, **_kwargs: Any) -> None:
     service = getattr(getattr(model, "service_model", None), "service_name", "")
     op_name = getattr(model, "name", "")
     action = f"{service}:{op_name}"
-    if action not in READ_ONLY_OPERATIONS and action not in LOGIN_OPERATIONS:
+    allowed = READ_ONLY_OPERATIONS | OPTIONAL_READ_OPERATIONS | LOGIN_OPERATIONS
+    if action not in allowed:
         raise ReadOnlyViolationError(f"blocked non-read-only AWS call: {action}")
 
 

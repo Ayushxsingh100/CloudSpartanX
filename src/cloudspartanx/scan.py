@@ -65,6 +65,7 @@ class Inventory:
     s3_bucket_details: dict[str, dict[str, Any]] = field(default_factory=dict)
     nat_gateways: tuple[dict[str, Any], ...] = ()
     eips: tuple[dict[str, Any], ...] = ()
+    ebs_snapshots: tuple[dict[str, Any], ...] = ()
     ecs_clusters: tuple[dict[str, Any], ...] = ()
     ecs_services: tuple[dict[str, Any], ...] = ()
     ecs_task_definitions: tuple[dict[str, Any], ...] = ()

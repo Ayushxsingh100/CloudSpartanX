@@ -85,6 +85,17 @@ Attach this policy to the IAM role or user you use for scanning:
 }
 ```
 
+## Optional: public disk copies
+
+`scan` and `watch` also look for copies of your disks that every AWS account may use. This needs two read-only permissions that are not in the policy above or in the `connect template` role. Without them, only this one check says "Not checked"; everything else is unchanged.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{ "Effect": "Allow", "Action": ["ec2:DescribeSnapshots", "ec2:DescribeSnapshotAttribute"], "Resource": "*" }]
+}
+```
+
 ## Optional: the real bill
 
 `cloudspartanx money bill --use-cost-explorer` is the only command that needs one more permission. It is not in the policy above, and no scan uses it. AWS charges $0.01 for each request. Add it only if you want this command:

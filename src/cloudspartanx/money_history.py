@@ -14,6 +14,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from statistics import median
 from typing import Any, Final
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from cloudspartanx.cost import HOURS_PER_MONTH
 from cloudspartanx.money import ESTIMATE_NOTE, load_region_prices, price_date, table_price
@@ -21,7 +22,7 @@ from cloudspartanx.money import ESTIMATE_NOTE, load_region_prices, price_date, t
 _Q2: Final = Decimal("0.01")
 _ZERO: Final = Decimal(0)
 _DAY: Final = timedelta(days=1)
-_SETTINGS: Final = frozenset({"budget_month_usd", "currency"})
+_SETTINGS: Final = frozenset({"budget_month_usd", "currency", "timezone"})
 # A response time after the first alert, used by "what if".
 ASSUMPTION: Final = "the server is stopped when the first watch round alerts"
 
@@ -43,6 +44,7 @@ class Settings:
     code: str = "USD"
     per_usd: Decimal | None = None
     rate_date: str = ""
+    timezone: str = "UTC"
 
 
 def load_settings(path: Path | None) -> Settings:
@@ -51,15 +53,20 @@ def load_settings(path: Path | None) -> Settings:
         return Settings()
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, dict) or set(data) - _SETTINGS:
-        raise ValueError("the settings file may only hold budget_month_usd and currency")
+        raise ValueError("the settings file may only hold budget_month_usd, currency and timezone")
     budget = None
     if "budget_month_usd" in data:
         budget = _number(data["budget_month_usd"], "budget_month_usd")
         if budget < 0:
             raise ValueError("budget_month_usd cannot be below 0")
+    timezone = data.get("timezone", "UTC")
+    try:
+        ZoneInfo(str(timezone))
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise ValueError("timezone is not a known time zone, such as Asia/Kolkata") from exc
     currency = data.get("currency")
     if currency is None:
-        return Settings(budget)
+        return Settings(budget, timezone=str(timezone))
     if not isinstance(currency, dict) or set(currency) != {"code", "per_usd", "date"}:
         raise ValueError("currency needs code, per_usd and date")
     code = str(currency["code"]).upper()
@@ -70,7 +77,7 @@ def load_settings(path: Path | None) -> Settings:
         raise ValueError("per_usd must be above 0")
     day = str(currency["date"])
     datetime.strptime(day, "%Y-%m-%d")
-    return Settings(budget, code, rate, day)
+    return Settings(budget, code, rate, day, str(timezone))
 
 
 def _number(value: Any, name: str) -> Decimal:

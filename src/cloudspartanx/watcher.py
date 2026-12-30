@@ -323,6 +323,25 @@ class WatchStore:
         self.conn.execute("DELETE FROM snapshots WHERE captured_at < ?", (cutoff,))
         self.conn.commit()
 
+    def shown_counts(self) -> dict[str, int]:
+        """How often each point was in the weekly list."""
+        return json.loads(self._get_meta("weekly_shown", "{}"))
+
+    def count_shown(self, points: Sequence[str]) -> None:
+        counts = self.shown_counts()
+        for point in points:
+            counts[point] = counts.get(point, 0) + 1
+        self._set_meta("weekly_shown", json.dumps(counts, sort_keys=True))
+        self.conn.commit()
+
+    def latest_snapshot(self, account_hash: str, region: str) -> dict[str, Any] | None:
+        row = self.conn.execute(
+            "SELECT snapshot_json FROM snapshots WHERE account_hash = ? AND region = ? "
+            "ORDER BY captured_at DESC, id DESC LIMIT 1",
+            (account_hash, region),
+        ).fetchone()
+        return json.loads(str(row["snapshot_json"])) if row else None
+
     def money_rows(self) -> list[tuple[str, str, str, str, str]]:
         rows = self.conn.execute(
             "SELECT captured_at, account_hash, region, snapshot_json, cost_json "

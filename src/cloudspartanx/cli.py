@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from cloudspartanx import clock, money_cli
+from cloudspartanx import clock, guardian_cli, money_cli
 from cloudspartanx.checker import check_folders, write_report_json
 from cloudspartanx.history import DEFAULT_HISTORY_PATH, append_event
 
@@ -47,52 +47,6 @@ def _cmd_plan_fix(args: argparse.Namespace) -> int:
             args.attribute,
             tf_text,
             source_is_dynamic=bool(args.dynamic),
-        )
-        print(json.dumps(out, indent=2))
-        return 0
-    except Exception as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 3
-
-
-def _cmd_guardian(args: argparse.Namespace) -> int:
-    try:
-        from cloudspartanx.guardian import run_guardian_checks, weekly_top_three
-
-        if args.scan_set:
-            from cloudspartanx.set_views import ScanSet, guardian_on_set
-
-            out: dict[str, Any] = guardian_on_set(ScanSet(Path(args.scan_set)))
-        elif args.snapshot:
-            snap = json.loads(Path(args.snapshot).read_text(encoding="utf-8"))
-            out = run_guardian_checks(snap)
-        else:
-            raise ValueError("give --snapshot or --scan-set")
-        if args.weekly:
-            out = weekly_top_three(out["findings"])
-        print(json.dumps(out, indent=2))
-        return 0
-    except Exception as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 3
-
-
-def _cmd_architect(args: argparse.Namespace) -> int:
-    try:
-        from decimal import Decimal
-
-        from cloudspartanx.architect import recommend_setup
-
-        budget = Decimal(args.budget) if args.budget is not None else None
-        needs_db = True if args.db else (False if args.no_db else None)
-        ha = True if args.ha else None
-        out = recommend_setup(
-            kind=args.kind,
-            needs_db=needs_db,
-            ha=ha,
-            budget_usd=budget,
-            region=args.region,
-            users=args.users,
         )
         print(json.dumps(out, indent=2))
         return 0
@@ -201,6 +155,8 @@ def _watch_rounds(args: argparse.Namespace) -> int:
             else:
                 for message in done.shown:
                     print(f"Message: {message.subject} | {message.body}")
+                for note in done.notes:
+                    print(f"Note: {note}")
                 if done.problem:
                     print(f"Watch round failed: {done.problem}", file=sys.stderr)
                 print(
@@ -1660,21 +1616,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     money_cli.add_parser(sub)
 
-    p_grd = sub.add_parser("guardian", help="Run waste/settings checks and weekly top 3")
-    p_grd.add_argument("--snapshot", help="Snapshot JSON file")
-    p_grd.add_argument("--scan-set", help="Scan set folder or scan-set.json")
-    p_grd.add_argument("--weekly", action="store_true", help="Show immediate + top 3 digest")
-    p_grd.set_defaults(func=_cmd_guardian)
-
-    p_arc = sub.add_parser("architect", help="Recommend a tested AWS setup (no Terraform output)")
-    p_arc.add_argument("--kind", help="App kind (static, web, container, serverless, job, etc.)")
-    p_arc.add_argument("--db", action="store_true", help="Needs a relational database")
-    p_arc.add_argument("--no-db", action="store_true", help="Does not need a database")
-    p_arc.add_argument("--ha", action="store_true", help="Needs high availability")
-    p_arc.add_argument("--budget", help="Monthly budget in USD")
-    p_arc.add_argument("--region", help="Target AWS region")
-    p_arc.add_argument("--users", type=int, help="Expected users")
-    p_arc.set_defaults(func=_cmd_architect)
+    guardian_cli.add_parser(sub)
 
     p_pf = sub.add_parser("plan-fix", help="Deterministic auto-fix or plan-only for one attribute")
     p_pf.add_argument("--resource-type", required=True, help="e.g. aws_db_instance")

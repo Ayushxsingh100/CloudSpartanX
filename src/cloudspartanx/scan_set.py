@@ -34,6 +34,7 @@ from cloudspartanx.connections import session_factory as connection_sessions
 from cloudspartanx.identity import AccountRef, make_account_ref
 from cloudspartanx.scan import Finding, ScanResult, scan_aws
 from cloudspartanx.snapshot import (
+    OPTIONAL_COVERAGE,
     SNAPSHOT_TAGS,
     build_snapshot,
     load_snapshot,
@@ -84,7 +85,8 @@ def discover_regions(session: boto3.Session) -> tuple[list[str], list[str], str 
 
 
 def _snapshot_state(coverage: dict[str, str]) -> str:
-    vals = set(coverage.values()) - {"not_asked"}
+    needed = {name: state for name, state in coverage.items() if name not in OPTIONAL_COVERAGE}
+    vals = set(needed.values()) - {"not_asked"}
     if not vals:
         return "failed"
     if "failed" in vals:

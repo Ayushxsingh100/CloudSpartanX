@@ -201,12 +201,12 @@ def format_set_diff(diff: dict[str, Any]) -> str:
 
 
 def guardian_on_set(scan: ScanSet) -> dict[str, Any]:
-    from cloudspartanx.guardian import run_guardian_checks
+    from cloudspartanx.guardian_checks import run_all_checks
 
     findings: dict[str, dict[str, Any]] = {}
     not_checked: list[dict[str, str]] = []
     for snap in scan.snapshots:
-        result = run_guardian_checks(snap)
+        result = run_all_checks(snap)
         for item in result["findings"]:
             findings.setdefault(json.dumps(item, sort_keys=True), item)
         where = f"account ...{snap.get('account_last4')}, {snap.get('region')}"
