@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 import zipfile
 from datetime import UTC, datetime
 from typing import Any
@@ -879,3 +880,85 @@ def test_15_15_a_region_outside_home_is_fresh(csx, tmp_path) -> None:
     assert "not_checked" not in of_servers.replace('"not_checked": []', "")
     assert buckets_code == 2, of_buckets
     assert "not_checked" in of_buckets
+
+
+_PERMISSIONS = """
+autoscaling:DescribeAutoScalingGroups cloudtrail:DescribeTrails cloudtrail:GetTrailStatus
+cloudtrail:ListTags cloudwatch:DescribeAlarms cloudwatch:ListTagsForResource
+ec2:DescribeAddresses ec2:DescribeFlowLogs ec2:DescribeInstances ec2:DescribeInternetGateways
+ec2:DescribeNatGateways ec2:DescribeRegions ec2:DescribeRouteTables
+ec2:DescribeSecurityGroupRules ec2:DescribeSecurityGroups ec2:DescribeSubnets
+ec2:DescribeVolumes ec2:DescribeVpcs ecs:DescribeClusters ecs:DescribeServices
+ecs:DescribeTaskDefinition ecs:ListClusters ecs:ListServices ecs:ListTaskDefinitions
+elasticloadbalancing:DescribeListeners elasticloadbalancing:DescribeLoadBalancers
+elasticloadbalancing:DescribeRules elasticloadbalancing:DescribeTags
+elasticloadbalancing:DescribeTargetGroups elasticloadbalancing:DescribeTargetHealth
+iam:GetGroupPolicy iam:GetInstanceProfile iam:GetPolicyVersion iam:GetRolePolicy
+iam:GetUserPolicy iam:ListAttachedRolePolicies iam:ListGroupPolicies iam:ListGroups
+iam:ListInstanceProfiles iam:ListPolicies iam:ListRolePolicies iam:ListRoleTags iam:ListRoles
+iam:ListUserPolicies iam:ListUsers kms:DescribeKey kms:GetKeyRotationStatus kms:ListKeys
+kms:ListResourceTags lambda:GetFunctionUrlConfig lambda:GetPolicy lambda:ListFunctions
+lambda:ListTags rds:DescribeDBInstances rds:DescribeDBSubnetGroups s3:GetBucketLogging
+s3:GetBucketPolicy s3:GetBucketPublicAccessBlock s3:GetBucketTagging
+s3:GetEncryptionConfiguration s3:ListAllMyBuckets sts:GetCallerIdentity
+"""
+
+
+def test_15_16_exact_permissions_and_changed_scan_sets(csx, tmp_path) -> None:
+    template = tmp_path / "role.json"
+    code, said = csx("connect", "template", "--trusted-account", "111122223333", "--out", template)
+    assert code == 0, said
+    role = next(
+        r
+        for r in json.loads(template.read_text(encoding="utf-8"))["Resources"].values()
+        if r["Type"] == "AWS::IAM::Role"
+    )["Properties"]
+    given: list[str] = []
+    for policy in role["Policies"]:
+        for statement in policy["PolicyDocument"]["Statement"]:
+            assert statement["Effect"] == "Allow"
+            given += statement["Action"]
+    assert sorted(given) == sorted(_PERMISSIONS.split())
+    assert "ManagedPolicyArns" not in role
+
+    good = tmp_path / "good"
+    with mock_aws():
+        csx("scan", "--fake", "--region", _A, "--out", good)
+    code, said = csx("findings", "--scan-set", good)
+    assert code == 0, said
+
+    def refusal(change) -> str:
+        folder = tmp_path / "bad"
+        shutil.rmtree(folder, ignore_errors=True)
+        shutil.copytree(good, folder)
+        index = json.loads((folder / "scan-set.json").read_text(encoding="utf-8"))
+        entry = index["entries"][0]
+        change(folder, entry)
+        (folder / "scan-set.json").write_text(json.dumps(index), encoding="utf-8")
+        code, said = csx("findings", "--scan-set", folder)
+        assert code != 0, said
+        return said
+
+    def changed_file(folder, entry) -> None:
+        with (folder / entry["snapshot_file"]).open("a", encoding="utf-8") as handle:
+            handle.write(" ")
+
+    def outside(folder, entry) -> None:
+        shutil.copy(folder / entry["snapshot_file"], tmp_path / "outside.json")
+        entry["snapshot_file"] = "../outside.json"
+
+    def no_digest(folder, entry) -> None:
+        changed_file(folder, entry)
+        del entry["sha256"]
+
+    def odd_region(_folder, entry) -> None:
+        entry["region"] = "eu-west-1; rm"
+
+    def other_region(_folder, entry) -> None:
+        entry["region"] = _B
+
+    assert "hash mismatch" in refusal(changed_file)
+    assert "escapes folder" in refusal(outside)
+    assert "no SHA-256" in refusal(no_digest)
+    assert "not a region name" in refusal(odd_region)
+    assert "another region" in refusal(other_region)

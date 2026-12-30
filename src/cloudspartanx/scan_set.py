@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
@@ -403,6 +404,14 @@ def write_scan_set(index: dict[str, Any], out_dir: Path) -> Path:
     return path
 
 
+_REGION_RE = re.compile(r"^[a-z]{2}(-gov|-iso[a-z]*)?-[a-z]+-\d$")
+
+
+def _require_region(region: str) -> None:
+    if not _REGION_RE.match(region):
+        raise ValueError(f"scan set: {region[:40]!r} is not a region name")
+
+
 def load_scan_set(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Load a scan set index, verifying relative paths and SHA-256 digests."""
     index_path = path / "scan-set.json" if path.is_dir() else path
@@ -414,7 +423,11 @@ def load_scan_set(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     snapshots: list[dict[str, Any]] = []
     for entry in data.get("entries") or []:
         rel = entry.get("snapshot_file")
+        region = str(entry.get("region") or "")
         if not rel:
+            # A connection that does not work and lists no region is written as "all".
+            if region != "all":
+                _require_region(region)
             continue
         rel_path = Path(str(rel))
         if rel_path.is_absolute() or ".." in rel_path.parts:
@@ -427,9 +440,15 @@ def load_scan_set(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         if not resolved.is_file():
             raise ValueError(f"scan set snapshot file missing: {rel}")
         expected_sha = entry.get("sha256")
-        if expected_sha and _sha256_file(resolved) != expected_sha:
+        if not expected_sha:
+            raise ValueError(f"scan set snapshot has no SHA-256: {rel}")
+        if _sha256_file(resolved) != expected_sha:
             raise ValueError(f"scan set snapshot hash mismatch: {rel}")
-        snapshots.append(load_snapshot(resolved))
+        _require_region(region)
+        snapshot = load_snapshot(resolved)
+        if snapshot.get("region") != region:
+            raise ValueError(f"scan set snapshot is of another region than its entry: {rel}")
+        snapshots.append(snapshot)
     return data, snapshots
 
 
