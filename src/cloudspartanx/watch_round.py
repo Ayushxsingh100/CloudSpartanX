@@ -115,6 +115,13 @@ def _rule_part(
     return out, complete
 
 
+def _where(entry: dict[str, Any]) -> str:
+    """The account and region in words. An account that never answered has no digits."""
+    last4 = str(entry.get("account_last4") or "")
+    who = f"account ...{last4}" if last4.isdigit() else f"connection {entry.get('connection')}"
+    return f"{who}, {entry.get('region')}"
+
+
 def read_parts(index_path: Path, rules: list[Rule], now: datetime, store: WatchStore) -> list[Part]:
     """Every account and region of one scan set, with what the rules say there."""
     index, snapshots = load_scan_set(index_path)
@@ -125,7 +132,7 @@ def read_parts(index_path: Path, rules: list[Rule], now: datetime, store: WatchS
             continue
         account, region = str(entry.get("account_hash") or ""), str(entry.get("region"))
         key = f"{entry.get('connection') or account}:{region}"
-        where = f"account ...{entry.get('account_last4')}, {region}"
+        where = _where(entry)
         snap = read.get((account, region))
         part = Part(key, where, seen=snap is not None)
         parts.append(part)
@@ -150,7 +157,7 @@ def finding_parts(index_path: Path, now: datetime, store: WatchStore) -> list[Pa
             continue
         account, region = str(entry.get("account_hash") or ""), str(entry.get("region"))
         key = f"{entry.get('connection') or account}:{region}"
-        where = f"account ...{entry.get('account_last4')}, {region}"
+        where = _where(entry)
         snap = read.get((account, region))
         seen = snap is not None and states_that_count(snap.get("coverage") or {}) == {"complete"}
         part = Part(key, where, seen=seen)
@@ -213,7 +220,7 @@ def run_round(
     """``scan(folder)`` reads AWS and writes a scan set into the folder."""
     store = WatchStore(data_dir)
     try:
-        # A changed rules file is used in the next round. A broken one stops the watcher.
+        # A changed rules file is used in the next round. A broken one fails the round.
         rules = load_rules(rules_path, warn_at=warn_at) if rules_path else None
         with tempfile.TemporaryDirectory(prefix="csx-watch-") as folder:
             try:
