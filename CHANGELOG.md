@@ -4,6 +4,8 @@ All notable changes are recorded here. No `1.0` tag or release has been publishe
 
 ## Unreleased
 
+- **Money guard (Phase 19, 31 December 2026):** `cloudspartanx money today|forecast|whatif|emergency|bill` with `Decimal`-only math, region-strict price lookup, unknown-price `"at least"` totals, gap tracking, exact bill-change decomposition, safe emergency stop commands (`"check first"` for DBs/prod, strict ID regex), and opt-in Cost Explorer guard (`ce:GetCostAndUsage` excluded from `READ_ONLY_OPERATIONS`).
+
 - **Always-awake guard (Phase 18, 31 December 2026):** `cloudspartanx watch` with SQLite state (`watcher.db`), crash-safe lock, pure state machine (unknown never resolves), 3-round blind/recovery alerts, transactional outbox, snooze (<=30 days), Telegram/SMTP/Slack/signed-webhook notifiers with escaping and secret protection, 75% hour warnings, DST-safe night/weekend helpers, `guard starter` (6 disabled rules), and `guard score`.
 
 - **The whole AWS account (Phase 15, 31 December 2026):** multi-region scan sets (`cloudspartanx-scan-set-1`, up to 4 regions concurrently, global S3/IAM scanned once in home region, account-wide CloudTrail check); multi-account `connections.toml` with safe role assumption, CloudFormation template matching `READ_ONLY_IAM_ACTIONS`, and `cloudspartanx connect`; ECS/ELBv2/ELB/ASG/CloudWatch/NAT/EIP/instance-profile snapshot shapes, sanitizers, four three-valued checks, dependency map edges, and `GET /v1/projects/{id}/accounts`.
