@@ -473,9 +473,7 @@ def merge_scan_sets(
     }
 
 
-def _broken_entries(
-    conn: Connection, regions: list[str], reason: str
-) -> list[dict[str, Any]]:
+def _broken_entries(conn: Connection, regions: list[str], reason: str) -> list[dict[str, Any]]:
     """A connection that does not work is in the set as failed, never left out."""
     account = make_account_ref(conn.expected_account_id) if conn.expected_account_id else None
     return [

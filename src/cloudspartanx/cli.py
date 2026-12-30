@@ -279,6 +279,8 @@ def _cmd_watch(args: argparse.Namespace) -> int:
 
 def _cmd_connect(args: argparse.Namespace) -> int:
     try:
+        import contextlib
+
         from cloudspartanx.connections import (
             check_connection,
             generate_external_id,
@@ -302,20 +304,24 @@ def _cmd_connect(args: argparse.Namespace) -> int:
             return 0
         if subcmd == "check":
             conns = load_connections(Path(args.file))
-            results = [
-                check_connection(
-                    c,
-                    region=args.region,
-                    allow_real_aws=not bool(args.fake),
-                )
-                for c in conns
-            ]
+            if args.fake:
+                from moto import mock_aws
+
+                simulated: Any = mock_aws()
+            else:
+                simulated = contextlib.nullcontext()
+            with simulated:
+                results = [
+                    check_connection(c, region=args.region, allow_real_aws=not bool(args.fake))
+                    for c in conns
+                ]
             if args.json:
                 print(json.dumps(results, indent=2, sort_keys=True))
             else:
                 for r in results:
                     acct = f"...{r['account_last4']}" if r["account_last4"] else "unknown"
-                    print(f"{r['name']}: {r['state']} (account {acct})")
+                    note = f", but {r['note']}" if r["note"] else ""
+                    print(f"{r['name']}: {r['state']}{note} (account {acct})")
                     if r["refused"]:
                         print(f"  refused: {', '.join(r['refused'])}")
                     if r["not_tested"]:

@@ -26,6 +26,7 @@ from cloudspartanx.aws_session import (
     error_code,
     install_read_only_guard,
 )
+from cloudspartanx.connection_probes import probe_reads
 from cloudspartanx.fake_aws import is_moto_active
 
 _ACCOUNT_ID_RE: Final = re.compile(r"^\d{12}$")
@@ -355,6 +356,7 @@ def check_connection(
         return {
             "name": conn.name,
             "state": "off",
+            "note": "",
             "account_last4": None,
             "refused": [],
             "not_tested": [],
@@ -373,46 +375,24 @@ def check_connection(
         return {
             "name": conn.name,
             "state": "broken",
+            "note": "",
             "account_last4": None,
             "refused": [],
             "not_tested": [],
             "error": connection_reason(exc),
         }
 
-    refused: list[str] = []
-    not_tested: list[str] = []
-
-    def _probe(service: str, op: str, label: str, **kwargs: Any) -> Any:
-        try:
-            client = session.client(service, config=DEFAULT_BOTO_CONFIG)
-            return getattr(client, op)(**kwargs)
-        except ClientError as exc:
-            code = exc.response.get("Error", {}).get("Code", "")
-            if code in ("AccessDenied", "AccessDeniedException", "UnauthorizedOperation"):
-                refused.append(label)
-            else:
-                not_tested.append(f"{label} ({code or 'error'})")
-            return None
-        except Exception as exc:
-            not_tested.append(f"{label} ({type(exc).__name__})")
-            return None
-
-    _probe("ec2", "describe_regions", "ec2:DescribeRegions", AllRegions=True)
-    _probe("ec2", "describe_vpcs", "ec2:DescribeVpcs")
-    _probe("ec2", "describe_security_groups", "ec2:DescribeSecurityGroups")
-    _probe("rds", "describe_db_instances", "rds:DescribeDBInstances")
-    buckets_resp = _probe("s3", "list_buckets", "s3:ListBuckets")
-    if buckets_resp is not None and not (buckets_resp.get("Buckets") or []):
-        not_tested.append("s3:GetPublicAccessBlock (no bucket exists)")
-    _probe("iam", "list_roles", "iam:ListRoles")
-
-    state = "ready" if not refused else "limited"
+    refused, not_tested = probe_reads(session, DEFAULT_BOTO_CONFIG)
+    note = ""
+    if not_tested:
+        note = f"{len(not_tested)} reads were not tested"
     return {
         "name": conn.name,
-        "state": state,
+        "state": "limited" if refused else "ready",
+        "note": note,
         "account_last4": account_id[-4:],
-        "refused": sorted(set(refused)),
-        "not_tested": sorted(set(not_tested)),
+        "refused": refused,
+        "not_tested": not_tested,
         "error": None,
     }
 

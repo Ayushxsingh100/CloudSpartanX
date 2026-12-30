@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+import zipfile
 from typing import Any
 
 import boto3
@@ -572,3 +574,91 @@ def test_15_11_wrong_account_and_double_account_are_refused(csx, tmp_path, monke
     everything = said + both_said + world.all_text(tmp_path)
     assert "secret-external-id-0001" not in everything
     assert "999999999999" not in everything and world.OWN_ACCOUNT not in everything
+
+
+# Every read of the scan, written by hand.
+_SCAN_READS = """
+autoscaling:DescribeAutoScalingGroups cloudtrail:DescribeTrails cloudtrail:GetTrailStatus
+cloudtrail:ListTags cloudwatch:DescribeAlarms cloudwatch:ListTagsForResource ec2:DescribeAddresses
+ec2:DescribeFlowLogs ec2:DescribeInstances ec2:DescribeInternetGateways ec2:DescribeNatGateways
+ec2:DescribeRegions ec2:DescribeRouteTables ec2:DescribeSecurityGroupRules
+ec2:DescribeSecurityGroups ec2:DescribeSubnets ec2:DescribeVolumes ec2:DescribeVpcs
+ecs:DescribeClusters ecs:DescribeServices ecs:DescribeTaskDefinition ecs:ListClusters
+ecs:ListServices ecs:ListTaskDefinitions elb:DescribeLoadBalancers elb:DescribeTags
+elbv2:DescribeListeners elbv2:DescribeLoadBalancers elbv2:DescribeRules elbv2:DescribeTags
+elbv2:DescribeTargetGroups elbv2:DescribeTargetHealth iam:GetGroupPolicy iam:GetInstanceProfile
+iam:GetPolicyVersion iam:GetRolePolicy iam:GetUserPolicy iam:ListAttachedRolePolicies
+iam:ListGroupPolicies iam:ListGroups iam:ListInstanceProfiles iam:ListPolicies
+iam:ListRolePolicies iam:ListRoleTags iam:ListRoles iam:ListUserPolicies iam:ListUsers
+kms:DescribeKey kms:GetKeyRotationStatus kms:ListKeys kms:ListResourceTags
+lambda:GetFunctionUrlConfig lambda:GetPolicy lambda:ListFunctions lambda:ListTags
+rds:DescribeDBInstances rds:DescribeDBSubnetGroups s3:GetBucketEncryption s3:GetBucketLogging
+s3:GetBucketPolicy s3:GetBucketTagging s3:GetPublicAccessBlock s3:ListBuckets
+sts:GetCallerIdentity
+""".split()
+
+
+def _something_of_every_kind(region: str) -> None:
+    """At least one resource for every read that needs one."""
+    made = _everything(region)
+    world.containers(region, made, target_group=None)
+    world.load_balancer(region, made, name="second")
+    reader = world.role("reader", world.SERVERS_ONLY)
+    iam = world.client("iam")
+    text = (
+        '{"Version":"2012-10-17","Statement":[{"Effect":"Allow",'
+        '"Action":"logs:PutLogEvents","Resource":"*"}]}'
+    )
+    iam.put_role_policy(RoleName="reader", PolicyName="p", PolicyDocument=text)
+    iam.create_policy(PolicyName="logs", PolicyDocument=text)
+    iam.create_user(UserName="u")
+    iam.put_user_policy(UserName="u", PolicyName="p", PolicyDocument=text)
+    iam.create_group(GroupName="g")
+    iam.put_group_policy(GroupName="g", PolicyName="p", PolicyDocument=text)
+    iam.create_instance_profile(InstanceProfileName="prof")
+    world.client("s3").create_bucket(Bucket="one-bucket")
+    world.client("kms", region).create_key()
+    trail = world.client("cloudtrail", region)
+    trail.create_trail(Name="all", S3BucketName="one-bucket", IsMultiRegionTrail=True)
+    code = io.BytesIO()
+    with zipfile.ZipFile(code, "w") as packed:
+        packed.writestr("f.py", "def handler(e, c):\n    return 1\n")
+    world.client("lambda", region).create_function(
+        FunctionName="f",
+        Runtime="python3.12",
+        Role=reader,
+        Handler="f.handler",
+        Code={"ZipFile": code.getvalue()},
+    )
+
+
+def test_15_12_connect_check_tries_every_read(csx, tmp_path, monkeypatch) -> None:
+    path = _connections(tmp_path, monkeypatch, world.OWN_ACCOUNT, regions=("us-east-1",))
+    tried: set[str] = set()
+    closed: set[str] = set()
+
+    def handler(service: str, operation: str, params: Any, onward: Any) -> Any:
+        action = f"{service}:{operation}"
+        tried.add(action)
+        if action in closed:
+            raise world.refused(operation)
+        return onward()
+
+    with mock_aws():
+        world.answer_with(monkeypatch, handler)
+        empty_code, empty = csx("connect", "check", "--file", path, "--fake")
+        _something_of_every_kind("us-east-1")
+        tried.clear()
+        code, said = csx("connect", "check", "--file", path, "--fake")
+        read = set(tried)
+        closed.update({"elbv2:DescribeListeners", "ecs:ListClusters"})
+        limited_code, limited = csx("connect", "check", "--file", path, "--fake")
+
+    assert empty_code == 0 and "ready, but " in empty and "were not tested" in empty
+    assert "elbv2:DescribeListeners (no load balancer exists)" in empty
+    missing = sorted(set(_SCAN_READS) - read)
+    assert missing == [], missing
+    assert code == 0 and "acct-1: ready" in said, said
+    assert limited_code == 2 and "acct-1: limited" in limited
+    refused_line = next(line for line in limited.splitlines() if "refused:" in line)
+    assert "ecs:ListClusters" in refused_line and "elbv2:DescribeListeners" in refused_line
