@@ -311,3 +311,38 @@ def test_18_07_an_hour_limit_warns_once(csx, tmp_path, monkeypatch) -> None:
     assert [len(m) for m in at_half] == [0, 1, 0]
     assert " warning: " in at_half[1][0]
     assert nothing == []
+
+
+def test_18_08_snooze(csx, tmp_path, monkeypatch) -> None:
+    time = _Clock(monkeypatch)
+    start = time.now
+    rules = _rules(csx, tmp_path, _HOURS, "no server may run longer than 8 hours")
+    data = tmp_path / "d"
+    watch = ["watch", "--once", "--fake", "--rules", rules, "--data", data, "--warn-at", "100"]
+    with mock_aws():
+        box = _server()
+        time.now = start + timedelta(hours=7)
+        _, first = csx(*watch)
+        snooze = ["watch", "snooze", "--data", data, "--rule", "server-max-6h", "--resource", box]
+        no_zone = csx(*snooze, "--until", "2030-01-01T10:00:00", "--reason", "x")
+        past = csx(*snooze, "--until", (time.now - timedelta(hours=1)).isoformat(), "--reason", "x")
+        long = csx(*snooze, "--until", (time.now + timedelta(days=31)).isoformat(), "--reason", "x")
+        until = time.now + timedelta(hours=3)
+        local = until.astimezone(timezone(timedelta(hours=5, minutes=30)))
+        fine = csx(*snooze, "--until", local.isoformat(), "--reason", "release night")
+        time.now = start + timedelta(hours=8, minutes=30)
+        _, during = csx(*watch)
+        time.now = start + timedelta(hours=10, minutes=30)
+        _, after = csx(*watch)
+        time.forward(hours=1)
+        _, later = csx(*watch)
+
+    assert len(_messages(first)) == 1 and "server-max-6h" in first
+    assert no_zone[0] == 3 and "time zone" in no_zone[1]
+    assert past[0] == 3 and "future" in past[1]
+    assert long[0] == 3 and "30 days" in long[1]
+    assert fine[0] == 0, fine[1]
+    # The other rule on the same server is not silenced.
+    assert len(_messages(during)) == 1 and "server-max-8h" in during
+    assert len(_messages(after)) == 1 and "alert: server-max-6h" in after
+    assert _messages(later) == []
