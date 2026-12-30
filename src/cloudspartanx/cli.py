@@ -256,6 +256,11 @@ def _watch_rounds(args: argparse.Namespace) -> int:
                     include_names=bool(args.include_names),
                     warn_at=args.warn_at,
                     pause=timedelta(seconds=every),
+                    where=(
+                        "all connections"
+                        if args.connections
+                        else ", ".join(args.region or ["us-east-1"])
+                    ),
                 )
             except (ValueError, OSError) as exc:
                 if args.once:
@@ -265,6 +270,8 @@ def _watch_rounds(args: argparse.Namespace) -> int:
             else:
                 for message in done.shown:
                     print(f"Message: {message.subject} | {message.body}")
+                if done.problem:
+                    print(f"Watch round failed: {done.problem}", file=sys.stderr)
                 print(
                     f"Watch round complete: {done.observations} observation(s), "
                     f"{done.queued} queued, {done.sent} sent, {done.failed} failed."

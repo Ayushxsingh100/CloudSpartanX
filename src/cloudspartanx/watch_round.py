@@ -9,7 +9,10 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from botocore.exceptions import BotoCoreError, ClientError
+
 from cloudspartanx import clock
+from cloudspartanx.aws_session import error_code
 from cloudspartanx.guard_rules import load_rules_file, reads_of, run_rule
 from cloudspartanx.identity import GLOBAL_SERVICES
 from cloudspartanx.notifier import NotifierChannel
@@ -193,6 +196,7 @@ class RoundResult:
     failed: int
     seen: bool
     shown: tuple[Any, ...]
+    problem: str = ""  # why AWS could not be read at all
 
 
 def run_round(
@@ -204,6 +208,7 @@ def run_round(
     include_names: bool,
     warn_at: float,
     pause: timedelta,
+    where: str,
 ) -> RoundResult:
     """``scan(folder)`` reads AWS and writes a scan set into the folder."""
     store = WatchStore(data_dir)
@@ -211,7 +216,16 @@ def run_round(
         # A changed rules file is used in the next round. A broken one stops the watcher.
         rules = load_rules(rules_path, warn_at=warn_at) if rules_path else None
         with tempfile.TemporaryDirectory(prefix="csx-watch-") as folder:
-            index_path = scan(Path(folder))
+            try:
+                index_path = scan(Path(folder))
+            except (BotoCoreError, ClientError) as exc:
+                # AWS refused the sign-in itself: this round saw nothing at all.
+                now = clock.utc_now()
+                said = store.note_visibility("scan", where, seen=False, now=now, channels=channels)
+                sent, failed = store.flush_outbox(channels, now=now, pause=pause)
+                return RoundResult(
+                    0, len(said), sent, failed, False, tuple(store.shown), error_code(exc)
+                )
             now = clock.utc_now()
             store.note_rules([rule.rule_id for rule in rules or []])
             if rules is None:
@@ -230,6 +244,7 @@ def run_round(
                 track_visibility=False,
             )
         )
+        queued += len(store.note_visibility("scan", where, seen=True, now=now, channels=channels))
         for part in parts:
             key = hashlib.sha256(part.key.encode()).hexdigest()[:16]
             queued += len(

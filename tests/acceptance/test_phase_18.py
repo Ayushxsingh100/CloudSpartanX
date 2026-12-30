@@ -282,6 +282,21 @@ def test_18_06_three_blind_rounds_give_one_message(csx, tmp_path, monkeypatch) -
     assert "sees again" in said[5][0] and "eu-west-1" in said[5][0]
     assert not any("us-east-1" in line for lines in said for line in lines)
 
+    # AWS refusing the sign-in itself counts the same way.
+    with mock_aws():
+        with pytest.MonkeyPatch.context() as refused:
+            world.refuse(refused, "sts:GetCallerIdentity")
+            signed_out = []
+            for _ in range(3):
+                time.forward(minutes=15)
+                signed_out.append(csx(*watch))
+        time.forward(minutes=15)
+        back = _messages(csx(*watch)[1])
+
+    assert [code for code, _ in signed_out] == [2, 2, 2]
+    assert [len(_messages(text)) for _, text in signed_out] == [0, 0, 1]
+    assert len(back) == 1 and "sees again" in back[0]
+
 
 def test_18_07_an_hour_limit_warns_once(csx, tmp_path, monkeypatch) -> None:
     time = _Clock(monkeypatch)
