@@ -478,9 +478,11 @@ def test_20_08_public_data_is_sent_in_the_same_round(csx, tmp_path) -> None:
         rds.modify_db_instance(DBInstanceIdentifier="orders", PubliclyAccessible=True)
         s3.delete_public_access_block(Bucket="shared-files")
         ec2.modify_snapshot_attribute(
-            SnapshotId=copy, Attribute="createVolumePermission", GroupNames=["all"],
+            SnapshotId=copy,
+            Attribute="createVolumePermission",
+            GroupNames=["all"],
             OperationType="add",
-        )  # fmt: skip
+        )
         second = csx(*watch)
         third = csx(*watch)
         fresh = csx("watch", "--once", "--fake", "--data", tmp_path / "plain")
