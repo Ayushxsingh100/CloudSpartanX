@@ -36,6 +36,24 @@ def _cmd_check(args: argparse.Namespace) -> int:
         return 3
 
 
+def _cmd_plan_fix(args: argparse.Namespace) -> int:
+    try:
+        from cloudspartanx.safe_directions import plan_or_fix_attribute
+
+        tf_text = Path(args.file).read_text(encoding="utf-8") if args.file else ""
+        out = plan_or_fix_attribute(
+            args.resource_type,
+            args.attribute,
+            tf_text,
+            source_is_dynamic=bool(args.dynamic),
+        )
+        print(json.dumps(out, indent=2))
+        return 0
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
 def _cmd_guardian(args: argparse.Namespace) -> int:
     try:
         from cloudspartanx.guardian import run_guardian_checks, weekly_top_three
@@ -1456,6 +1474,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_arc.add_argument("--region", help="Target AWS region")
     p_arc.add_argument("--users", type=int, help="Expected users")
     p_arc.set_defaults(func=_cmd_architect)
+
+    p_pf = sub.add_parser("plan-fix", help="Deterministic auto-fix or plan-only for one attribute")
+    p_pf.add_argument("--resource-type", required=True, help="e.g. aws_db_instance")
+    p_pf.add_argument("--attribute", required=True, help="e.g. publicly_accessible")
+    p_pf.add_argument("--file", help="Terraform file path")
+    p_pf.add_argument(
+        "--dynamic", action="store_true", help="Value comes from variable/module/loop"
+    )
+    p_pf.set_defaults(func=_cmd_plan_fix)
 
     p_ask = sub.add_parser("ask", help="Ask a question about findings, impact, rules or cost")
     p_ask.add_argument("question")

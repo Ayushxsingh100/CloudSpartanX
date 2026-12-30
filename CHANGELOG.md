@@ -4,6 +4,8 @@ All notable changes are recorded here. No `1.0` tag or release has been publishe
 
 ## Unreleased
 
+- **More automatic fixes (Phase 17, 31 December 2026):** `src/cloudspartanx/safe_directions.py` safe-direction table with AWS provider doc links, `cloudspartanx plan-fix` deterministic idempotent edits vs `plan_only` for replacements/dynamic sources, operational warnings, and `acknowledged`/`in_repair` lifecycle helper.
+
 - **Guardian and architect (Phase 20, 31 December 2026):** `cloudspartanx guardian --snapshot|--scan-set [--weekly]` with 7 waste/settings checks (missing reads -> `not_checked`), weekend habit detection, immediate routing for public data stores, and `cloudspartanx architect` with 12 tested setups (no Terraform output).
 
 - **Money guard (Phase 19, 31 December 2026):** `cloudspartanx money today|forecast|whatif|emergency|bill` with `Decimal`-only math, region-strict price lookup, unknown-price `"at least"` totals, gap tracking, exact bill-change decomposition, safe emergency stop commands (`"check first"` for DBs/prod, strict ID regex), and opt-in Cost Explorer guard (`ce:GetCostAndUsage` excluded from `READ_ONLY_OPERATIONS`).
