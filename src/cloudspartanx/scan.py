@@ -262,6 +262,7 @@ def scan_aws(
     allow_real_aws: bool = False,
     include_extended: bool = False,
     global_services: bool = True,
+    extended_checks: bool = True,  # False: read everything, but report only the basic checks
 ) -> ScanResult:
     """Read-only scan of AWS resources using Describe/List/Get calls with paginators.
 
@@ -569,9 +570,9 @@ def scan_aws(
             # A later check never turns a read that failed into a better state.
             if coverage.get(read_name, "complete") == "complete":
                 coverage[read_name] = read_state
-        extended_findings = ext.findings
+        extended_findings = list(ext.findings) if extended_checks else []
         not_checked.extend(ext.not_checked)
-        for ef in ext.findings:
+        for ef in extended_findings:
             findings.append(
                 Finding(
                     finding_type=ef.finding_type,
@@ -600,7 +601,7 @@ def scan_aws(
         not_checked.extend(service_problems)
         problems, unjudged = run_checks(services, coverage)
         not_checked.extend(unjudged)
-        for found in problems:
+        for found in problems if extended_checks else []:
             extended_findings.append(found)
             findings.append(
                 Finding(

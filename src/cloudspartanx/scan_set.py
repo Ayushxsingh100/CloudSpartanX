@@ -281,6 +281,7 @@ def scan_account_regions(
     home_region: str | None = None,
     allow_real_aws: bool = False,
     include_extended: bool = True,
+    extended_checks: bool = True,
     now: datetime | None = None,
     max_workers: int = MAX_REGION_WORKERS,
     account_ref: AccountRef | None = None,
@@ -304,6 +305,7 @@ def scan_account_regions(
             sess,
             allow_real_aws=allow_real_aws,
             include_extended=include_extended,
+            extended_checks=extended_checks,
             global_services=reg == home,
         )
 
@@ -323,7 +325,12 @@ def scan_account_regions(
     problems: list[str] = []
     listed: list[dict[str, Any]] = []
 
-    covered, ct_nc = _judge_cloudtrail(region_results, sorted(region_errors), home)
+    # CloudTrail is judged over all regions together; it is one of the extended checks.
+    covered, ct_nc = (
+        _judge_cloudtrail(region_results, sorted(region_errors), home)
+        if extended_checks
+        else (False, [])
+    )
 
     for reg in sorted_regions:
         if reg in region_errors:

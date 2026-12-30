@@ -5,8 +5,8 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import timedelta
-from decimal import Decimal
+from datetime import date, timedelta
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -96,6 +96,9 @@ def run(args: argparse.Namespace) -> int:
     try:
         settings = load_settings(Path(args.settings) if args.settings else None)
         out = _COMMANDS[args.money_command](args, settings)
+    except InvalidOperation:
+        print("Error: an amount is not a number", file=sys.stderr)
+        return 3
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 3
@@ -140,11 +143,10 @@ def _missing_parts(args: argparse.Namespace) -> list[str]:
     """The accounts and regions of a scan set that have no snapshot at all."""
     if not args.scan_set:
         return []
-    from cloudspartanx.scan_set import load_scan_set
-    from cloudspartanx.set_views import missing_parts
+    from cloudspartanx.scan_set import load_scan_set, missing_parts
 
-    index, snapshots = load_scan_set(Path(args.scan_set))
-    return missing_parts(index, snapshots)
+    index, _ = load_scan_set(Path(args.scan_set))
+    return missing_parts(index)
 
 
 def _with_missing(out: dict[str, Any], missing: list[str]) -> dict[str, Any]:
@@ -158,7 +160,10 @@ def _with_missing(out: dict[str, Any], missing: list[str]) -> dict[str, Any]:
 
 def _today(args: argparse.Namespace, _settings: Any) -> dict[str, Any]:
     if args.snapshot:
-        return cost_today(json.loads(Path(args.snapshot).read_text(encoding="utf-8")))
+        data = json.loads(Path(args.snapshot).read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.get("resources"), list):
+            raise ValueError("the file is not a snapshot: it has no list of resources")
+        return cost_today(data)
     snapshots = _snapshots(args)
     out = totals_of(snapshots)
     out["read_at"] = min(str(s.get("captured_at") or "") for s in snapshots)
@@ -264,6 +269,9 @@ def _bill(args: argparse.Namespace, _settings: Any) -> dict[str, Any] | None:
     if first == today:
         first = (today - timedelta(days=1)).replace(day=1)
     start, end = args.start or first.isoformat(), args.end or today.isoformat()
+    # Checked before anything is asked: AWS may charge for a request that it refuses.
+    if date.fromisoformat(start) >= date.fromisoformat(end):
+        raise ValueError("--end must be a later day than --start")
     folder = Path(args.data) if args.data else Path.home() / ".cloudspartanx"
     marker = folder / "cost_explorer_day.txt"
     if marker.is_file() and marker.read_text(encoding="utf-8").strip() == today.isoformat():

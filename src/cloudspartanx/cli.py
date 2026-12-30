@@ -110,7 +110,7 @@ def _every(text: str) -> float:
     return float(int(number) * units[unit])
 
 
-def _watch_scan(args: argparse.Namespace) -> Any:
+def _watch_scan(args: argparse.Namespace, *, with_rules: bool) -> Any:
     """A function that reads AWS once and writes a scan set into a folder."""
     import contextlib
 
@@ -153,6 +153,8 @@ def _watch_scan(args: argparse.Namespace) -> Any:
                     allow_real_aws=not args.fake,
                     # Always: the money guard counts load balancers and NAT gateways too.
                     include_extended=True,
+                    # Without a rules file the findings are the problems; keep them as before.
+                    extended_checks=with_rules,
                 )
         return write_scan_set(index, folder)
 
@@ -170,7 +172,7 @@ def _watch_rounds(args: argparse.Namespace) -> int:
         raise ValueError("give exactly one of --fake or --aws")
     every = _every(args.every)
     data_dir = Path(args.data)
-    scan = _watch_scan(args)
+    scan = _watch_scan(args, with_rules=bool(args.rules))
     with WatchLock(data_dir):
         while True:
             started = clock.utc_now()

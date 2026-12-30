@@ -424,6 +424,9 @@ def explain(
     """The difference between two periods, split into causes."""
     new, new_hours = usage(history, *period)
     old, old_hours = usage(history, *against)
+    if not new_hours or not old_hours:
+        raise ValueError("not enough data: one of the two periods has no saved snapshot")
+    unpriced = sorted({u.name for used in (new, old) for u in used.values() if u.unknown})
     parts = dict.fromkeys(PARTS, _ZERO)
     causes: list[tuple[Decimal, str, str, str, str]] = []
     for key in sorted(set(new) | set(old)):
@@ -458,6 +461,8 @@ def explain(
         "not_explained_usd": str(delta - sum(rounded.values(), _ZERO)),
         "hours_with_data": {"period": str(q2(new_hours)), "against": str(q2(old_hours))},
         "largest_cause": largest,
+        "unknown_price": unpriced,
+        "at_least": bool(unpriced),
         "note": ESTIMATE_NOTE,
     }
 
@@ -520,6 +525,16 @@ def what_if(
     from cloudspartanx.guard_rules import run_rule
     from cloudspartanx.guard_templates import build_from_template
 
+    if not history.spans:
+        raise ValueError("not enough data: watch needs at least two rounds")
+    unpriced = sorted(
+        {
+            str(line[0])
+            for span in history.spans
+            for line in span.point.record["lines"].values()
+            if line[1] == "servers" and line[3] is None
+        }
+    )
     out = []
     for limit in hours:
         if not 0 < limit <= 100000:
@@ -557,6 +572,7 @@ def what_if(
                 "alerts": sum(alerts.values()),
                 "alerts_by_rule": dict(sorted(alerts.items())),
                 "saved_usd": str(q2(total)),
+                "servers_without_price": unpriced,
                 "assumption": ASSUMPTION,
                 "note": ESTIMATE_NOTE,
             }
