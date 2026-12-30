@@ -374,3 +374,70 @@ def test_18_09_one_watcher_for_each_folder(csx, tmp_path) -> None:
     assert code == 3 and "already running" in second
     assert next_code == 0, after
     assert "Watch round complete" in after
+
+
+def _channels(monkeypatch: Any, web: fake_servers.Web, mail: fake_servers.Mail) -> list[str]:
+    """Set up all four channels. Returns the values that must never be seen."""
+    secrets = {
+        "CSX_TELEGRAM_BOT_TOKEN": "777001:planted-telegram-token",
+        "CSX_TELEGRAM_CHAT_ID": "991234567",
+        "CSX_TELEGRAM_API_URL": web.url + "/planted-telegram-address",
+        "CSX_SLACK_WEBHOOK_URL": web.url + "/slack/planted-slack-key",
+        "CSX_WEBHOOK_URL": web.url + "/hook/planted-hook-address",
+        "CSX_WEBHOOK_SECRET": "planted-signing-secret",
+        "CSX_SMTP_HOST": "127.0.0.1",
+        "CSX_SMTP_PORT": str(mail.port),
+        "CSX_SMTP_USER": "",
+        "CSX_SMTP_PASS": "",
+        "CSX_SMTP_TO": "person@planted-mail.example",
+    }
+    for name, value in secrets.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("CSX_NOTIFY_ALLOW_LOCAL", "1")
+    kept_out = ["CSX_TELEGRAM_BOT_TOKEN", "CSX_TELEGRAM_API_URL", "CSX_SLACK_WEBHOOK_URL"]
+    kept_out += ["CSX_WEBHOOK_URL", "CSX_WEBHOOK_SECRET", "CSX_SMTP_TO"]
+    return [secrets[name] for name in kept_out] + ["planted-"]
+
+
+def test_18_11_four_channels(csx, tmp_path, monkeypatch) -> None:
+    time = _Clock(monkeypatch)
+    rules = _rules(csx, tmp_path, _HOURS)
+    web, mail = fake_servers.Web(), fake_servers.Mail()
+    hidden = _channels(monkeypatch, web, mail)
+    said: list[str] = []
+    try:
+        with mock_aws():
+            net = world.network("us-east-1")
+            tags = [{"ResourceType": "instance", "Tags": [{"Key": "Name", "Value": "payroll"}]}]
+            box = world.server("us-east-1", net["a"], net["sg"], TagSpecifications=tags)
+            time.forward(hours=10)
+            watch = ["watch", "--once", "--fake", "--rules", rules]
+            said.append(csx(*watch, "--data", tmp_path / "d")[1])
+            quiet = list(web.got), list(mail.got)
+            web.status = 500
+            said.append(csx(*watch, "--data", tmp_path / "e", "--include-names")[1])
+    finally:
+        web.close()
+        mail.close()
+
+    posts, letters = quiet
+    by_path = {path.split("/")[1]: (path, head, body) for path, head, body in posts}
+    assert set(by_path) == {"planted-telegram-address", "slack", "hook"}
+    telegram = by_path["planted-telegram-address"]
+    assert telegram[0].endswith("/bot777001:planted-telegram-token/sendMessage")
+    assert telegram[2]["chat_id"] == "991234567" and "server-max-6h" in telegram[2]["text"]
+    assert "server-max-6h" in by_path["slack"][2]["text"]
+    assert by_path["hook"][2]["payload"]["rule_id"] == "server-max-6h"
+    assert by_path["hook"][1]["X-Csx-Signature"]
+    assert len(letters) == 1 and "server-max-6h" in letters[0]
+    assert box not in str(posts) + str(letters)
+    assert "payroll" not in str(posts) + str(letters)
+    assert "payroll" in str(web.got[len(posts) :])  # names only with the setting
+    everything = "".join(said)
+    everything += "".join(
+        p.read_bytes().decode("latin-1")
+        for p in tmp_path.rglob("*")
+        if p.is_file() and p.name != "rules.json"
+    )
+    for value in hidden:
+        assert value not in everything, value
