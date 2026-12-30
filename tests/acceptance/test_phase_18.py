@@ -441,3 +441,43 @@ def test_18_11_four_channels(csx, tmp_path, monkeypatch) -> None:
     )
     for value in hidden:
         assert value not in everything, value
+
+
+def test_18_10_tries_are_few_and_far_apart(csx, tmp_path, monkeypatch) -> None:
+    time = _Clock(monkeypatch)
+    rules = _rules(csx, tmp_path, _HOURS)
+    web, mail = fake_servers.Web(), fake_servers.Mail()
+    _channels(monkeypatch, web, mail)
+    for name in ("CSX_TELEGRAM_BOT_TOKEN", "CSX_SLACK_WEBHOOK_URL", "CSX_SMTP_HOST"):
+        monkeypatch.delenv(name)
+    watch = ["watch", "--once", "--fake", "--rules", rules, "--data", tmp_path / "d"]
+    start = time.now + timedelta(hours=10)
+    tried: list[int] = []
+    try:
+        with mock_aws():
+            _server()
+            web.status = 500
+            for number in range(40):
+                time.now = start + timedelta(minutes=15 * number)
+                before = len(web.got)
+                csx(*watch)
+                if len(web.got) > before:
+                    tried.append(number)
+
+            # A crash between sending and marking: the row is still "not sent".
+            web.status = 200
+            other = tmp_path / "e"
+            csx(*watch[:-1], other)
+            with sqlite3.connect(other / "watcher.db") as db:
+                db.execute("UPDATE outbox SET sent = 0, attempts = 0")
+            db.close()
+            time.forward(minutes=15)
+            csx(*watch[:-1], other)
+    finally:
+        web.close()
+        mail.close()
+
+    assert tried == [0, 1, 3, 7, 15]  # five tries, the pause doubles each time
+    ids = [head["X-Csx-Event-Id"] for _, head, _ in web.got]
+    assert len(ids) == 7
+    assert ids[-1] == ids[-2] and len(set(ids[:5])) == 1
