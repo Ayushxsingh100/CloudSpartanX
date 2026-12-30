@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+import sqlite3
+import subprocess
+import sys
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import fake_servers
 import pytest
 import world
 from moto import mock_aws
@@ -19,7 +23,7 @@ class _Clock:
     """The time of the test. Only ``clock.utc_now`` and ``clock.pause`` are replaced."""
 
     def __init__(self, monkeypatch: Any) -> None:
-        self.now = datetime.now(UTC).replace(microsecond=0) + timedelta(days=1)
+        self.now = datetime.now(UTC).replace(microsecond=0)
         monkeypatch.setattr(clock, "utc_now", lambda: self.now)
 
     def forward(self, **amount: float) -> None:
@@ -276,3 +280,34 @@ def test_18_06_three_blind_rounds_give_one_message(csx, tmp_path, monkeypatch) -
     assert "cannot see" in said[2][0] and "eu-west-1" in said[2][0]
     assert "sees again" in said[5][0] and "eu-west-1" in said[5][0]
     assert not any("us-east-1" in line for lines in said for line in lines)
+
+
+def test_18_07_an_hour_limit_warns_once(csx, tmp_path, monkeypatch) -> None:
+    time = _Clock(monkeypatch)
+    start = time.now
+    rules = _rules(csx, tmp_path, "no server may run longer than 10 hours")
+    other = tmp_path / "other"
+    other.mkdir()
+    no_hours = _rules(csx, other, "no database may be public")
+
+    def run(data: str, hours: float, *extra: str, file: Path = rules) -> list[str]:
+        time.now = start + timedelta(hours=hours)
+        code, said = csx(
+            "watch", "--once", "--fake", "--rules", file, "--data", tmp_path / data, *extra
+        )
+        assert code == 0, said
+        return _messages(said)
+
+    with mock_aws():
+        _server()
+        by_default = [run("a", hours) for hours in (7, 8, 9, 10.5, 11)]
+        at_half = [run("b", hours, "--warn-at", "50") for hours in (4, 6, 9)]
+        _database("orders", public=False)
+        nothing = run("c", 9, file=no_hours)
+
+    # 75% of 10 hours is 7 hours 30 minutes.
+    assert [len(m) for m in by_default] == [0, 1, 0, 1, 0]
+    assert " warning: " in by_default[1][0] and " alert: " in by_default[3][0]
+    assert [len(m) for m in at_half] == [0, 1, 0]
+    assert " warning: " in at_half[1][0]
+    assert nothing == []
