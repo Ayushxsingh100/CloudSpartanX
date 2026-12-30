@@ -148,9 +148,9 @@ def _cases_for_spec(spec: dict[str, Any], now: datetime) -> list[tuple[str, dict
     return []
 
 
-# Add a twin case for a named resource.
-# This checks that the rule selects only the intended resource.
-# Keep the proof cases independent of live AWS.
+# Adapted from Ward (https://github.com/Vanshdeep001/Ward) by Vanshdeep Srivastava,
+# file backend/app/verifier/fixtures.py (the twin of a named resource).
+# Used with the author's permission. See third_party/ward/README.md.
 def _cases_for_named(
     cases: list[tuple[str, dict[str, Any], str]], id_field: str, ids: list[str]
 ) -> list[tuple[str, dict[str, Any], str]]:

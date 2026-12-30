@@ -1,43 +1,61 @@
-"""Phase 14 test: whole-product simulated release check and 1,000-resource speed check."""
+"""Phase 14 tests: the whole story with the real commands, speed, and the documents."""
 
 from __future__ import annotations
 
 import importlib.util
-import time
-from datetime import UTC, datetime
+import re
 from pathlib import Path
+from typing import Any
 
-from cloudspartanx.dep_graph import build_graph, compute_impact
-from cloudspartanx.identity import make_account_ref
-from cloudspartanx.scan import Inventory
-from cloudspartanx.snapshot import build_snapshot, diff_snapshots
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_whole_product_release_check_passes() -> None:
-    path = Path(__file__).resolve().parents[1] / "tools" / "release_check.py"
-    spec = importlib.util.spec_from_file_location("release_check", path)
+def _tool(name: str) -> Any:
+    spec = importlib.util.spec_from_file_location(name, ROOT / "tools" / f"{name}.py")
     assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    result = mod.run_release_check()
-    assert result["all_ok"] is True, result
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
-def test_speed_1000_resources_under_5_seconds() -> None:
-    t0 = datetime(2026, 12, 28, 12, 0, 0, tzinfo=UTC)
-    acct = make_account_ref("123456789012", key=b"bench-key")
-    vpcs = tuple({"VpcId": f"vpc-{i}", "CidrBlock": "10.0.0.0/16"} for i in range(1000))
-    inv = Inventory(vpcs=vpcs)
+def test_whole_story_with_the_real_commands(tmp_path: Path) -> None:
+    steps = _tool("release_check").walk(tmp_path)
+    assert len(steps) == 9
+    assert all(good for _, good, _ in steps), [s for s in steps if not s[1]]
 
-    start = time.monotonic()
-    snap = build_snapshot(
-        inv, account_ref=acct, region="us-east-1", coverage={"ec2:vpcs": "complete"}, captured_at=t0
-    )
-    diff = diff_snapshots(snap, snap, now=t0)
-    graph = build_graph(snap)
-    impact = compute_impact(graph, snap["resources"][0]["key"], snapshot=snap, now=t0)
-    elapsed = time.monotonic() - start
 
-    assert len(diff.unchanged) == 1000
-    assert impact["impact_level"] == "unknown"  # only the networks were read
-    assert elapsed < 5.0, f"too slow: {elapsed:.2f}s"
+def test_1000_resources_take_no_more_than_seconds() -> None:
+    # The real time is a few milliseconds. The large limit is for a busy test computer.
+    assert sum(_tool("speed").local(1000).values()) < 5
+
+
+def test_restore_never_writes_over_data(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    backup = _tool("backup")
+    sent: list[str] = []
+
+    def fake(_project: str, script: str, **_: Any) -> bytes:
+        sent.append(script)
+        return b"17\n"
+
+    monkeypatch.setattr(backup, "in_database", fake)
+    with pytest.raises(RuntimeError, match="not empty"):
+        backup.restore("any", tmp_path / "x.dump")
+    assert len(sent) == 1 and "pg_restore" not in sent[0]
+
+
+def test_reused_parts_keep_their_credit() -> None:
+    credit = "Vanshdeep Srivastava"
+    listed = (ROOT / "third_party" / "ward" / "README.md").read_text(encoding="utf-8")
+    files = set(re.findall(r"`(src/cloudspartanx/\w+\.py)`", listed))
+    assert len(files) == 3
+    for name in ("NOTICE", "README.md", *files):
+        assert credit in (ROOT / name).read_text(encoding="utf-8"), name
+
+
+def test_every_file_that_the_readme_links_exists() -> None:
+    for page in ("README.md", "docs/USER_GUIDE.md", "docs/RELEASE_CHECK.md"):
+        text = (ROOT / page).read_text(encoding="utf-8")
+        for link in re.findall(r"\]\((?!https?:|#)([^)#]+)", text):
+            assert ((ROOT / page).parent / link).exists(), f"{page}: {link}"

@@ -8,6 +8,7 @@ from typing import Final
 
 # --- Retention & safety limits (single source of truth) ---
 MAX_REQUEST_BYTES: Final = 1_048_576  # 1 MB
+MAX_SNAPSHOT_BYTES: Final = 8 * 1_048_576  # a snapshot of a large account
 MAX_JOB_FILES: Final = 200
 MAX_JOB_TOTAL_BYTES: Final = 1_048_576  # 1 MB
 JOB_INPUT_TTL_SECONDS: Final = 3600  # 1 hour

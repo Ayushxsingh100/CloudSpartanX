@@ -1,36 +1,83 @@
 # CloudSpartanX
 
-CloudSpartanX finds security problems in AWS Terraform code, proposes a fix with an AI (at most 3 tries), and uses a deterministic verification engine to prove the fix does not break working access before anyone merges it. It never changes AWS itself.
+CloudSpartanX finds security problems in AWS, proposes a fix in the Terraform code, and proves that the fix is safe before a person merges it. After the merge it scans again, and only then it calls the fix **Trusted**. It never changes AWS itself.
 
 > This code is written with an AI coding assistant under the authors' direction.
 
-## What it does and does not do
+**Status: preparation of version 1.0.** Everything below works on simulated AWS and in tests. A run on a real AWS account is still to be done. See [the release list](docs/RELEASE_CHECK.md).
 
-- **Does:** compare two Terraform folders (`Pass`, `Block`, or `Not checked`), run inside GitHub Actions (`action.yml`), scan simulated or read-only AWS with an enforced allowlist, match findings via state IDs only, propose SSH fixes with RAG notes, open pull requests, and mark fixes **Trusted** only after a second scan.
-- **Does not:** apply changes to AWS, auto-fix S3/IAM or downloaded modules, treat unknowns as `Pass`, or send full Terraform state files to an AI model.
+## How it works
 
-## Quick start
-
-```bash
-python3.12 -m pip install --no-deps -e ./engine
-python3.12 -m pip install -e ".[fake]"
-
-# Compare two Terraform folders (exit codes: 0 Pass, 1 Block, 2 Not checked)
-cloudspartanx check --old <old-folder> --new <new-folder>
-
-# Run the full simulated loop (requires Terraform 1.15.8 and hashicorp/aws 6.53.0 mirror)
-cloudspartanx demo --mirror <path-to-tf-mirror>
-cloudspartanx demo --modules --mirror <path-to-tf-mirror> --export web/data/demo-run.json
-
-# Run the product tests
-pytest tests
+```
+ AWS (read only)          Terraform code            A wish in plain words
+      |                        |                    "double my EC2 instances"
+      v                        |                             |
+   1. Scan ----------> 2. Match by state ID                  |
+      |                        |                             |
+      v                        v                             v
+  Snapshot, map,        3. Fix from an AI  <----------  Planned change
+  guard rules           (at most 3 tries)                    |
+                               |                             |
+                               v                             v
+                    4. Check by fixed rules, never by the AI
+                       Pass  /  Block  /  Not checked
+                               |
+                               v
+                    5. Pull request, a person decides
+                               |
+                               v
+                    6. Second scan  ->  Trusted, or not
 ```
 
-## GitHub Actions check
+An unknown value is never a Pass. The AI only proposes. The check engine decides.
 
-Copy the workflow from [`docs/GITHUB_ACTION.md`](docs/GITHUB_ACTION.md) (pinned to a full commit SHA). It needs only `contents: read` and no AWS credentials.
+## Start in five minutes
 
-## Real-world numbers
+You need Python 3.12 and Git. You need no AWS account and no AI model.
+
+```powershell
+git clone https://github.com/Ayushxsingh100/CloudSpartanX.git
+cd CloudSpartanX
+py -3.12 -m venv .venv
+.venv\Scripts\activate
+python -m pip install --no-deps -e ./engine
+python -m pip install -e ".[fake]"
+
+# The whole story on simulated AWS, in about 20 seconds
+python tools/release_check.py
+
+# Your own code: 0 is Pass, 1 is Block, 2 is Not checked
+cloudspartanx check --old path\to\old --new path\to\new
+```
+
+On Linux or macOS use `python3.12 -m venv .venv` and `source .venv/bin/activate`.
+
+## What you can do
+
+| You want to | Command or place |
+| --- | --- |
+| Check a Terraform change | `cloudspartanx check`, or the [GitHub Action](docs/GITHUB_ACTION.md) |
+| Scan AWS and find problems | `cloudspartanx scan --fake`, or `--aws` with a [read-only role](docs/AWS_SETUP.md) |
+| Get a fix from an AI and check it | `cloudspartanx fix`, `propose`, `verify` |
+| See what depends on a resource | `cloudspartanx impact` |
+| Write a rule in plain English | `cloudspartanx guard explain` |
+| Change servers with a sentence, with the cost | `cloudspartanx change`, `cost` |
+| Find changes made outside Terraform | `cloudspartanx drift` |
+| Ask questions, or connect an AI tool | `cloudspartanx ask`, `mcp` |
+| Work in a team with roles and approvals | [API and database](docs/API.md) in Docker |
+| Click instead of type | The [website](web/), with a demo that needs no sign-in |
+
+Every command is explained in the [user guide](docs/USER_GUIDE.md).
+
+## What it does not do
+
+- It does not apply changes to AWS.
+- It does not judge everything. Many real Terraform folders still get "Not checked" (see below).
+- It writes AI fixes only for open SSH. Some S3 problems get a fix from a fixed rule. IAM problems go to a person.
+- It reads one AWS region in one scan. The cost is an estimate for `us-east-1`.
+- It was not tried on a real AWS account so far.
+
+## Measured results
 
 - **Public repository trial ([`docs/TRIAL.md`](docs/TRIAL.md)):** 226 AWS Terraform folders from 15 public repositories. **0 real wrong passes** in both runs. Only **2 folders** really improved from `NOT_CHECKED` to `PASS` (**~135 of 226 still `NOT_CHECKED`**; the other 9 folders that left `NOT_CHECKED` timed out on a busy machine).
 - **`.tfvars` files:** values set in `.tfvars` / `.tfvars.json` files are not read by the rules, so changed code using them reports **`Not checked`** instead of `Pass`.
@@ -39,34 +86,21 @@ Copy the workflow from [`docs/GITHUB_ACTION.md`](docs/GITHUB_ACTION.md) (pinned 
 - **Rule-based S3 fixes (`s3_fix.py`):** label `"made by a rule, not by AI"`; website/public/unknown buckets go to a person. IAM findings still go to a person.
 - **Real AWS:** `--aws` and the scheduled scan/fix actions (`actions/scan/`, `actions/fix/`) were only tested with simulated AWS so far.
 
-## Website (`web/`)
+## Website and API
 
-Static Next.js 16 site with a one-click demo at `/` (recorded run plus an in-browser Pyodide checker), GitHub sign-in at `/login`, and a personal run dashboard at `/runs`.
+`web/` is a static Next.js site: a demo at `/`, sign-in at `/login`, saved runs at `/runs`, and eight project pages. The project pages read the API if `NEXT_PUBLIC_API_URL` is set. Without it they show saved answers, marked as example data.
 
-The project pages (`/dashboard`, `/resources`, `/findings`, `/map`, `/guard`, `/approvals`, `/history`, `/settings`) read the API if `NEXT_PUBLIC_API_URL` is set. Without it they show example data. See [`docs/API.md`](docs/API.md).
+`src/cloudspartanx_api/` is an optional service with FastAPI, PostgreSQL 17, row level security, API tokens and a separate worker. It runs on your computer with Docker Compose. There is a [backup and restore](docs/API.md#backup-and-restore).
 
-```bash
-cd web && npm ci && npm run build
-```
+## Documents
 
-## Optional API & Docker platform (`src/cloudspartanx_api/`)
-
-Beyond the CLI, CloudSpartanX provides an optional FastAPI + PostgreSQL 17 service with row level security, API tokens, background check worker, and Docker Compose (`csx-phase6`). See [`docs/API.md`](docs/API.md) and [`docs/decisions/0001-platform-base.md`](docs/decisions/0001-platform-base.md).
-
-## Documentation
-
-- [`docs/SCOPE.md`](docs/SCOPE.md) — final authority on scope
-- [`docs/SCOPE_STATUS.md`](docs/SCOPE_STATUS.md) — step-by-step completion status
-- [`docs/API.md`](docs/API.md) — FastAPI, PostgreSQL, and Docker Compose guide
-- [`docs/decisions/0001-platform-base.md`](docs/decisions/0001-platform-base.md) — ADR extending beyond `docs/SCOPE.md`
-- [`docs/GITHUB_ACTION.md`](docs/GITHUB_ACTION.md) — copyable PR check workflow
-- [`docs/AWS_SETUP.md`](docs/AWS_SETUP.md) — minimal read-only IAM policy and `--aws` usage (not yet run against real AWS)
-- [`docs/TRIAL.md`](docs/TRIAL.md) — public repository trial results
-- [`docs/USER_TRIAL.md`](docs/USER_TRIAL.md) — 15-minute trial for new users
-- [`docs/GO_LIVE.md`](docs/GO_LIVE.md) — Supabase + Vercel deployment steps
+- [User guide](docs/USER_GUIDE.md), [API guide](docs/API.md), [going live](docs/GO_LIVE.md)
+- [What is finished, with proof](docs/SCOPE_STATUS.md), [release list](docs/RELEASE_CHECK.md), [changes](CHANGELOG.md)
+- [Security](docs/SECURITY.md), [speed](docs/SPEED.md), [packages and licences](docs/PACKAGES.md)
+- [Scope](docs/SCOPE.md) and the decisions [0001](docs/decisions/0001-platform-base.md) and [0002](docs/decisions/0002-apply.md)
 
 ## License
 
 Apache License 2.0 — see [`LICENSE`](LICENSE). Verification engine adapted from [DAIL](https://github.com/Ayushxsingh100/DAIL) (`dail-v1.0`).
 
-Any third-party material remains subject to its applicable license and attribution obligations.
+The guard rules in plain English are partly adapted from [Ward](https://github.com/Vanshdeep001/Ward) by Vanshdeep Srivastava, used with the author's permission and not under the Apache License. See [`third_party/ward/README.md`](third_party/ward/README.md).

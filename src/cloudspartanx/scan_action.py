@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import shutil
 import subprocess
 import urllib.error
@@ -400,8 +399,3 @@ def run_fix_findings(
             continue
 
     return out
-
-
-def clear_aws_env() -> dict[str, str]:
-    """Return a copy of ``os.environ`` with all ``AWS_*`` variables removed."""
-    return {k: v for k, v in os.environ.items() if not k.upper().startswith("AWS_")}

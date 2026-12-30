@@ -36,6 +36,7 @@ from cloudspartanx_api.config import (
     JOB_INPUT_TTL_SECONDS,
     MAX_PAGE_LIMIT,
     MAX_REQUEST_BYTES,
+    MAX_SNAPSHOT_BYTES,
     RATE_LIMIT_PER_IP,
     RATE_LIMIT_PER_TOKEN,
     RATE_LIMIT_WINDOW_SECONDS,
@@ -55,6 +56,7 @@ from cloudspartanx_api.schemas import (
     redact_and_scrub,
 )
 
+_SNAPSHOT_PATH_RE: Final = re.compile(r"/v1/projects/[^/]+/snapshots")
 _REQUEST_ID_RE: Final = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 logger = logging.getLogger("cloudspartanx_api")
@@ -392,17 +394,19 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             req_id = str(uuid.uuid4())
         request.state.request_id = req_id
 
-        # Streaming body size limit (1 MB) before parsing
+        # Streaming body size limit before parsing: 1 MB, and more only for a snapshot
         if request.method in ("POST", "PUT", "PATCH"):
+            snapshot = request.method == "POST" and _SNAPSHOT_PATH_RE.fullmatch(request.url.path)
+            max_bytes = MAX_SNAPSHOT_BYTES if snapshot else MAX_REQUEST_BYTES
             cl = request.headers.get("content-length")
             if cl is not None:
                 try:
-                    if int(cl) > MAX_REQUEST_BYTES:
+                    if int(cl) > max_bytes:
                         return _problem(
                             413,
                             "payload_too_large",
                             "Payload too large",
-                            f"Request body exceeds {MAX_REQUEST_BYTES} bytes.",
+                            f"Request body exceeds {max_bytes} bytes.",
                             req_id,
                         )
                 except ValueError:
@@ -414,12 +418,12 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             total = 0
             async for chunk in request.stream():
                 total += len(chunk)
-                if total > MAX_REQUEST_BYTES:
+                if total > max_bytes:
                     return _problem(
                         413,
                         "payload_too_large",
                         "Payload too large",
-                        f"Request body exceeds {MAX_REQUEST_BYTES} bytes.",
+                        f"Request body exceeds {max_bytes} bytes.",
                         req_id,
                     )
                 chunks.append(chunk)
@@ -1553,16 +1557,14 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 if read_state == "complete"
             )
 
-            for rec in clean_payload.get("resources") or []:
-                if not isinstance(rec, dict):
-                    continue
-                cur.execute(
-                    """
-                    INSERT INTO resources
-                      (project_id, snapshot_id, resource_key, service, resource_type,
-                       aws_id, region, name, read_name, attributes)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
-                    """,
+            cur.executemany(
+                """
+                INSERT INTO resources
+                  (project_id, snapshot_id, resource_key, service, resource_type,
+                   aws_id, region, name, read_name, attributes)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                """,
+                [
                     (
                         pid,
                         snap_id,
@@ -1574,8 +1576,11 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                         str(rec.get("name") or ""),
                         str(rec.get("read") or ""),
                         json.dumps(rec.get("attributes") or {}),
-                    ),
-                )
+                    )
+                    for rec in clean_payload.get("resources") or []
+                    if isinstance(rec, dict)
+                ],
+            )
 
             # Enforce max 100 snapshots per project, never deleting the last complete snapshot.
             cur.execute(

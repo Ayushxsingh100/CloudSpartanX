@@ -152,3 +152,22 @@ To delete all data too, add `-v`.
 - Terraform files submitted to `POST /v1/projects/{id}/checks` are stored only until the job ends (at most 1 hour), then deleted.
 - Errors return `application/problem+json` with a stable `code` and `request_id` — never SQL, paths, tracebacks, or request bodies.
 - Runtime roles (`csx_api`, `csx_worker`) own nothing, cannot bypass RLS, and cannot update or delete `audit_events`.
+
+## Backup and restore
+
+```powershell
+# Save the whole database in one file
+python tools/backup.py save csx-backup.dump
+
+# A new start from the file, on this or on another computer
+docker compose -p csx-phase6 up -d --wait db
+python tools/backup.py restore csx-backup.dump
+docker compose -p csx-phase6 up -d --wait
+
+# Was an audit event changed or removed?
+docker compose -p csx-phase6 run --rm migrate python -m cloudspartanx_api.admin check-audit
+```
+
+The file holds names, findings and the hashes of tokens, so keep it private. `restore` works only on an empty database and never writes over data. API tokens keep working after a restore, until they end. GitHub tries a backup and a restore in every pull request.
+
+A request may have 1 MB. Only a snapshot may be larger, up to 8 MB.

@@ -1,4 +1,4 @@
-"""Admin CLI to create the first local user and print one csx_ token."""
+"""Admin commands: create the first local user, and check the audit chains."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import os
 import sys
 
 from cloudspartanx_api.auth import clamp_token_expiry, generate_api_token
-from cloudspartanx_api.db import append_audit_event, connect
+from cloudspartanx_api.db import append_audit_event, connect, verify_audit_chain
 
 
 def create_user(database_url: str, display_name: str, *, days: int = 30) -> tuple[str, str]:
@@ -42,21 +42,35 @@ def create_user(database_url: str, display_name: str, *, days: int = 30) -> tupl
     return user_id, plain
 
 
+def broken_audit_chains(database_url: str) -> tuple[int, list[str]]:
+    """Compute every audit chain again. Returns how many there are and which ones are broken."""
+    with connect(database_url) as conn, conn.cursor() as cur:
+        cur.execute("SELECT DISTINCT project_id FROM audit_events")
+        chains = [str(r["project_id"]) if r["project_id"] else None for r in cur.fetchall()]
+        return len(chains), [c or "accounts" for c in chains if not verify_audit_chain(cur, c)]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="cloudspartanx-api-admin")
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("create-user", help="Create a local user and print one API token")
     p.add_argument("--name", required=True, help="Display name (no email)")
     p.add_argument("--days", type=int, default=30, help="Token lifetime (1-90 days)")
-    p.add_argument(
-        "--database-url",
-        default=os.environ.get("CSX_MIGRATION_DATABASE_URL")
-        or os.environ.get("CSX_DATABASE_URL", ""),
-    )
+    audit = sub.add_parser("check-audit", help="Check that no audit event was changed or removed")
+    for command in (p, audit):
+        command.add_argument(
+            "--database-url",
+            default=os.environ.get("CSX_MIGRATION_DATABASE_URL")
+            or os.environ.get("CSX_DATABASE_URL", ""),
+        )
     args = parser.parse_args(argv)
     if not args.database_url:
         print("Error: database URL required", file=sys.stderr)
         return 1
+    if args.command == "check-audit":
+        total, broken = broken_audit_chains(args.database_url)
+        print(f"{total} audit chains, {len(broken)} broken: {', '.join(broken) or 'none'}")
+        return 1 if broken else 0
     user_id, token = create_user(args.database_url, args.name, days=args.days)
     print(f"Created user {user_id}")
     print(f"Token (shown once): {token}")

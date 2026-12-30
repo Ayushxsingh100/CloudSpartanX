@@ -1,4 +1,4 @@
-# Security Summary (Phase 14B)
+# Security
 
 ## Protected
 
@@ -12,6 +12,21 @@
 - **Webhook SSRF defense:** off by default. HTTPS only; connects to the checked address, follows no redirects, and refuses private, loopback, link-local, multicast, reserved, and cloud metadata IPs (`169.254.169.254`).
 - **Website:** an API token that is typed in stays in the memory of the page. The API address must be `https`, or this computer. An answer of an unknown shape is an error. Data is shown as text and never as HTML.
 - **CSV injection defense:** `web/lib/platform.ts` prefixes `=`, `+`, `-`, `@` with `'`.
+
+- **No open door:** a test asks every API route without a token. Only `/healthz` and `/readyz` answer, and they give no details.
+- **Containers:** no root user, a read-only file system, no extra rights, a memory limit. The worker has no internet. GitHub tries this in every pull request.
+- **Backup:** a restore keeps row level security, the rights of each role and the audit chain. `admin check-audit` finds a changed event, also after a restore.
+
+## Packages
+
+Checked on 30 December 2026: `pip-audit` for `requirements-api.lock` and `npm audit` for `web/` found no known problem. All versions of the API image are fixed with hashes. See [PACKAGES.md](PACKAGES.md).
+
+## Known weak points
+
+- A person with full rights on the database server can remove the newest audit events without a trace. The chain shows changed events and gaps, not a cut end.
+- The API reads a request of up to 8 MB before it checks the token. It is meant for your computer. On the internet, put a server with TLS and its own limits in front of it.
+- A backup file is not encrypted.
+- The check judges what its rules know. "Pass" is no proof that a change is good for your company.
 
 ## Not yet verified / Out of scope
 
