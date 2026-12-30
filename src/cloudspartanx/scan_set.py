@@ -19,8 +19,9 @@ import boto3
 from botocore.exceptions import ClientError
 
 from cloudspartanx.aws_session import install_read_only_guard
+from cloudspartanx.clock import utc_now
 from cloudspartanx.connections import DEFAULT_BOTO_CONFIG
-from cloudspartanx.identity import GLOBAL_SERVICES, AccountRef, make_account_ref
+from cloudspartanx.identity import AccountRef, make_account_ref
 from cloudspartanx.scan import ScanResult, scan_aws
 from cloudspartanx.snapshot import build_snapshot, load_snapshot, write_snapshot
 
@@ -68,7 +69,7 @@ def discover_regions(session: boto3.Session) -> tuple[list[str], list[str], str 
 
 
 def _snapshot_state(coverage: dict[str, str]) -> str:
-    vals = set(coverage.values())
+    vals = set(coverage.values()) - {"not_asked"}
     if not vals:
         return "failed"
     if "failed" in vals:
@@ -76,22 +77,6 @@ def _snapshot_state(coverage: dict[str, str]) -> str:
     if "partial" in vals:
         return "partial"
     return "complete"
-
-
-def _strip_global_for_non_home(snapshot: dict[str, Any]) -> dict[str, Any]:
-    """Remove global resources and mark global reads ``not_asked`` outside the home region."""
-    cov = dict(snapshot.get("coverage") or {})
-    for key in list(cov):
-        svc = key.split(":", 1)[0]
-        if svc in GLOBAL_SERVICES:
-            cov[key] = "not_asked"
-    resources = [
-        r for r in (snapshot.get("resources") or []) if str(r.get("service")) not in GLOBAL_SERVICES
-    ]
-    out = dict(snapshot)
-    out["coverage"] = dict(sorted(cov.items()))
-    out["resources"] = resources
-    return out
 
 
 def _apply_cloudtrail_account_wide(
@@ -140,10 +125,11 @@ def scan_account_regions(
     account_ref: AccountRef | None = None,
 ) -> tuple[dict[str, Any], dict[str, ScanResult]]:
     """Scan all ``regions`` for one account (up to 4 workers) and write snapshots + index."""
-    ts = (now or datetime.now(UTC)).astimezone(UTC)
+    ts = (now or utc_now()).astimezone(UTC)
     acct_ref = account_ref or make_account_ref(account_id)
     sorted_regions = sorted(set(regions))
-    home = home_region or (sorted_regions[0] if sorted_regions else "us-east-1")
+    home = home_region or ("us-east-1" if "us-east-1" in sorted_regions else None)
+    home = home or (sorted_regions[0] if sorted_regions else "us-east-1")
     workers = max(1, min(int(max_workers), MAX_REGION_WORKERS))
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -156,6 +142,7 @@ def scan_account_regions(
             sess,
             allow_real_aws=allow_real_aws,
             include_extended=include_extended,
+            global_services=reg == home,
         )
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -196,8 +183,6 @@ def scan_account_regions(
             captured_at=ts,
             not_checked=res.not_checked,
         )
-        if reg != home:
-            snap = _strip_global_for_non_home(snap)
         rel_name = f"snapshots/{acct_ref.account_hash[:12]}-{reg}.json"
         snap_path = out_dir / rel_name
         write_snapshot(snap, snap_path)
@@ -299,7 +284,7 @@ def merge_scan_sets(
     indices: list[dict[str, Any]], *, now: datetime | None = None
 ) -> dict[str, Any]:
     """Combine multiple account scan-set indices into one sorted index."""
-    ts = (now or datetime.now(UTC)).astimezone(UTC)
+    ts = (now or utc_now()).astimezone(UTC)
     entries: list[dict[str, Any]] = []
     not_checked: list[str] = []
     for idx in indices:

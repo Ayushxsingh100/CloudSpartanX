@@ -17,8 +17,9 @@ from cloudspartanx.identity import (
     GLOBAL_SERVICES,
     AccountRef,
     build_resource_key,
-    mask_account_numbers,
+    hide_accounts,
 )
+from cloudspartanx.phase15_checks import serves_http
 
 SNAPSHOT_SCHEMA: Final = "cloudspartanx-snapshot-1"
 COVERAGE_STATES: Final[frozenset[str]] = frozenset({"complete", "partial", "failed", "not_asked"})
@@ -149,11 +150,23 @@ SNAPSHOT_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
     ),
     ("elbv2", "listener"): (
         "elbv2:listeners",
-        frozenset({"load_balancer_arn", "port", "protocol", "redirects_https"}),
+        frozenset(
+            {"load_balancer_arn", "port", "protocol", "redirects_https", "forwards_http"}
+        ),
     ),
     ("elbv2", "target_group"): (
         "elbv2:target_groups",
-        frozenset({"vpc_id", "protocol", "port", "target_type", "healthy_targets"}),
+        frozenset(
+            {
+                "vpc_id",
+                "protocol",
+                "port",
+                "target_type",
+                "healthy_targets",
+                "targets",
+                "load_balancer_arns",
+            }
+        ),
     ),
     ("elb", "classic_load_balancer"): (
         "elb:load_balancers",
@@ -238,6 +251,24 @@ def _strings(values: Any) -> list[str]:
     return sorted({str(v) for v in values if v})
 
 
+def _unread_or(values: Any) -> list[str] | None:
+    """A sorted list, or None when the list was not read."""
+    return None if values is None else _strings(values)
+
+
+def _listener_sends(listener: Any) -> tuple[bool | None, bool | None]:
+    """(sends HTTP to HTTPS, passes plain HTTP on). None when the rules were not read."""
+    actions = listener.get("DefaultActions")
+    if not isinstance(actions, list) or not actions:
+        return None, None
+    rules = listener.get("Rules")
+    sets = [actions, *(r.get("Actions") or [] for r in rules or [] if not r.get("IsDefault"))]
+    forwards: bool | None = any(map(serves_http, sets))
+    if not forwards and rules is None:
+        forwards = None
+    return not serves_http(actions), forwards
+
+
 def _tag_name(tags: Any) -> str:
     """Extract only the ``Name`` tag; all other tags are dropped."""
     if not isinstance(tags, list):
@@ -292,6 +323,24 @@ def _resource_record(
         "read": read_name,
         "attributes": attributes,
     }
+
+
+def _hidden(rec: dict[str, Any], account_ref: AccountRef, region: str) -> dict[str, Any]:
+    own = account_ref.account_hash
+    out = {
+        **rec,
+        "aws_id": hide_accounts(rec["aws_id"], own),
+        "name": hide_accounts(rec["name"], own),
+        "attributes": hide_accounts(rec["attributes"], own),
+    }
+    out["key"] = build_resource_key(
+        account_hash=own,
+        region=None if rec["service"] in GLOBAL_SERVICES else region,
+        service=rec["service"],
+        resource_type=rec["resource_type"],
+        aws_id=out["aws_id"],
+    )
+    return out
 
 
 def _s3_records(
@@ -749,7 +798,8 @@ def build_snapshot(
                     "load_balancer_arn": lst.get("LoadBalancerArn"),
                     "port": lst.get("Port"),
                     "protocol": lst.get("Protocol"),
-                    "redirects_https": lst.get("redirects_https"),
+                    "redirects_https": _listener_sends(lst)[0],
+                    "forwards_http": _listener_sends(lst)[1],
                 },
                 read_name="elbv2:listeners",
             )
@@ -770,6 +820,8 @@ def build_snapshot(
                     "port": tg.get("Port"),
                     "target_type": tg.get("TargetType"),
                     "healthy_targets": tg.get("healthy_targets"),
+                    "targets": _unread_or(tg.get("targets")),
+                    "load_balancer_arns": _strings(tg.get("LoadBalancerArns") or []),
                 },
                 read_name="elbv2:target_groups",
             )
@@ -870,14 +922,16 @@ def build_snapshot(
                 aws_id=role.get("RoleName"),
                 name=str(role.get("RoleName") or ""),
                 attributes={
-                    "inline_policies": _strings(role.get("inline_policies") or []),
-                    "policy_arns": _strings(role.get("policy_arns") or []),
+                    "inline_policies": _unread_or(role.get("inline_policies")),
+                    "policy_arns": _unread_or(role.get("policy_arns")),
                     "public_trust": role.get("public_trust"),
                 },
                 read_name="iam:roles",
             )
         )
 
+    # No account number leaves this function, and the keys are made from the hidden names.
+    resources = [_hidden(rec, account_ref, region) for rec in resources]
     for rec in resources:
         if rec["key"] is None:
             extra_nc.append(
@@ -895,7 +949,7 @@ def build_snapshot(
         "region": region,
         "coverage": norm_coverage,
         "resources": resources,
-        "not_checked": sorted(set(extra_nc)),
+        "not_checked": sorted(set(hide_accounts(extra_nc, account_ref.account_hash))),
     }
 
 
@@ -904,6 +958,8 @@ def observed_findings(scan: Any, *, account_ref: AccountRef, region: str) -> lis
     out: list[dict[str, Any]] = []
 
     def _add(service: str, rtype: str, aws_id: str, rule: str, cause: str, **more: Any) -> None:
+        aws_id = hide_accounts(aws_id, account_ref.account_hash)
+        cause = hide_accounts(cause, account_ref.account_hash)
         key = build_resource_key(
             account_hash=account_ref.account_hash,
             region=region,
@@ -948,7 +1004,7 @@ def observed_findings(scan: Any, *, account_ref: AccountRef, region: str) -> lis
             _add(
                 "iam",
                 "policy",
-                mask_account_numbers(f.rule_id),
+                f.rule_id,
                 f.finding_type,
                 "full_admin=true",
                 severity=f.severity,

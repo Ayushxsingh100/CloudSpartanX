@@ -1,0 +1,91 @@
+"""Phase 15: the whole AWS account. One test for each of the 16 points."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import world
+from moto import mock_aws
+
+_A, _B = "eu-west-1", "ap-south-1"
+
+
+def _everything(region: str) -> dict[str, Any]:
+    net = world.network(region)
+    box = world.server(region, net["a"], net["sg"])
+    made = world.load_balancer(region, net, target=box)
+    made |= world.containers(region, net, target_group=None)
+    world.classic_balancer(region, net, box)
+    world.server_group(region, net)
+    world.alarm(region)
+    made |= world.nat_and_address(region, net)
+    return {**net, **made, "server": box}
+
+
+def test_15_01_reads_new_services(csx, tmp_path) -> None:
+    out = tmp_path / "set"
+    with mock_aws():
+        made = {region: _everything(region) for region in (_A, _B)}
+        world.role("app-role")
+        iam = world.client("iam")
+        iam.create_instance_profile(InstanceProfileName="app-profile")
+        iam.add_role_to_instance_profile(InstanceProfileName="app-profile", RoleName="app-role")
+        iam.put_role_policy(
+            RoleName="app-role",
+            PolicyName="read-queue",
+            PolicyDocument='{"Version":"2012-10-17","Statement":[{"Effect":"Allow",'
+            '"Action":"sqs:ReceiveMessage","Resource":"*"}]}',
+        )
+        policy = iam.create_policy(
+            PolicyName="logs",
+            PolicyDocument='{"Version":"2012-10-17","Statement":[{"Effect":"Allow",'
+            '"Action":"logs:PutLogEvents","Resource":"*"}]}',
+        )["Policy"]["Arn"]
+        iam.attach_role_policy(RoleName="app-role", PolicyArn=policy)
+        code, said = csx("scan", "--fake", "--region", _A, "--region", _B, "--out", out)
+
+    assert code == 0, said  # every read worked
+    _, snaps = world.read_set(out)
+    assert sorted(snaps) == [_B, _A]
+    for region, snap in snaps.items():
+        here = made[region]
+        assert world.one(snap, "ecs", "cluster", "apps")["attributes"]["status"] == "ACTIVE"
+        service = world.one(snap, "ecs", "service", "api")["attributes"]
+        assert service["desired_count"] == 2
+        assert service["assign_public_ip"] is True
+        assert service["subnet_ids"] == [here["a"]]
+        assert service["security_group_ids"] == [here["sg"]]
+        definition = world.one(snap, "ecs", "task_definition", "api")["attributes"]
+        assert definition == {
+            "launch_type": "FARGATE",
+            "network_mode": "awsvpc",
+            "task_role": "app-role",
+            "execution_role": None,
+            "privileged": True,
+        }
+        balancer = world.one(snap, "elbv2", "load_balancer", "front")["attributes"]
+        assert balancer["scheme"] == "internet-facing"
+        assert balancer["subnet_ids"] == sorted([here["a"], here["b"]])
+        listener = world.one(snap, "elbv2", "listener")["attributes"]
+        assert (listener["port"], listener["protocol"]) == (80, "HTTP")
+        assert listener["forwards_http"] is True
+        group = world.one(snap, "elbv2", "target_group", "front-targets")["attributes"]
+        assert group["targets"] == [here["server"]]
+        assert len(group["load_balancer_arns"]) == 1
+        classic = world.one(snap, "elb", "classic_load_balancer", "old-front")["attributes"]
+        assert classic["instance_ids"] == [here["server"]]
+        workers = world.one(snap, "autoscaling", "group", "workers")["attributes"]
+        assert (workers["min_size"], workers["max_size"], workers["desired_capacity"]) == (1, 3, 2)
+        assert len(workers["instance_ids"]) == 2
+        assert world.one(snap, "cloudwatch", "alarm", "cpu-high")["attributes"]["has_action"]
+        nat = world.one(snap, "ec2", "nat_gateway")
+        assert (nat["aws_id"], nat["attributes"]["subnet_id"]) == (here["nat"], here["a"])
+        addresses = {r["aws_id"] for r in world.records(snap, "ec2", "eip")}
+        assert addresses == {here["nat_address"], here["loose_address"]}
+    home = snaps[_B]  # the first region by name, when us-east-1 is not scanned
+    profile = world.one(home, "iam", "instance_profile", "app-profile")
+    assert profile["attributes"]["role_names"] == ["app-role"]
+    app_role = world.one(home, "iam", "role", "app-role")["attributes"]
+    assert app_role["inline_policies"] == ["read-queue"]
+    assert app_role["policy_arns"] == ["arn:aws:iam::********9012:policy/logs"]
+    assert app_role["public_trust"] is False

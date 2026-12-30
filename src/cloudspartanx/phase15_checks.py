@@ -110,6 +110,19 @@ def sanitize_task_definition(task_def: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def serves_http(actions: Any) -> bool:
+    """True when these actions of an HTTP listener answer or pass on plain HTTP."""
+    for action in actions or []:
+        kind = str(action.get("Type") or "").lower()
+        if kind == "forward":
+            return True
+        if kind == "redirect":
+            protocol = str((action.get("RedirectConfig") or {}).get("Protocol") or "").upper()
+            if protocol != "HTTPS":
+                return True
+    return False
+
+
 def check_elb_http_no_https_redirect(
     lb: Mapping[str, Any],
     listeners: list[Mapping[str, Any]] | None,
@@ -224,6 +237,12 @@ def check_ecs_service_public_ip(service_id: str, service_attrs: Mapping[str, Any
             ),
         )
     return CheckOutcome(state="clean")
+
+
+def trust_state(role_name: str, trust_policy: Any) -> bool | None:
+    """True: everyone may take the role. False: not everyone. None: it cannot be judged."""
+    state = check_iam_role_public_trust(role_name, trust_policy).state
+    return {"problem": True, "clean": False}.get(state)
 
 
 def _principal_is_wildcard(principal: Any) -> bool:

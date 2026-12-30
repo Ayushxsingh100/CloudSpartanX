@@ -66,6 +66,18 @@ READ_ONLY_OPERATIONS: Final[frozenset[str]] = frozenset(
         "iam:GetGroupPolicy",
         "iam:ListInstanceProfiles",
         "iam:ListAttachedRolePolicies",
+        "iam:ListRoleTags",
+        "iam:ListInstanceProfileTags",
+        "ecs:DescribeClusters",
+        "ecs:ListTaskDefinitions",
+        "elbv2:DescribeRules",
+        "elbv2:DescribeTags",
+        "elb:DescribeTags",
+        "cloudwatch:ListTagsForResource",
+        "lambda:ListTags",
+        "kms:ListResourceTags",
+        "cloudtrail:ListTags",
+        "s3:GetBucketTagging",
     }
 )
 
@@ -80,20 +92,40 @@ LOGIN_OPERATIONS: Final[frozenset[str]] = frozenset(
     }
 )
 
-# Two S3 calls need a permission with another name than the call.
+# Some calls need a permission with another name than the call.
 _IAM_ACTION_NAMES: Final = {
     "s3:ListBuckets": "s3:ListAllMyBuckets",
     "s3:GetPublicAccessBlock": "s3:GetBucketPublicAccessBlock",
+    "s3:GetBucketEncryption": "s3:GetEncryptionConfiguration",
 }
-READ_ONLY_IAM_ACTIONS: Final[frozenset[str]] = frozenset(
-    _IAM_ACTION_NAMES.get(op, op) for op in READ_ONLY_OPERATIONS
-)
+# Both kinds of load balancer use one permission prefix.
+_IAM_SERVICE_NAMES: Final = {"elbv2": "elasticloadbalancing", "elb": "elasticloadbalancing"}
+
+
+def iam_action(operation: str) -> str:
+    """The IAM permission that one call needs."""
+    named = _IAM_ACTION_NAMES.get(operation, operation)
+    service, name = named.split(":", 1)
+    return f"{_IAM_SERVICE_NAMES.get(service, service)}:{name}"
+
+
+READ_ONLY_IAM_ACTIONS: Final[frozenset[str]] = frozenset(map(iam_action, READ_ONLY_OPERATIONS))
 _ACCOUNT_IN_ARN: Final = re.compile(r"(arn:aws[\w-]*:[\w-]*:[\w-]*:)\d{8}(\d{4})(?=:)")
 
 
 def mask_accounts(text: str) -> str:
     """Hide the account number in every ARN, except its last 4 digits."""
     return _ACCOUNT_IN_ARN.sub(r"\1********\2", text)
+
+
+def error_code(exc: BaseException) -> str:
+    """A short word for a failed call. Never the message, which may hold names or secrets."""
+    response = getattr(exc, "response", None)
+    if isinstance(response, dict):
+        code = str(response.get("Error", {}).get("Code") or "")
+        if re.fullmatch(r"[A-Za-z0-9._-]{1,80}", code):
+            return code
+    return type(exc).__name__
 
 
 class ReadOnlyViolationError(Exception):

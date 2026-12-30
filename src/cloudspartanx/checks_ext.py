@@ -243,6 +243,7 @@ def run_extended_checks(
     db_instances: tuple[dict[str, Any], ...] | list[dict[str, Any]] = (),
     s3_buckets: tuple[str, ...] | list[str] = (),
     s3_pab_map: dict[str, bool | None] | None = None,
+    global_services: bool = True,
 ) -> ExtendedScanResult:
     """Run all Phase 7F read-only checks. Missing permissions mark Not checked and continue."""
     res = ExtendedScanResult()
@@ -394,8 +395,9 @@ def run_extended_checks(
             )
         res.s3_bucket_details[bname] = entry
 
-    res.coverage["s3:encryption"] = "failed" if enc_failed else "complete"
-    res.coverage["s3:logging"] = "failed" if log_failed else "complete"
+    if global_services:
+        res.coverage["s3:encryption"] = "failed" if enc_failed else "complete"
+        res.coverage["s3:logging"] = "failed" if log_failed else "complete"
 
     # --- Lambda (NEVER retain Environment variables) ---
     lam = session.client("lambda")
