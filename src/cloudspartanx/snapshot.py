@@ -1092,6 +1092,21 @@ def load_snapshot(path: Path) -> dict[str, Any]:
     return data
 
 
+def states_that_count(coverage: dict[str, Any]) -> set[str]:
+    """The read states that say whether a snapshot is whole.
+
+    A region outside the home region does not ask for S3 and IAM, because the home region reads
+    them. That is not a gap, as long as the snapshot has regional reads of its own.
+    """
+    services = {name: str(name).split(":")[0] for name in coverage}
+    regional = any(service not in GLOBAL_SERVICES for service in services.values())
+    return {
+        state
+        for name, state in coverage.items()
+        if not (regional and state == "not_asked" and services[name] in GLOBAL_SERVICES)
+    }
+
+
 def snapshot_freshness(
     snapshot: dict[str, Any],
     *,
@@ -1102,7 +1117,7 @@ def snapshot_freshness(
     coverage = snapshot.get("coverage")
     if not isinstance(coverage, dict) or not coverage:
         return "unknown"
-    states = set(coverage.values())
+    states = states_that_count(coverage)
     if states & {"partial", "failed"}:
         return "partial"
     if states - {"complete", "not_asked"} or "complete" not in states:

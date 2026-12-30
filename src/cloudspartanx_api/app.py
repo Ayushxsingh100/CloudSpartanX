@@ -1470,6 +1470,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             MAX_FUTURE_MINUTES,
             check_resource_record,
             snapshot_freshness,
+            states_that_count,
         )
         from cloudspartanx_api.fix_routes import messages_for_findings, prove_after_merge
         from cloudspartanx_api.guard_routes import run_rules_on_upload
@@ -1508,7 +1509,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 "Finding refused",
                 "only the server makes findings of guard rules",
             )
-        is_complete = bool(body.coverage) and set(body.coverage.values()) == {"complete"}
+        is_complete = states_that_count(body.coverage) == {"complete"}
         clean_payload = redact_and_scrub(body.model_dump(by_alias=True, exclude={"findings"}))
 
         db_url = _require_db()

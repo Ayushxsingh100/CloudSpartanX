@@ -838,3 +838,44 @@ def test_15_14_impact_names_the_new_users(csx, tmp_path) -> None:
     assert "Impact: **unknown**" in said
     assert "none found" not in said
     assert "load balancers" in said
+
+
+def test_15_15_a_region_outside_home_is_fresh(csx, tmp_path) -> None:
+    first, second = tmp_path / "first", tmp_path / "second"
+    servers = tmp_path / "servers.yaml"
+    servers.write_text(
+        "name: micro\nresource: aws.ec2\nfilters:\n  - InstanceType: t3.large\n", encoding="utf-8"
+    )
+    buckets = tmp_path / "buckets.yaml"
+    buckets.write_text(
+        "name: open-buckets\nresource: aws.s3\nfilters:\n  - public_access_blocked: false\n",
+        encoding="utf-8",
+    )
+    regions = ["--region", "us-east-1", "--region", _A]
+    with mock_aws():
+        net = world.network(_A)
+        world.server(_A, net["a"], net["sg"])
+        csx("scan", "--fake", *regions, "--out", first)
+        world.client("ec2", _A).create_vpc(CidrBlock="10.9.0.0/16")
+        csx("scan", "--fake", *regions, "--out", second)
+
+    def away(folder) -> Any:
+        index, _ = world.read_set(folder)
+        entry = next(e for e in index["entries"] if e["region"] == _A)
+        return folder / entry["snapshot_file"]
+
+    snapshot = away(second)
+    state_code, state = csx("ask", "how old is the last scan", "--snapshot", snapshot)
+    diff_code, diff = csx("snapshot", "diff", "--old", away(first), "--new", snapshot)
+    servers_code, of_servers = csx("guard", "check", "--snapshot", snapshot, "--policy", servers)
+    buckets_code, of_buckets = csx("guard", "check", "--snapshot", snapshot, "--policy", buckets)
+
+    assert state_code == 0, state
+    assert " is fresh." in state
+    assert diff_code == 0, diff
+    assert "fresh" in diff
+    assert servers_code == 0, of_servers
+    assert "clean" in of_servers
+    assert "not_checked" not in of_servers.replace('"not_checked": []', "")
+    assert buckets_code == 2, of_buckets
+    assert "not_checked" in of_buckets
