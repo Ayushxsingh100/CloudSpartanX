@@ -270,3 +270,16 @@ def refuse(monkeypatch: Any, *actions: str, message: str = "not allowed") -> Non
         return onward()
 
     answer_with(monkeypatch, handler)
+
+
+def in_region(monkeypatch: Any, region: str, action: str) -> None:
+    """The simulated AWS says no to one operation, in one region only."""
+    real = BaseClient._make_api_call
+
+    def call(self: Any, operation: str, params: dict[str, Any]) -> Any:
+        asked = f"{self.meta.service_model.service_name}:{operation}"
+        if asked == action and self.meta.region_name == region:
+            raise refused(operation)
+        return real(self, operation, params)
+
+    monkeypatch.setattr(BaseClient, "_make_api_call", call)

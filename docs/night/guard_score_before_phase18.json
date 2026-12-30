@@ -1,0 +1,13 @@
+{
+  "program": {
+    "right_rule": 4,
+    "right_question": 98,
+    "missed_rule": 204,
+    "broken": 0,
+    "wrong_rule": 0,
+    "sentences": 306,
+    "points": 102,
+    "right_rule_new_kinds": "1 of 32",
+    "wrong": []
+  }
+}

@@ -13,8 +13,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from cloudspartanx import clock
 from cloudspartanx.checker import check_folders, write_report_json
-from cloudspartanx.clock import utc_now
 from cloudspartanx.history import DEFAULT_HISTORY_PATH, append_event
 
 
@@ -174,14 +174,118 @@ def _cmd_money(args: argparse.Namespace) -> int:
         return 3
 
 
+def _every(text: str) -> float:
+    """``15m`` as seconds."""
+    units = {"s": 1, "m": 60, "h": 3600}
+    number, unit = text[:-1], text[-1:].lower()
+    if unit not in units or not number.isdigit() or not 60 <= int(number) * units[unit] <= 86400:
+        raise ValueError("--every is from 1m to 24h, for example 15m or 1h")
+    return float(int(number) * units[unit])
+
+
+def _watch_scan(args: argparse.Namespace, *, with_rules: bool) -> Any:
+    """A function that reads AWS once and writes a scan set into a folder."""
+    import contextlib
+
+    from cloudspartanx.aws_session import create_read_only_session
+    from cloudspartanx.connections import REGION_RE, load_connections
+    from cloudspartanx.scan_set import scan_account_regions, scan_connections, write_scan_set
+
+    for region in args.region or []:
+        if not REGION_RE.match(region):
+            raise ValueError(f"{region[:40]!r} is not a region name")
+
+    def scan(folder: Path) -> Path:
+        if args.fake:
+            from moto import mock_aws
+
+            simulated: Any = mock_aws()
+        else:
+            simulated = contextlib.nullcontext()
+        with simulated:
+            if args.connections:
+                index = scan_connections(
+                    load_connections(Path(args.connections)),
+                    out_dir=folder,
+                    regions=list(args.region or []),
+                    allow_real_aws=not args.fake,
+                )
+            else:
+
+                def session(region: str) -> Any:
+                    profile = None if args.fake else args.profile
+                    return create_read_only_session(profile=profile, region=region)
+
+                regions = list(args.region or ["us-east-1"])
+                who = session(regions[0]).client("sts").get_caller_identity()
+                index, _ = scan_account_regions(
+                    session_factory=session,
+                    account_id=str(who.get("Account", "")),
+                    regions=regions,
+                    out_dir=folder,
+                    allow_real_aws=not args.fake,
+                    include_extended=with_rules,
+                )
+        return write_scan_set(index, folder)
+
+    return scan
+
+
+def _watch_rounds(args: argparse.Namespace) -> int:
+    from datetime import timedelta
+
+    from cloudspartanx.notifier import default_channels_from_env
+    from cloudspartanx.watch_round import run_round
+    from cloudspartanx.watcher import WatchLock
+
+    if bool(args.fake) == bool(args.aws):
+        raise ValueError("give exactly one of --fake or --aws")
+    every = _every(args.every)
+    data_dir = Path(args.data)
+    scan = _watch_scan(args, with_rules=bool(args.rules))
+    with WatchLock(data_dir):
+        while True:
+            started = clock.utc_now()
+            code = 2
+            try:
+                done = run_round(
+                    scan=scan,
+                    rules_path=Path(args.rules) if args.rules else None,
+                    data_dir=data_dir,
+                    channels=default_channels_from_env(),
+                    include_names=bool(args.include_names),
+                    warn_at=args.warn_at,
+                    pause=timedelta(seconds=every),
+                )
+            except (ValueError, OSError) as exc:
+                if args.once:
+                    raise
+                # A round that did not work is not the end: the next one tries again.
+                print(f"Watch round failed: {_safe_reason(exc)}", file=sys.stderr)
+            else:
+                for message in done.shown:
+                    print(f"Message: {message.subject} | {message.body}")
+                print(
+                    f"Watch round complete: {done.observations} observation(s), "
+                    f"{done.queued} queued, {done.sent} sent, {done.failed} failed."
+                )
+                code = 0 if done.seen and not done.failed else 2
+            if args.once:
+                return code
+            # A late round starts at once, and only once.
+            wait = every - (clock.utc_now() - started).total_seconds()
+            if wait > 0:
+                clock.pause(wait)
+
+
 def _cmd_watch(args: argparse.Namespace) -> int:
     try:
-        from datetime import UTC, datetime
+        from datetime import datetime
 
         from cloudspartanx.notifier import AlertMessage, default_channels_from_env
-        from cloudspartanx.watcher import WatchLock, WatchObservation, WatchStore
+        from cloudspartanx.watcher import WatchStore
 
-        now = datetime.now(UTC)
+        now = clock.utc_now()
         subcmd = getattr(args, "watch_command", None)
         if subcmd == "test-message":
             channels = default_channels_from_env()
@@ -194,75 +298,65 @@ def _cmd_watch(args: argparse.Namespace) -> int:
                 body=args.text,
                 channel_payload={"event": "test", "timestamp": now.isoformat()},
             )
-            ok = 0
+            failed = 0
             for ch in channels:
-                ch.send(msg)
-                ok += 1
-            print(f"Sent test message via {ok} channel(s).")
-            return 0
+                try:
+                    ch.send(msg)
+                    print(f"{ch.name}: sent")
+                except Exception as exc:
+                    failed += 1
+                    print(f"{ch.name}: {exc}")
+            print(f"Sent test message via {len(channels) - failed} channel(s).")
+            return 2 if failed else 0
 
         if not args.data:
             raise ValueError("--data is required")
         data_dir = Path(args.data)
 
-        if subcmd == "snooze":
-            until = datetime.fromisoformat(args.until.replace("Z", "+00:00"))
+        if subcmd == "status":
             store = WatchStore(data_dir)
             try:
-                store.set_snooze(
-                    rule_id=args.rule,
-                    resource_key=args.resource,
-                    until=until,
-                    reason=args.reason,
-                    now=now,
-                )
+                rows = store.open_states("*")
+            finally:
+                store.close()
+            for row in rows:
+                print(f"{row['state']}: {row['rule_id']} {row['resource_key']}")
+            print(f"{len(rows)} open problem(s).")
+            return 0
+
+        if subcmd == "snooze":
+            until = datetime.fromisoformat(args.until.replace("Z", "+00:00"))
+            if until.tzinfo is None:
+                raise ValueError("give a time zone, for example 2026-12-31T18:00:00+05:30")
+            store = WatchStore(data_dir)
+            try:
+                keys = [
+                    row["resource_key"]
+                    for row in store.open_states("*")
+                    if row["rule_id"] == args.rule
+                    and (
+                        row["resource_key"] == args.resource
+                        or row["resource_key"].endswith(f":{args.resource}")
+                    )
+                ]
+                if not keys and not args.resource.startswith("aws:"):
+                    raise ValueError(
+                        "this rule has no open problem on this resource. See: watch status"
+                    )
+                for key in keys or [args.resource]:
+                    store.set_snooze(
+                        rule_id=args.rule,
+                        resource_key=key,
+                        until=until,
+                        reason=args.reason,
+                        now=now,
+                    )
             finally:
                 store.close()
             print(f"Snoozed {args.rule} on {args.resource} until {until.isoformat()}.")
             return 0
 
-        channels = default_channels_from_env()
-        with WatchLock(data_dir):
-            store = WatchStore(data_dir)
-            try:
-                observations: list[WatchObservation] = []
-                round_complete = True
-                if args.fake:
-                    from moto import mock_aws
-
-                    from cloudspartanx.aws_session import create_read_only_session
-                    from cloudspartanx.scan import scan_aws
-
-                    with mock_aws():
-                        sess = create_read_only_session(region="us-east-1")
-                        res = scan_aws(sess, include_extended=False)
-                    round_complete = all(v == "complete" for v in res.coverage.values())
-                    for f in res.findings:
-                        observations.append(
-                            WatchObservation(
-                                rule_id=f.finding_type,
-                                resource_key=f.rule_id,
-                                resource_type="finding",
-                                status="alert",
-                                read_complete=round_complete,
-                                detail=f.description,
-                            )
-                        )
-                queued = store.process_round(
-                    observations,
-                    round_complete=round_complete,
-                    now=now,
-                    channels=channels,
-                    include_names=bool(args.include_names),
-                )
-                sent_ok, failed = store.flush_outbox(channels)
-                print(
-                    f"Watch round complete: {len(observations)} observation(s), "
-                    f"{len(queued)} queued, {sent_ok} sent, {failed} failed."
-                )
-                return 0 if round_complete and failed == 0 else 2
-            finally:
-                store.close()
+        return _watch_rounds(args)
     except KeyboardInterrupt:
         print("Watcher stopped cleanly.")
         return 0
@@ -1005,12 +1099,12 @@ def _cmd_snapshot_diff(args: argparse.Namespace) -> int:
 
         if is_scan_set(Path(args.old)) or is_scan_set(Path(args.new)):
             both = ScanSet(Path(args.old)), ScanSet(Path(args.new))
-            sets = diff_sets(*both, now=utc_now())
+            sets = diff_sets(*both, now=clock.utc_now())
             print(json.dumps(sets, indent=2) if args.json else format_set_diff(sets))
             return 0
         old_snap = load_snapshot(Path(args.old))
         new_snap = load_snapshot(Path(args.new))
-        diff = diff_snapshots(old_snap, new_snap, now=utc_now())
+        diff = diff_snapshots(old_snap, new_snap, now=clock.utc_now())
         if args.json:
             print(json.dumps(diff.to_dict(), indent=2))
         else:
@@ -1083,11 +1177,11 @@ def _cmd_impact(args: argparse.Namespace) -> int:
             from cloudspartanx.set_views import ScanSet, impact_in_set
 
             scan = ScanSet(Path(args.scan_set))
-            impact = impact_in_set(scan, args.resource, now=utc_now())
+            impact = impact_in_set(scan, args.resource, now=clock.utc_now())
         else:
             snap = load_snapshot(Path(args.snapshot))
             graph = build_graph(snap)
-            impact = compute_impact(graph, args.resource, snapshot=snap, now=utc_now())
+            impact = compute_impact(graph, args.resource, snapshot=snap, now=clock.utc_now())
         if args.json:
             print(json.dumps(impact, indent=2))
         else:
@@ -1103,7 +1197,7 @@ def _cmd_guard(args: argparse.Namespace) -> int:
         from cloudspartanx.guard_policy import load_policy_yaml
         from cloudspartanx.snapshot import load_snapshot
 
-        now = utc_now()
+        now = clock.utc_now()
         if args.guard_command == "explain":
             return _guard_explain(args, now)
         if args.guard_command == "starter":
@@ -1256,7 +1350,7 @@ def _cmd_ask(args: argparse.Namespace) -> int:
             snapshot=load_snapshot(Path(args.snapshot)) if args.snapshot else None,
             rules=load_rules_file(Path(args.guard_rules)) if args.guard_rules else None,
             code_dir=Path(args.code) if args.code else None,
-            now=utc_now(),
+            now=clock.utc_now(),
         )
         if args.scan_set:
             from cloudspartanx.set_views import ScanSet
@@ -1521,6 +1615,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_watch.add_argument("--every", default="15m", help="Check interval (e.g. 15m)")
     p_watch.add_argument("--once", action="store_true", help="Run one round and exit")
     p_watch.add_argument("--fake", action="store_true", help="Use simulated AWS (moto)")
+    p_watch.add_argument("--aws", action="store_true", help="Read a real AWS account")
+    p_watch.add_argument("--profile", help="AWS profile name, with --aws")
+    p_watch.add_argument("--region", action="append", help="Region to watch (can be repeated)")
+    p_watch.add_argument(
+        "--warn-at", type=float, default=75.0, help="Warn at this percent of an hour limit"
+    )
     p_watch.add_argument("--include-names", action="store_true", help="Include resource names")
     watch_sub = p_watch.add_subparsers(dest="watch_command")
     p_ws = watch_sub.add_parser("snooze", help="Snooze one rule+resource (max 30 days)")
@@ -1530,6 +1630,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_ws.add_argument("--until", required=True, help="ISO UTC end timestamp")
     p_ws.add_argument("--reason", required=True, help="Short reason")
     p_ws.set_defaults(func=_cmd_watch)
+    p_wst = watch_sub.add_parser("status", help="Show the problems that are not solved")
+    p_wst.add_argument("--data", required=True, help="Watcher data folder")
+    p_wst.set_defaults(func=_cmd_watch)
     p_wt = watch_sub.add_parser("test-message", help="Send one test message to configured channels")
     p_wt.add_argument("--text", default="CloudSpartanX test message", help="Message body")
     p_wt.set_defaults(func=_cmd_watch)

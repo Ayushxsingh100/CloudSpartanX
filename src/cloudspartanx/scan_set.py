@@ -18,9 +18,9 @@ from typing import Any, Final
 import boto3
 from botocore.exceptions import ClientError
 
+from cloudspartanx import clock
 from cloudspartanx.aws_session import error_code, install_read_only_guard
 from cloudspartanx.checks_ext import ExtendedFinding
-from cloudspartanx.clock import utc_now
 from cloudspartanx.connections import (
     DEFAULT_BOTO_CONFIG,
     REGION_RE,
@@ -287,7 +287,7 @@ def scan_account_regions(
     tag_names: tuple[str, ...] = SNAPSHOT_TAGS,
 ) -> tuple[dict[str, Any], dict[str, ScanResult]]:
     """Scan all ``regions`` for one account (up to 4 workers) and write snapshots + index."""
-    ts = (now or utc_now()).astimezone(UTC)
+    ts = (now or clock.utc_now()).astimezone(UTC)
     acct_ref = account_ref or make_account_ref(account_id)
     sorted_regions = sorted(set(regions))
     home = home_region or ("us-east-1" if "us-east-1" in sorted_regions else None)
@@ -478,7 +478,7 @@ def merge_scan_sets(
     indices: list[dict[str, Any]], *, now: datetime | None = None
 ) -> dict[str, Any]:
     """Combine multiple account scan-set indices into one sorted index."""
-    ts = (now or utc_now()).astimezone(UTC)
+    ts = (now or clock.utc_now()).astimezone(UTC)
     entries: list[dict[str, Any]] = []
     not_checked: list[str] = []
     findings: list[dict[str, Any]] = []

@@ -1,0 +1,250 @@
+"""One round of the guard: read AWS, run the rules of the file, say what changed."""
+
+from __future__ import annotations
+
+import hashlib
+import tempfile
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from cloudspartanx import clock
+from cloudspartanx.guard_rules import load_rules_file, reads_of, run_rule
+from cloudspartanx.identity import GLOBAL_SERVICES
+from cloudspartanx.notifier import NotifierChannel
+from cloudspartanx.scan_set import load_scan_set
+from cloudspartanx.snapshot import states_that_count
+from cloudspartanx.watcher import WatchObservation, WatchStore
+
+_HOUR_RULES = ("max_hours", "gpu_max_hours")
+
+
+@dataclass
+class Rule:
+    rule_id: str
+    template: str
+    params: dict[str, Any]
+    policy: dict[str, Any]
+    early: dict[str, Any] | None = None  # the same rule with a lower limit, for the warning
+
+
+def load_rules(path: Path, *, warn_at: float) -> list[Rule]:
+    """The rules of a file, each with a name of its own. ``warn_at`` is a percent."""
+    from cloudspartanx.guard_templates import build_from_template
+
+    if not 0 < warn_at <= 100:
+        raise ValueError("--warn-at is a percent from 1 to 100")
+    loaded = load_rules_file(path)
+    names = [r["policy"]["name"] for r in loaded]
+    out = []
+    for rule in loaded:
+        name = rule["policy"]["name"]
+        if names.count(name) > 1:
+            name = f"{name}#{rule['policy_hash'][:6]}"
+        early = None
+        if rule["template"] in _HOUR_RULES and warn_at < 100:
+            lower = {**rule["params"], "hours": float(rule["params"]["hours"]) * warn_at / 100}
+            early = build_from_template(rule["template"], lower).policy
+        out.append(Rule(name, rule["template"], rule["params"], rule["policy"], early))
+    return out
+
+
+@dataclass
+class Part:
+    key: str  # stays the same from round to round
+    label: str
+    seen: bool  # every read that is needed here worked
+    observations: list[WatchObservation] = field(default_factory=list)
+
+
+def _resource_type(policy: dict[str, Any]) -> str:
+    kinds = {
+        "aws.ec2": "ec2 instance",
+        "aws.security-group": "security group",
+        "aws.rds": "db instance",
+        "aws.ebs": "disk",
+        "aws.s3": "bucket",
+    }
+    return kinds[str(policy["resource"])]
+
+
+def _rule_part(
+    rule: Rule, snap: dict[str, Any], part: str, where: str, now: datetime, store: WatchStore
+) -> tuple[list[WatchObservation], bool | None]:
+    """What one rule says in one account and region. None: the rule is not asked here."""
+    coverage = snap.get("coverage") or {}
+    reads = reads_of(rule.policy)
+    if all(coverage.get(r) == "not_asked" and r.split(":")[0] in GLOBAL_SERVICES for r in reads):
+        return [], None
+    short, breaches, unjudged = run_rule(rule.policy, snap, now=now)
+    complete = short["snapshot_state"] == "fresh"
+    names = {str(r.get("key")): str(r.get("name") or "") for r in snap.get("resources") or []}
+    ids = {str(r.get("key")): str(r.get("aws_id") or "") for r in snap.get("resources") or []}
+
+    def seen_as(key: str, status: str, *, read: bool, detail: str) -> WatchObservation:
+        return WatchObservation(
+            rule_id=rule.rule_id,
+            resource_key=key,
+            resource_type=_resource_type(rule.policy),
+            status=status,
+            read_complete=read,
+            resource_name=names.get(key, "") or ids.get(key, ""),
+            detail=detail,
+            part=part,
+        )
+
+    text = f"{rule.policy.get('description', rule.rule_id)} ({where})"
+    found = {str(b.get("ResourceKey")) for b in breaches}
+    out = [seen_as(key, "alert", read=True, detail=text) for key in sorted(found)]
+    soon: set[str] = set()
+    if rule.early is not None:
+        _, early, _ = run_rule(rule.early, snap, now=now)
+        soon = {str(b.get("ResourceKey")) for b in early} - found
+        out += [seen_as(key, "warning", read=True, detail=text) for key in sorted(soon)]
+    for state in store.open_states(part):
+        key = state["resource_key"]
+        if state["rule_id"] != rule.rule_id or key in found | soon:
+            continue
+        unknown = not complete or key in unjudged
+        names.setdefault(key, state["resource_name"])
+        out.append(seen_as(key, "unknown" if unknown else "clean", read=not unknown, detail=text))
+    return out, complete
+
+
+def read_parts(index_path: Path, rules: list[Rule], now: datetime, store: WatchStore) -> list[Part]:
+    """Every account and region of one scan set, with what the rules say there."""
+    index, snapshots = load_scan_set(index_path)
+    read = {(s["account_hash"], s["region"]): s for s in snapshots}
+    parts: list[Part] = []
+    for entry in index.get("entries") or []:
+        if entry.get("state") == "off":
+            continue
+        account, region = str(entry.get("account_hash") or ""), str(entry.get("region"))
+        key = f"{entry.get('connection') or account}:{region}"
+        where = f"account ...{entry.get('account_last4')}, {region}"
+        snap = read.get((account, region))
+        part = Part(key, where, seen=snap is not None)
+        parts.append(part)
+        if snap is None:
+            continue
+        for rule in rules:
+            observations, complete = _rule_part(rule, snap, key, where, now, store)
+            part.observations += observations
+            if complete is False:
+                part.seen = False
+        store.save_snapshot(snap, now=now)
+    return parts
+
+
+def finding_parts(index_path: Path, now: datetime, store: WatchStore) -> list[Part]:
+    """Without a rules file: the findings of the scan itself are the problems."""
+    index, snapshots = load_scan_set(index_path)
+    read = {(s["account_hash"], s["region"]): s for s in snapshots}
+    parts: list[Part] = []
+    for entry in index.get("entries") or []:
+        if entry.get("state") == "off":
+            continue
+        account, region = str(entry.get("account_hash") or ""), str(entry.get("region"))
+        key = f"{entry.get('connection') or account}:{region}"
+        where = f"account ...{entry.get('account_last4')}, {region}"
+        snap = read.get((account, region))
+        seen = snap is not None and states_that_count(snap.get("coverage") or {}) == {"complete"}
+        part = Part(key, where, seen=seen)
+        parts.append(part)
+        if snap is None:
+            continue
+        found = set()
+        for finding in snap.get("findings") or []:
+            found.add((finding["rule"], finding["resource_key"]))
+            part.observations.append(
+                WatchObservation(
+                    finding["rule"],
+                    finding["resource_key"],
+                    "resource",
+                    "alert",
+                    read_complete=True,
+                    detail=f"({where})",
+                    part=key,
+                )
+            )
+        for state in store.open_states(key):
+            if (state["rule_id"], state["resource_key"]) not in found:
+                part.observations.append(
+                    WatchObservation(
+                        state["rule_id"],
+                        state["resource_key"],
+                        "resource",
+                        "clean" if seen else "unknown",
+                        read_complete=seen,
+                        detail=f"({where})",
+                        part=key,
+                    )
+                )
+        store.save_snapshot(snap, now=now)
+    return parts
+
+
+@dataclass(frozen=True)
+class RoundResult:
+    observations: int
+    queued: int
+    sent: int
+    failed: int
+    seen: bool
+    shown: tuple[Any, ...]
+
+
+def run_round(
+    *,
+    scan: Any,
+    rules_path: Path | None,
+    data_dir: Path,
+    channels: list[NotifierChannel],
+    include_names: bool,
+    warn_at: float,
+    pause: timedelta,
+) -> RoundResult:
+    """``scan(folder)`` reads AWS and writes a scan set into the folder."""
+    store = WatchStore(data_dir)
+    try:
+        # A changed rules file is used in the next round. A broken one stops the watcher.
+        rules = load_rules(rules_path, warn_at=warn_at) if rules_path else None
+        with tempfile.TemporaryDirectory(prefix="csx-watch-") as folder:
+            index_path = scan(Path(folder))
+            now = clock.utc_now()
+            if rules is None:
+                parts = finding_parts(index_path, now, store)
+            else:
+                parts = read_parts(index_path, rules, now, store)
+        queued = 0
+        observations = [o for part in parts for o in part.observations]
+        queued += len(
+            store.process_round(
+                observations,
+                round_complete=True,
+                now=now,
+                channels=channels,
+                include_names=include_names,
+                track_visibility=False,
+            )
+        )
+        for part in parts:
+            key = hashlib.sha256(part.key.encode()).hexdigest()[:16]
+            queued += len(
+                store.note_visibility(key, part.label, seen=part.seen, now=now, channels=channels)
+            )
+        sent, failed = store.flush_outbox(channels, now=now, pause=pause)
+        return RoundResult(
+            observations=len(observations),
+            queued=queued,
+            sent=sent,
+            failed=failed,
+            seen=all(part.seen for part in parts),
+            shown=tuple(store.shown),
+        )
+    finally:
+        store.close()
+
+
+__all__ = ["RoundResult", "run_round"]
