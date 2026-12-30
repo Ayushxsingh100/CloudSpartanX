@@ -27,5 +27,11 @@ One older test (`test_check_connection_states` in `tests/test_phase15.py`) now g
 it uses in a credentials file of its own, so that no test reads the AWS login of this computer.
 Its expected results are the same.
 
+Found by attacking the finished work (refused permissions, half-read lists, odd names, empty
+sets, reversed order), and repaired: a half-read list of listener rules counted as read; a set
+with nothing read showed `0` findings; a region name like `../x` or `EU-WEST-1` was accepted; a
+tag named like a secret was copied when a user asked for it; the order of saved findings followed
+the order of the AWS answer.
+
 Known limit: `guardian` on a scan set does not yet list the findings of the scan (Phase 20,
 point 20-01).
