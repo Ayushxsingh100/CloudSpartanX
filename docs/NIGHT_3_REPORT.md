@@ -2,8 +2,8 @@
 
 | Phase | Part | Status | Commit | Proof |
 | --- | --- | --- | --- | --- |
-| 15 | A–E: multi-region, accounts, services, checks, map, API | PARTLY | (commit below) | `tests/test_phase15.py` (12 passed), `tests/test_aws_mode.py` (7 passed) — ECS/ELB/ASG/CW live/moto collectors not yet wired into `scan_aws` |
-| 18 | A–F: watcher, warnings, snooze, messages, rules, score | PENDING | — | — |
+| 15 | A–E: multi-region, accounts, services, checks, map, API | PARTLY | `a23c0ed` (PR #22) | `tests/test_phase15.py` (12 passed), `tests/test_aws_mode.py` (7 passed) |
+| 18 | A–F: watcher, warnings, snooze, messages, rules, score | PARTLY | (commit below) | `tests/test_phase18.py` (8 passed) — live Telegram/SMTP/Slack & 306-sentence re-score NOT RUN |
 | 19 | A–G: prices, today, forecast, why, whatif, emergency, bill | PENDING | — | — |
 | 20 | A–D: guardian checks, habits, weekly, architect | PENDING | — | — |
 | 17 | A–E: safe auto-fixes, plans, direction table, findings states | PENDING | — | — |

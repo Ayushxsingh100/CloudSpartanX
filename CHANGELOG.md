@@ -4,6 +4,8 @@ All notable changes are recorded here. No `1.0` tag or release has been publishe
 
 ## Unreleased
 
+- **Always-awake guard (Phase 18, 31 December 2026):** `cloudspartanx watch` with SQLite state (`watcher.db`), crash-safe lock, pure state machine (unknown never resolves), 3-round blind/recovery alerts, transactional outbox, snooze (<=30 days), Telegram/SMTP/Slack/signed-webhook notifiers with escaping and secret protection, 75% hour warnings, DST-safe night/weekend helpers, `guard starter` (6 disabled rules), and `guard score`.
+
 - **The whole AWS account (Phase 15, 31 December 2026):** multi-region scan sets (`cloudspartanx-scan-set-1`, up to 4 regions concurrently, global S3/IAM scanned once in home region, account-wide CloudTrail check); multi-account `connections.toml` with safe role assumption, CloudFormation template matching `READ_ONLY_IAM_ACTIONS`, and `cloudspartanx connect`; ECS/ELBv2/ELB/ASG/CloudWatch/NAT/EIP/instance-profile snapshot shapes, sanitizers, four three-valued checks, dependency map edges, and `GET /v1/projects/{id}/accounts`.
 
 - **Release preparation (Phase 14, 30 December 2026):** one check of the whole product with the real commands (`tools/release_check.py`); backup and restore of the database (`tools/backup.py`), tried with real containers; `admin check-audit`; measured speed; a new README, a list of packages and licences, and the release list. Repaired: snapshots above 1 MB were refused, now up to 8 MB are taken. The parts adapted from Ward by Vanshdeep Srivastava are named in `NOTICE` and `third_party/ward/README.md`. No version 1.0 and no tag yet.
