@@ -20,7 +20,16 @@ GRAPH_SCHEMA: Final = "cloudspartanx-graph-1"
 MAX_IMPACT_DEPTH: Final = 6
 MAX_IMPACT_NODES: Final = 2000
 
-_NETWORK_USERS: Final = ("ec2:instances", "rds:db_instances", "lambda:functions")
+_NETWORK_USERS: Final = (
+    "ec2:instances",
+    "rds:db_instances",
+    "lambda:functions",
+    "elbv2:load_balancers",
+    "elb:load_balancers",
+    "ecs:services",
+    "autoscaling:groups",
+    "ec2:nat_gateways",
+)
 # Reads that must be complete before we can say who uses a resource of this type.
 _READS_NEEDED: Final[dict[tuple[str, str], tuple[str, ...]]] = {
     ("ec2", "vpc"): (
@@ -38,21 +47,34 @@ _READS_NEEDED: Final[dict[tuple[str, str], tuple[str, ...]]] = {
     ("ec2", "internet_gateway"): ("ec2:route_tables", "ec2:subnets", *_NETWORK_USERS),
     ("ec2", "volume"): ("ec2:instances", "ec2:volumes"),
     ("rds", "db_subnet_group"): ("rds:db_instances",),
-    ("iam", "role"): ("ec2:instances", "lambda:functions"),
+    ("iam", "role"): (
+        "ec2:instances",
+        "lambda:functions",
+        "iam:instance_profiles",
+        "ecs:task_definitions",
+    ),
+    ("iam", "instance_profile"): ("ec2:instances", "iam:instance_profiles"),
+    ("elbv2", "target_group"): ("elbv2:target_groups", "ecs:services"),
+    ("ec2", "instance"): (
+        "elbv2:target_groups",
+        "elb:load_balancers",
+        "autoscaling:groups",
+        "ec2:addresses",
+    ),
 }
 # Users of a resource that no scan reads yet. They are always named in the answer.
 _NEVER_READ: Final[dict[tuple[str, str], str]] = {
-    ("ec2", "vpc"): "load balancers, endpoints and other network interfaces",
-    ("ec2", "subnet"): "load balancers, endpoints and other network interfaces",
-    ("ec2", "security_group"): "load balancers, endpoints and other network interfaces",
-    ("ec2", "security_group_rule"): "load balancers, endpoints and other network interfaces",
+    ("ec2", "vpc"): "VPC endpoints and other network interfaces",
+    ("ec2", "subnet"): "VPC endpoints and other network interfaces",
+    ("ec2", "security_group"): "VPC endpoints and other network interfaces",
+    ("ec2", "security_group_rule"): "VPC endpoints and other network interfaces",
     ("ec2", "route_table"): "subnets that use the main route table without saying so",
-    ("iam", "role"): "roles used by servers (through an instance profile) and other services",
-    ("iam", "policy"): "users, groups and roles that have this policy",
+    ("iam", "role"): "other AWS services outside EC2, Lambda and ECS",
+    ("iam", "policy"): "users and groups that have this policy",
     ("kms", "key"): "what is encrypted with this key",
     ("s3", "bucket"): "programs and services that use this bucket",
     ("rds", "db_instance"): "programs that connect to this database",
-    ("ec2", "instance"): "load balancers, IP addresses and programs that use this server",
+    ("ec2", "instance"): "programs that run on or call this server",
 }
 _NEVER_READ_DEFAULT: Final = "other services that may use this resource"
 
@@ -410,6 +432,174 @@ def build_graph(
                 from_key=str(src_key),
                 to_key=_ref_key("s3", "bucket_policy", str(attrs["policy_id"])),
                 edge_type="has_policy",
+                source="aws",
+                confidence="confirmed",
+            )
+        elif svc == "iam" and rtype == "instance_profile":
+            for rname in attrs.get("role_names") or []:
+                _add_edge(
+                    edges,
+                    edge_keys,
+                    from_key=str(src_key),
+                    to_key=_ref_key("iam", "role", str(rname)),
+                    edge_type="contains_role",
+                    source="aws",
+                    confidence="confirmed",
+                )
+        elif svc == "elbv2" and rtype == "load_balancer":
+            for sid in attrs.get("subnet_ids") or []:
+                _add_edge(
+                    edges,
+                    edge_keys,
+                    from_key=str(src_key),
+                    to_key=_ref_key("ec2", "subnet", str(sid)),
+                    edge_type="in_subnet",
+                    source="aws",
+                    confidence="confirmed",
+                )
+            for gid in attrs.get("security_group_ids") or []:
+                _add_edge(
+                    edges,
+                    edge_keys,
+                    from_key=str(src_key),
+                    to_key=_ref_key("ec2", "security_group", str(gid)),
+                    edge_type="uses_security_group",
+                    source="aws",
+                    confidence="confirmed",
+                )
+        elif svc == "elbv2" and rtype == "listener":
+            if attrs.get("load_balancer_arn"):
+                _add_edge(
+                    edges,
+                    edge_keys,
+                    from_key=str(src_key),
+                    to_key=_ref_key("elbv2", "load_balancer", str(attrs["load_balancer_arn"])),
+                    edge_type="attached_to_lb",
+                    source="aws",
+                    confidence="confirmed",
+                )
+        elif svc == "elb" and rtype == "classic_load_balancer":
+            for sid in attrs.get("subnet_ids") or []:
+                _add_edge(
+                    edges,
+                    edge_keys,
+                    from_key=str(src_key),
+                    to_key=_ref_key("ec2", "subnet", str(sid)),
+                    edge_type="in_subnet",
+                    source="aws",
+                    confidence="confirmed",
+                )
+            for gid in attrs.get("security_group_ids") or []:
+                _add_edge(
+                    edges,
+                    edge_keys,
+                    from_key=str(src_key),
+                    to_key=_ref_key("ec2", "security_group", str(gid)),
+                    edge_type="uses_security_group",
+                    source="aws",
+                    confidence="confirmed",
+                )
+            for iid in attrs.get("instance_ids") or []:
+                _add_edge(
+                    edges,
+                    edge_keys,
+                    from_key=str(src_key),
+                    to_key=_ref_key("ec2", "instance", str(iid)),
+                    edge_type="targets_instance",
+                    source="aws",
+                    confidence="confirmed",
+                )
+        elif svc == "ecs" and rtype == "service":
+            for sid in attrs.get("subnet_ids") or []:
+                _add_edge(
+                    edges,
+                    edge_keys,
+                    from_key=str(src_key),
+                    to_key=_ref_key("ec2", "subnet", str(sid)),
+                    edge_type="in_subnet",
+                    source="aws",
+                    confidence="confirmed",
+                )
+            for gid in attrs.get("security_group_ids") or []:
+                _add_edge(
+                    edges,
+                    edge_keys,
+                    from_key=str(src_key),
+                    to_key=_ref_key("ec2", "security_group", str(gid)),
+                    edge_type="uses_security_group",
+                    source="aws",
+                    confidence="confirmed",
+                )
+            for tg_arn in attrs.get("target_group_arns") or []:
+                _add_edge(
+                    edges,
+                    edge_keys,
+                    from_key=str(src_key),
+                    to_key=_ref_key("elbv2", "target_group", str(tg_arn)),
+                    edge_type="registers_with_target_group",
+                    source="aws",
+                    confidence="confirmed",
+                )
+            if attrs.get("task_definition"):
+                _add_edge(
+                    edges,
+                    edge_keys,
+                    from_key=str(src_key),
+                    to_key=_ref_key("ecs", "task_definition", str(attrs["task_definition"])),
+                    edge_type="uses_task_definition",
+                    source="aws",
+                    confidence="confirmed",
+                )
+        elif svc == "ecs" and rtype == "task_definition":
+            if attrs.get("task_role"):
+                _add_edge(
+                    edges,
+                    edge_keys,
+                    from_key=str(src_key),
+                    to_key=_ref_key("iam", "role", str(attrs["task_role"])),
+                    edge_type="uses_role",
+                    source="aws",
+                    confidence="confirmed",
+                )
+        elif svc == "autoscaling" and rtype == "group":
+            for sid in attrs.get("subnet_ids") or []:
+                _add_edge(
+                    edges,
+                    edge_keys,
+                    from_key=str(src_key),
+                    to_key=_ref_key("ec2", "subnet", str(sid)),
+                    edge_type="in_subnet",
+                    source="aws",
+                    confidence="confirmed",
+                )
+            for iid in attrs.get("instance_ids") or []:
+                _add_edge(
+                    edges,
+                    edge_keys,
+                    from_key=str(src_key),
+                    to_key=_ref_key("ec2", "instance", str(iid)),
+                    edge_type="manages_instance",
+                    source="aws",
+                    confidence="confirmed",
+                )
+        elif svc == "ec2" and rtype == "nat_gateway":
+            if attrs.get("subnet_id"):
+                _add_edge(
+                    edges,
+                    edge_keys,
+                    from_key=str(src_key),
+                    to_key=_ref_key("ec2", "subnet", str(attrs["subnet_id"])),
+                    edge_type="in_subnet",
+                    source="aws",
+                    confidence="confirmed",
+                )
+        elif svc == "ec2" and rtype == "eip" and attrs.get("instance_id"):
+            _add_edge(
+                edges,
+                edge_keys,
+                from_key=str(src_key),
+                to_key=_ref_key("ec2", "instance", str(attrs["instance_id"])),
+                edge_type="attached_to_instance",
                 source="aws",
                 confidence="confirmed",
             )

@@ -1,0 +1,314 @@
+"""Multi-region and multi-account scan set index (``cloudspartanx-scan-set-1``).
+
+Global services (S3, IAM) are scanned only in one home region per account. All other
+regions mark those reads ``not_asked`` so bucket/IAM findings appear once.
+At most 4 regions run concurrently, each with its own session and clients.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Final
+
+import boto3
+from botocore.exceptions import ClientError
+
+from cloudspartanx.aws_session import install_read_only_guard
+from cloudspartanx.connections import DEFAULT_BOTO_CONFIG
+from cloudspartanx.identity import GLOBAL_SERVICES, AccountRef, make_account_ref
+from cloudspartanx.scan import ScanResult, scan_aws
+from cloudspartanx.snapshot import build_snapshot, load_snapshot, write_snapshot
+
+SCAN_SET_SCHEMA: Final = "cloudspartanx-scan-set-1"
+MAX_REGION_WORKERS: Final = 4
+SCAN_SET_STATES: Final[frozenset[str]] = frozenset({"complete", "partial", "failed", "off"})
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def discover_regions(session: boto3.Session) -> tuple[list[str], list[str], str | None]:
+    """Ask ``ec2:DescribeRegions`` for enabled and opted-out regions.
+
+    Returns ``(enabled_regions, off_regions, error_message)``. If the call is refused
+    or fails, never guesses: returns ``([], [], reason)``.
+    """
+    install_read_only_guard(session)
+    try:
+        ec2 = session.client("ec2", config=DEFAULT_BOTO_CONFIG)
+        resp = ec2.describe_regions(AllRegions=True)
+    except ClientError as exc:
+        code = exc.response.get("Error", {}).get("Code", "")
+        return [], [], f"ec2:DescribeRegions refused ({code or 'ClientError'})"
+    except Exception as exc:
+        return [], [], f"ec2:DescribeRegions failed ({type(exc).__name__})"
+
+    enabled: list[str] = []
+    off: list[str] = []
+    for item in resp.get("Regions") or []:
+        name = str(item.get("RegionName") or "").strip()
+        if not name:
+            continue
+        status = str(item.get("OptInStatus") or "")
+        if status == "not-opted-in":
+            off.append(name)
+        else:
+            enabled.append(name)
+    return sorted(set(enabled)), sorted(set(off)), None
+
+
+def _snapshot_state(coverage: dict[str, str]) -> str:
+    vals = set(coverage.values())
+    if not vals:
+        return "failed"
+    if "failed" in vals:
+        return "partial" if "complete" in vals else "failed"
+    if "partial" in vals:
+        return "partial"
+    return "complete"
+
+
+def _strip_global_for_non_home(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """Remove global resources and mark global reads ``not_asked`` outside the home region."""
+    cov = dict(snapshot.get("coverage") or {})
+    for key in list(cov):
+        svc = key.split(":", 1)[0]
+        if svc in GLOBAL_SERVICES:
+            cov[key] = "not_asked"
+    resources = [
+        r for r in (snapshot.get("resources") or []) if str(r.get("service")) not in GLOBAL_SERVICES
+    ]
+    out = dict(snapshot)
+    out["coverage"] = dict(sorted(cov.items()))
+    out["resources"] = resources
+    return out
+
+
+def _apply_cloudtrail_account_wide(
+    region_results: dict[str, ScanResult],
+    region_states: dict[str, str],
+) -> tuple[bool, list[str]]:
+    """Judge CloudTrail once per account across all enabled regions.
+
+    Returns ``(has_multi_region_active_trail, extra_not_checked)``.
+    If any enabled region failed to read CloudTrail, a missing trail is Not checked.
+    """
+    has_active_multi = False
+    incomplete_regions: list[str] = []
+    for region, res in sorted(region_results.items()):
+        ct_cov = res.coverage.get("cloudtrail:trails")
+        if ct_cov not in ("complete", None):
+            incomplete_regions.append(region)
+        for trail in getattr(res.inventory, "cloudtrails", ()):
+            if trail.get("IsMultiRegionTrail") is True and trail.get("IsLogging") is True:
+                has_active_multi = True
+    for region, state in sorted(region_states.items()):
+        if state == "failed" and region not in incomplete_regions:
+            incomplete_regions.append(region)
+
+    nc: list[str] = []
+    if not has_active_multi and incomplete_regions:
+        nc.append(
+            "cloudtrail: missing multi-region trail is not checked because regions "
+            f"were incomplete: {', '.join(sorted(set(incomplete_regions)))}"
+        )
+    return has_active_multi, nc
+
+
+def scan_account_regions(
+    *,
+    session_factory: Callable[[str], boto3.Session],
+    account_id: str,
+    regions: list[str],
+    off_regions: list[str] = (),
+    out_dir: Path,
+    home_region: str | None = None,
+    allow_real_aws: bool = False,
+    include_extended: bool = True,
+    now: datetime | None = None,
+    max_workers: int = MAX_REGION_WORKERS,
+    account_ref: AccountRef | None = None,
+) -> tuple[dict[str, Any], dict[str, ScanResult]]:
+    """Scan all ``regions`` for one account (up to 4 workers) and write snapshots + index."""
+    ts = (now or datetime.now(UTC)).astimezone(UTC)
+    acct_ref = account_ref or make_account_ref(account_id)
+    sorted_regions = sorted(set(regions))
+    home = home_region or (sorted_regions[0] if sorted_regions else "us-east-1")
+    workers = max(1, min(int(max_workers), MAX_REGION_WORKERS))
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    region_results: dict[str, ScanResult] = {}
+    region_errors: dict[str, str] = {}
+
+    def _run_one(reg: str) -> tuple[str, ScanResult]:
+        sess = session_factory(reg)
+        return reg, scan_aws(
+            sess,
+            allow_real_aws=allow_real_aws,
+            include_extended=include_extended,
+        )
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(_run_one, reg): reg for reg in sorted_regions}
+        for fut in as_completed(futures):
+            reg = futures[fut]
+            try:
+                _, res = fut.result()
+                region_results[reg] = res
+            except Exception as exc:
+                region_errors[reg] = f"{type(exc).__name__}: {exc}"
+
+    region_states: dict[str, str] = {}
+    entries: list[dict[str, Any]] = []
+
+    for reg in sorted_regions:
+        if reg in region_errors:
+            region_states[reg] = "failed"
+            entries.append(
+                {
+                    "account_hash": acct_ref.account_hash,
+                    "account_last4": acct_ref.account_last4,
+                    "region": reg,
+                    "state": "failed",
+                    "snapshot_file": None,
+                    "sha256": None,
+                    "error": region_errors[reg],
+                }
+            )
+            continue
+
+        res = region_results[reg]
+        snap = build_snapshot(
+            res.inventory,
+            account_ref=acct_ref,
+            region=reg,
+            coverage=res.coverage,
+            captured_at=ts,
+            not_checked=res.not_checked,
+        )
+        if reg != home:
+            snap = _strip_global_for_non_home(snap)
+        rel_name = f"snapshots/{acct_ref.account_hash[:12]}-{reg}.json"
+        snap_path = out_dir / rel_name
+        write_snapshot(snap, snap_path)
+        st = _snapshot_state(res.coverage)
+        region_states[reg] = st
+        entries.append(
+            {
+                "account_hash": acct_ref.account_hash,
+                "account_last4": acct_ref.account_last4,
+                "region": reg,
+                "state": st,
+                "snapshot_file": rel_name,
+                "sha256": _sha256_file(snap_path),
+                "is_home_region": reg == home,
+            }
+        )
+
+    for reg in sorted(set(off_regions)):
+        entries.append(
+            {
+                "account_hash": acct_ref.account_hash,
+                "account_last4": acct_ref.account_last4,
+                "region": reg,
+                "state": "off",
+                "snapshot_file": None,
+                "sha256": None,
+            }
+        )
+
+    has_multi_trail, ct_nc = _apply_cloudtrail_account_wide(region_results, region_states)
+    entries.sort(key=lambda e: (e["account_hash"], e["region"]))
+
+    index = {
+        "schema": SCAN_SET_SCHEMA,
+        "captured_at": ts.isoformat(),
+        "cloudtrail_multi_region_active": has_multi_trail,
+        "not_checked": ct_nc,
+        "entries": entries,
+    }
+    return index, region_results
+
+
+def write_scan_set(index: dict[str, Any], out_dir: Path) -> Path:
+    path = out_dir / "scan-set.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(index, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return path
+
+
+def load_scan_set(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Load a scan set index, verifying relative paths and SHA-256 digests."""
+    index_path = path / "scan-set.json" if path.is_dir() else path
+    base = index_path.parent.resolve()
+    data = json.loads(index_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or data.get("schema") != SCAN_SET_SCHEMA:
+        raise ValueError(f"expected {SCAN_SET_SCHEMA} JSON object")
+
+    snapshots: list[dict[str, Any]] = []
+    for entry in data.get("entries") or []:
+        rel = entry.get("snapshot_file")
+        if not rel:
+            continue
+        rel_path = Path(str(rel))
+        if rel_path.is_absolute() or ".." in rel_path.parts:
+            raise ValueError(f"scan set path escapes folder: {rel}")
+        resolved = (base / rel_path).resolve()
+        try:
+            resolved.relative_to(base)
+        except ValueError as exc:
+            raise ValueError(f"scan set path escapes folder: {rel}") from exc
+        if not resolved.is_file():
+            raise ValueError(f"scan set snapshot file missing: {rel}")
+        expected_sha = entry.get("sha256")
+        if expected_sha and _sha256_file(resolved) != expected_sha:
+            raise ValueError(f"scan set snapshot hash mismatch: {rel}")
+        snapshots.append(load_snapshot(resolved))
+    return data, snapshots
+
+
+def summarize_scan_set(index: dict[str, Any], snapshots: list[dict[str, Any]]) -> dict[str, Any]:
+    """Summarize total resources across a scan set; says ``at_least=True`` if any gap."""
+    total_resources = sum(len(s.get("resources") or []) for s in snapshots)
+    entries = index.get("entries") or []
+    incomplete = any(e.get("state") in ("partial", "failed") for e in entries) or bool(
+        index.get("not_checked")
+    )
+    prefix = "at least " if incomplete else ""
+    return {
+        "total_resources": total_resources,
+        "total_label": f"{prefix}{total_resources}",
+        "at_least": incomplete,
+        "entries": len(entries),
+        "failed_regions": [e["region"] for e in entries if e.get("state") == "failed"],
+        "off_regions": [e["region"] for e in entries if e.get("state") == "off"],
+    }
+
+
+def merge_scan_sets(
+    indices: list[dict[str, Any]], *, now: datetime | None = None
+) -> dict[str, Any]:
+    """Combine multiple account scan-set indices into one sorted index."""
+    ts = (now or datetime.now(UTC)).astimezone(UTC)
+    entries: list[dict[str, Any]] = []
+    not_checked: list[str] = []
+    for idx in indices:
+        entries.extend(idx.get("entries") or [])
+        not_checked.extend(idx.get("not_checked") or [])
+    entries.sort(key=lambda e: (e.get("account_hash", ""), e.get("region", "")))
+    return {
+        "schema": SCAN_SET_SCHEMA,
+        "captured_at": ts.isoformat(),
+        "not_checked": sorted(set(not_checked)),
+        "entries": entries,
+    }

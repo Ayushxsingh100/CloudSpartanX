@@ -1,0 +1,14 @@
+# Copy to connections.toml (ignored by Git) and fill in your own values.
+# Never put AWS access keys or external IDs directly in this file.
+
+[[connections]]
+name = "prod"
+role_arn = "arn:aws:iam::111122223333:role/CloudSpartanXReadOnly"
+external_id_env = "CSX_EXT_ID_PROD"
+regions = ["us-east-1", "eu-west-1"]
+enabled = true
+
+[[connections]]
+name = "sandbox"
+profile = "csx-sandbox-readonly"
+enabled = false
