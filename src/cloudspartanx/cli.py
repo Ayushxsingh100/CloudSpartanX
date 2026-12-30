@@ -329,6 +329,17 @@ def _cmd_connect(args: argparse.Namespace) -> int:
         return 3
 
 
+def _tag_names(args: argparse.Namespace) -> tuple[str, ...]:
+    from cloudspartanx.snapshot import SNAPSHOT_TAGS
+
+    if args.tags is None:
+        return SNAPSHOT_TAGS
+    names = tuple(sorted({t.strip() for t in args.tags.split(",") if t.strip()}))
+    if len(names) > 50 or any(len(t) > 128 for t in names):
+        raise ValueError("--tags takes up to 50 tag names of up to 128 letters")
+    return names
+
+
 def _safe_reason(exc: Exception) -> str:
     """Our own messages as they are, everything else only as its kind."""
     from cloudspartanx.aws_session import error_code
@@ -383,6 +394,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                         out_dir=out_dir,
                         allow_real_aws=False,
                         include_extended=True,
+                        tag_names=_tag_names(args),
                     )
             else:
 
@@ -408,6 +420,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                     out_dir=out_dir,
                     allow_real_aws=True,
                     include_extended=True,
+                    tag_names=_tag_names(args),
                 )
             idx_path = write_scan_set(index, out_dir)
             print(format_scan_set(index, idx_path))
@@ -510,6 +523,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 region=region_for_snap,
                 coverage=scan.coverage,
                 not_checked=scan.not_checked,
+                tag_names=_tag_names(args),
             )
             for number, rule in enumerate(guard_rules, start=1):
                 from cloudspartanx.guard_rules import run_rule
@@ -1239,6 +1253,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--findings-out", help="Write masked cloudspartanx-findings-1 JSON file")
     p_scan.add_argument("--snapshot-out", help="Write cloudspartanx-snapshot-1 JSON file")
     p_scan.add_argument("--guard-rules", help="Also run the guard rules of this file")
+    p_scan.add_argument(
+        "--tags", help="Tag names a snapshot keeps, instead of Owner,Environment,Project,ExpiresOn"
+    )
     p_scan.add_argument("--json", help="Optional path to write the JSON findings")
     p_scan.set_defaults(func=_cmd_scan)
 

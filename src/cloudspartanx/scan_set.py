@@ -23,7 +23,12 @@ from cloudspartanx.clock import utc_now
 from cloudspartanx.connections import DEFAULT_BOTO_CONFIG
 from cloudspartanx.identity import AccountRef, make_account_ref
 from cloudspartanx.scan import ScanResult, scan_aws
-from cloudspartanx.snapshot import build_snapshot, load_snapshot, write_snapshot
+from cloudspartanx.snapshot import (
+    SNAPSHOT_TAGS,
+    build_snapshot,
+    load_snapshot,
+    write_snapshot,
+)
 
 SCAN_SET_SCHEMA: Final = "cloudspartanx-scan-set-1"
 MAX_REGION_WORKERS: Final = 4
@@ -146,6 +151,7 @@ def scan_account_regions(
     now: datetime | None = None,
     max_workers: int = MAX_REGION_WORKERS,
     account_ref: AccountRef | None = None,
+    tag_names: tuple[str, ...] = SNAPSHOT_TAGS,
 ) -> tuple[dict[str, Any], dict[str, ScanResult]]:
     """Scan all ``regions`` for one account (up to 4 workers) and write snapshots + index."""
     ts = (now or utc_now()).astimezone(UTC)
@@ -207,6 +213,7 @@ def scan_account_regions(
             coverage=res.coverage,
             captured_at=ts,
             not_checked=res.not_checked,
+            tag_names=tag_names,
         )
         rel_name = f"snapshots/{acct_ref.account_hash[:12]}-{reg}.json"
         snap_path = out_dir / rel_name

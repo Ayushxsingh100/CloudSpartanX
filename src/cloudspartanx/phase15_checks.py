@@ -7,6 +7,7 @@ immediately and never returned or logged.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
@@ -20,6 +21,7 @@ DEFAULT_ALLOWED_TAGS: Final[frozenset[str]] = frozenset(
 )
 MAX_TAG_VALUE_LEN: Final = 128
 _REDACTOR: Final = Redactor()
+_EMAIL_RE: Final = re.compile(r"([\w.+-]+)@[\w-]+(?:\.[\w-]+)+")
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,8 @@ def _redact_and_cap(value: Any, max_len: int = MAX_TAG_VALUE_LEN) -> str:
     text = str(value if value is not None else "")
     redacted = str(_REDACTOR.redact(text).payload)
     redacted = mask_account_numbers(redacted)
+    # A tag often names a person. The name before the @ is kept, the rest of the address is not.
+    redacted = _EMAIL_RE.sub(r"\1@***", redacted)
     return redacted[:max_len]
 
 

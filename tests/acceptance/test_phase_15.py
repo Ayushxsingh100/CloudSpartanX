@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import world
@@ -219,3 +220,47 @@ def test_15_04_no_full_account_number_anywhere(csx, tmp_path, monkeypatch) -> No
     roles = [r for s in snaps.values() for r in world.records(s, "iam", "role")]
     attached = next(r for r in roles if r["name"] == "app-role")["attributes"]["policy_arns"]
     assert len(attached) == 2  # still two policies, although the visible digits are the same
+
+
+def test_15_05_snapshots_hold_the_listed_tags(csx, tmp_path, monkeypatch) -> None:
+    pairs = [("Owner", "maria"), ("Environment", "prod"), ("Project", "shop")]
+    tags = [{"Key": k, "Value": v} for k, v in [*pairs, ("ExpiresOn", "2027-01-31")]]
+    tags += [{"Key": "Team", "Value": "blue"}, {"Key": "Notes", "Value": "private"}]
+    with mock_aws():
+        net = world.network(_A)
+        world.server(
+            _A,
+            net["a"],
+            net["sg"],
+            TagSpecifications=[{"ResourceType": "instance", "Tags": tags}],
+        )
+        made = world.load_balancer(_A, net, tags=tags)
+        assert made
+        world.refuse(monkeypatch, "elbv2:DescribeTags")
+        first, said = csx("scan", "--fake", "--region", _A, "--out", tmp_path / "one")
+        monkeypatch.undo()
+        csx("scan", "--fake", "--region", _A, "--out", tmp_path / "two", "--tags", "Team")
+
+    assert first == 2, said
+    snap = world.read_set(tmp_path / "one")[1][_A]
+    assert world.one(snap, "ec2", "instance")["tags"] == {
+        "Environment": "prod",
+        "ExpiresOn": "2027-01-31",
+        "Owner": "maria",
+        "Project": "shop",
+    }
+    group = world.one(snap, "ec2", "security_group", "web")
+    assert group["tags"] == {}  # read, and there are none
+    assert world.one(snap, "elbv2", "load_balancer", "front")["tags"] is None  # not read
+    assert snap["coverage"]["elbv2:tags"] == "failed"
+    other = world.read_set(tmp_path / "two")[1][_A]
+    assert world.one(other, "ec2", "instance")["tags"] == {"Team": "blue"}
+    assert world.one(other, "elbv2", "load_balancer", "front")["tags"] == {"Team": "blue"}
+
+    # A snapshot from before tonight has no tags at all, and still loads.
+    for record in snap["resources"]:
+        del record["tags"]
+    old = tmp_path / "old.json"
+    old.write_text(json.dumps(snap), encoding="utf-8")
+    code, said = csx("snapshot", "diff", "--old", old, "--new", old)
+    assert (code, "changed=0" in said) == (0, True), said
