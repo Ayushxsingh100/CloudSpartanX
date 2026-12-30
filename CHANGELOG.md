@@ -4,6 +4,8 @@ All notable changes are recorded here. No `1.0` tag or release has been publishe
 
 ## Unreleased
 
+- **Read more real code (Phase 16, 31 December 2026):** `src/cloudspartanx/state_links.py` links snapshot resources to Terraform addresses/files using IDs only (never state values), marking unmatched resources `"not in the code"`. Second-look fix restored accurate `_NETWORK_USERS`/`_NEVER_READ` warnings in `dep_graph.py`.
+
 - **More automatic fixes (Phase 17, 31 December 2026):** `src/cloudspartanx/safe_directions.py` safe-direction table with AWS provider doc links, `cloudspartanx plan-fix` deterministic idempotent edits vs `plan_only` for replacements/dynamic sources, operational warnings, and `acknowledged`/`in_repair` lifecycle helper.
 
 - **Guardian and architect (Phase 20, 31 December 2026):** `cloudspartanx guardian --snapshot|--scan-set [--weekly]` with 7 waste/settings checks (missing reads -> `not_checked`), weekend habit detection, immediate routing for public data stores, and `cloudspartanx architect` with 12 tested setups (no Terraform output).

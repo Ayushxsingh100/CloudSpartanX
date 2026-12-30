@@ -353,8 +353,7 @@ def whatif_hours(
                 "alerts": alerts,
                 "estimated_saved_usd": str(_q2(saved)),
                 "assumption": (
-                    f"stopped within 2h of alert instead of running "
-                    f"until {assumed_stop_hours}h"
+                    f"stopped within 2h of alert instead of running " f"until {assumed_stop_hours}h"
                 ),
             }
         )
