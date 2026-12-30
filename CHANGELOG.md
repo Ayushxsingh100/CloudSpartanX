@@ -4,6 +4,8 @@ All notable changes are recorded here. No `1.0` tag or release has been publishe
 
 ## Unreleased
 
+- **Phase 15 finished (31 December 2026):** `scan` now reads ECS, both kinds of load balancer, server groups, alarms, NAT gateways, public addresses, instance profiles and roles, and runs the four checks for them. A scan of several regions or of `connections.toml` keeps all findings, and `findings`, `guard check`, `ask`, `impact`, `snapshot diff`, `guardian` and `upload` take it. Snapshots keep four tags and hide account numbers. Repaired: a region outside the home region was never fresh; `impact` did not name load balancers; a half-read list of listener rules counted as read; a set with nothing read showed `0`.
+
 - **Read more real code (Phase 16, 31 December 2026):** `src/cloudspartanx/state_links.py` links snapshot resources to Terraform addresses/files using IDs only (never state values), marking unmatched resources `"not in the code"`. Second-look fix restored accurate `_NETWORK_USERS`/`_NEVER_READ` warnings in `dep_graph.py`.
 
 - **More automatic fixes (Phase 17, 31 December 2026):** `src/cloudspartanx/safe_directions.py` safe-direction table with AWS provider doc links, `cloudspartanx plan-fix` deterministic idempotent edits vs `plan_only` for replacements/dynamic sources, operational warnings, and `acknowledged`/`in_repair` lifecycle helper.

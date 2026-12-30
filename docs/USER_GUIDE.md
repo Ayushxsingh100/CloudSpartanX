@@ -25,6 +25,54 @@ cloudspartanx impact --snapshot snap.json --resource <resource_key>
 cloudspartanx guard check --snapshot snap.json --policy policy.yaml
 ```
 
+## The whole AWS account
+
+Try it first with the simulated AWS (`--fake`). No AWS account and no AWS login are used.
+
+```powershell
+# Two regions, one "scan set": a folder with scan-set.json and one snapshot for each region
+cloudspartanx scan --fake --region us-east-1 --region eu-west-1 --out myscan
+# Every region of the account. A region that is switched off is listed as "off".
+cloudspartanx scan --fake --all-regions --out myscan
+
+# The other commands take the whole set
+cloudspartanx findings --scan-set myscan
+cloudspartanx ask "how old is the last scan" --scan-set myscan
+cloudspartanx impact --scan-set myscan --resource <ID, name or key>
+cloudspartanx guard check --scan-set myscan --policy policy.yaml
+cloudspartanx snapshot diff --old myscan --new another-scan
+cloudspartanx guardian --scan-set myscan
+cloudspartanx upload --project <project-id> --scan-set myscan
+```
+
+If any account or region could not be read, every total says `at least`, and the command says
+which part is missing. A part that was not read is never counted as clean.
+
+Snapshots keep the tags `Owner`, `Environment`, `Project` and `ExpiresOn`. Use `--tags` to keep
+another list. An account number is always hidden, and only the last 4 digits are shown.
+
+### More than one account
+
+1. `cloudspartanx connect new-id` prints a random external ID. Keep it in an environment
+   variable, not in a file.
+2. `cloudspartanx connect template --trusted-account <12 digits> --out role.json` writes a
+   CloudFormation template for a role that can only read. A person creates the role in AWS.
+3. Write `connections.toml`:
+
+```toml
+[[connections]]
+name = "prod"
+role_arn = "arn:aws:iam::111111111111:role/CloudSpartanXReadOnly"
+external_id_env = "CSX_EXTERNAL_ID"
+regions = ["us-east-1", "eu-west-1"]
+```
+
+4. `cloudspartanx connect check` tries every read that a scan uses.
+5. `cloudspartanx scan --connections connections.toml --out myscan` scans all of them.
+
+`ready` means that the reads worked. A note such as `2 reads were not tested` means that there
+was no resource to try them on.
+
 ## Guard rules in plain English
 
 ```powershell
