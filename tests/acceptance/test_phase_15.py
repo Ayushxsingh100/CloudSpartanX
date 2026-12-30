@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import zipfile
+from datetime import UTC, datetime
 from typing import Any
 
 import boto3
@@ -759,3 +760,81 @@ def test_15_13_other_commands_take_a_scan_set(csx, tmp_path, monkeypatch) -> Non
     assert code == 0 and json.loads(said)["total"].startswith("at least "), said
     code, said = csx("guardian", "--scan-set", full)
     assert not json.loads(said)["total"].startswith("at least "), said
+
+
+def test_15_14_impact_names_the_new_users(csx, tmp_path) -> None:
+    out = tmp_path / "set"
+    with mock_aws():
+        net = world.network(_A)
+        iam = world.client("iam")
+        role_arn = world.role("app-role")
+        iam.create_instance_profile(InstanceProfileName="web-profile")
+        iam.add_role_to_instance_profile(InstanceProfileName="web-profile", RoleName="app-role")
+        box = world.server(_A, net["a"], net["sg"], IamInstanceProfile={"Name": "web-profile"})
+        made = world.load_balancer(_A, net, target=box)
+        world.containers(_A, net, task_role=role_arn)
+        world.server_group(_A, net)
+        member = world.client("autoscaling", _A).describe_auto_scaling_groups()[
+            "AutoScalingGroups"
+        ][0]["Instances"][0]["InstanceId"]
+        assert made["balancer"]
+        csx("scan", "--fake", "--region", _A, "--out", out)
+
+        def ask(resource: str) -> str:
+            code, said = csx("impact", "--scan-set", out, "--resource", resource)
+            assert code == 0, said
+            return said
+
+        group = ask(net["sg"])
+        second_subnet = ask(net["b"])
+        of_box = ask(box)
+        of_member = ask(member)
+        of_role = ask("app-role")
+
+    assert "elbv2 load balancer front" in group
+    assert "ecs service api" in group
+    assert "autoscaling group workers" in second_subnet
+    assert "elbv2 load balancer front" in second_subnet
+    assert "elbv2 load balancer front" in of_box
+    assert "autoscaling group workers" in of_member
+    assert "iam instance profile web-profile" in of_role
+    assert "ecs service api" in of_role
+    assert "load balancers" not in group
+
+    # A snapshot from before tonight never read these services.
+    old = tmp_path / "old.json"
+    account = "0" * 64
+    key = f"aws:{account}:{_A}:ec2:security_group:sg-0aaaaaaaaaaaaaaaa"
+    reads = ["ec2:security_groups", "ec2:security_group_rules", "ec2:instances"]
+    reads += ["rds:db_instances", "lambda:functions"]
+    old.write_text(
+        json.dumps(
+            {
+                "schema": "cloudspartanx-snapshot-1",
+                "captured_at": datetime.now(UTC).isoformat(),
+                "account_hash": account,
+                "account_last4": "9012",
+                "region": _A,
+                "coverage": dict.fromkeys(reads, "complete"),
+                "resources": [
+                    {
+                        "key": key,
+                        "service": "ec2",
+                        "resource_type": "security_group",
+                        "aws_id": "sg-0aaaaaaaaaaaaaaaa",
+                        "region": _A,
+                        "name": "",
+                        "read": "ec2:security_groups",
+                        "attributes": {"vpc_id": None},
+                    }
+                ],
+                "not_checked": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    code, said = csx("impact", "--snapshot", old, "--resource", key)
+    assert code == 0, said
+    assert "Impact: **unknown**" in said
+    assert "none found" not in said
+    assert "load balancers" in said
