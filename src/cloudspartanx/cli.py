@@ -1201,16 +1201,20 @@ def _cmd_guard(args: argparse.Namespace) -> int:
         if args.guard_command == "explain":
             return _guard_explain(args, now)
         if args.guard_command == "starter":
-            from cloudspartanx.guard_extra import STARTER_RULES
-
-            print(json.dumps(list(STARTER_RULES), indent=2))
-            return 0
+            return _guard_starter(args)
+        if args.guard_command == "check" and args.rules:
+            return _guard_check_rules(args, now)
         if args.guard_command == "score":
             from cloudspartanx.watcher import WatchStore
 
             store = WatchStore(Path(args.data))
             try:
-                scores = store.score_rules(now=now)
+                replay = None
+                if args.rules:
+                    from cloudspartanx.guard_rules import load_rules_file
+
+                    replay = load_rules_file(Path(args.rules))
+                scores = store.score_rules(now=now, rules=replay)
             finally:
                 store.close()
             print(json.dumps(scores, indent=2))
@@ -1247,6 +1251,63 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 3
+
+
+def _guard_starter(args: argparse.Namespace) -> int:
+    from cloudspartanx.guard_extra import STARTER_RULES, save_starter_rules
+
+    if args.out:
+        if not args.timezone:
+            raise ValueError("give --timezone, for the weekend rule. For example Europe/Berlin")
+        total = save_starter_rules(Path(args.out), args.timezone)
+        print(f"Saved. {args.out} now holds {total} rule(s).")
+        return 0
+    for number, rule in enumerate(STARTER_RULES, 1):
+        print(f"Rule {number}: {rule['title']}")
+    print(
+        "None of them is on. Save them with: cloudspartanx guard starter --out rules.json "
+        "--timezone Europe/Berlin"
+    )
+    return 0
+
+
+def _guard_check_rules(args: argparse.Namespace, now: Any) -> int:
+    """Every rule of a rules file on one snapshot or on a scan set."""
+    from cloudspartanx.guard_inputs import check_policy_on_snapshot
+    from cloudspartanx.guard_rules import load_rules_file
+    from cloudspartanx.set_views import ScanSet, check_rule, format_rule_result
+    from cloudspartanx.snapshot import load_snapshot
+
+    statuses = []
+    for rule in load_rules_file(Path(args.rules)):
+        name = rule["policy"]["name"]
+        if args.scan_set:
+            result = check_rule(rule["policy"], ScanSet(Path(args.scan_set)), now=now)
+            statuses.append(result["status"])
+            print(format_rule_result(name, result))
+            continue
+        snapshot = load_snapshot(Path(args.snapshot))
+        result = check_policy_on_snapshot(rule["policy"], snapshot, now=now)
+        statuses.append(result["status"])
+        print(
+            f"{name}: {result['status']}: {len(result['breaches'])} breaking resource(s), "
+            f"{len(result['not_checked'])} not judged"
+        )
+        ids = {r.get("key"): r.get("aws_id") for r in snapshot.get("resources") or []}
+
+        def called(item: dict[str, Any], ids: dict[Any, Any] = ids) -> str:
+            key = item.get("ResourceKey")
+            return str(ids.get(key) or key)
+
+        for found in result["breaches"]:
+            print(f"  Breaking: {called(found)}")
+        for item in result["not_checked"]:
+            print(f"  Not judged: {called(item['resource'])}: {item.get('reason', 'not read')}")
+        for item in result["notes"]:
+            print(f"  Note: {called(item['resource'])}: {item['reason']}")
+    if "breach" in statuses:
+        return 1
+    return 2 if "not_checked" in statuses else 0
 
 
 def _guard_explain(args: argparse.Namespace, now: Any) -> int:
@@ -1583,7 +1644,9 @@ def build_parser() -> argparse.ArgumentParser:
     source = p_gc.add_mutually_exclusive_group(required=True)
     source.add_argument("--snapshot", help="Path to cloudspartanx-snapshot-1 JSON")
     source.add_argument("--scan-set", help="Scan set folder or scan-set.json")
-    p_gc.add_argument("--policy", required=True, help="Path to guard policy YAML")
+    what = p_gc.add_mutually_exclusive_group(required=True)
+    what.add_argument("--rules", help="Rules file: every rule in it is checked")
+    what.add_argument("--policy", help="Path to guard policy YAML")
     p_gc.set_defaults(func=_cmd_guard)
     p_ge = guard_sub.add_parser("explain", help="Show what a rule in plain English would check")
     p_ge.add_argument("--rule", required=True, help="The rule, for example 'no database is public'")
@@ -1602,6 +1665,8 @@ def build_parser() -> argparse.ArgumentParser:
         p_gx.set_defaults(func=_cmd_guard)
 
     p_gs = guard_sub.add_parser("starter", help="Show 6 ready starter rules (all off by default)")
+    p_gs.add_argument("--out", help="Save the six rules into this rules file")
+    p_gs.add_argument("--timezone", help="Time zone of the weekend rule, for --out")
     p_gs.set_defaults(func=_cmd_guard)
     p_gsc = guard_sub.add_parser("score", help="Score rule usefulness from saved watcher history")
     p_gsc.add_argument("--data", required=True, help="Watcher data folder with watcher.db")

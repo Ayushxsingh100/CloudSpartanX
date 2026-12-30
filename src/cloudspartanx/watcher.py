@@ -565,50 +565,107 @@ class WatchStore:
             self.conn.commit()
         return sent_ok, failed
 
-    def score_rules(self, *, now: datetime) -> list[dict[str, Any]]:
-        """Score rule usefulness from transition history (needs >= 14 days)."""
-        rows = self.conn.execute(
-            "SELECT rule_id, resource_key, old_state, new_state, at "
-            "FROM transitions ORDER BY at ASC"
-        ).fetchall()
-        if not rows:
-            return []
-        earliest = _parse_iso(str(rows[0]["at"]))
-        now_utc = now.astimezone(UTC)
-        days = max(0.0, (now_utc - (earliest or now_utc)).total_seconds() / 86400.0)
-        too_early = days < 14.0
+    def note_rules(self, names: Sequence[str]) -> None:
+        """Remember which rules are watched, so that a quiet rule has a score too."""
+        known = set(json.loads(self._get_meta("rules", "[]")))
+        self._set_meta("rules", json.dumps(sorted(known | set(names))))
+        self.conn.commit()
 
-        by_rule: dict[str, list[sqlite3.Row]] = {}
-        for r in rows:
-            by_rule.setdefault(str(r["rule_id"]), []).append(r)
+    def _replay(self, rules: list[dict[str, Any]]) -> list[dict[str, str]]:
+        """When each rule would have started to alert, in the saved snapshots."""
+        from cloudspartanx.guard_rules import run_rule
+
+        rows = self.conn.execute(
+            "SELECT snapshot_json FROM snapshots ORDER BY captured_at ASC, id ASC"
+        ).fetchall()
+        open_now: dict[tuple[str, str, str], set[str]] = {}
+        events: list[dict[str, str]] = []
+        for row in rows:
+            snap = json.loads(str(row["snapshot_json"]))
+            taken = _parse_iso(str(snap.get("captured_at")))
+            if taken is None:
+                continue
+            part = (str(snap.get("account_hash")), str(snap.get("region")))
+            for rule in rules:
+                name = str(rule["policy"]["name"])
+                short, breaches, unjudged = run_rule(rule["policy"], snap, now=taken)
+                before = open_now.get((name, *part), set())
+                found = {str(b.get("ResourceKey")) for b in breaches}
+                events += [
+                    {"rule_id": name, "resource_key": key, "new_state": "alert", "at": str(taken)}
+                    for key in sorted(found - before)
+                ]
+                complete = short["snapshot_state"] == "fresh"
+                kept = before - found if not complete else before & set(unjudged)
+                events += [
+                    {
+                        "rule_id": name,
+                        "resource_key": key,
+                        "new_state": "resolved",
+                        "at": str(taken),
+                    }
+                    for key in sorted(before - found - kept)
+                ]
+                open_now[name, *part] = found | kept
+        return events
+
+    def score_rules(
+        self, *, now: datetime, rules: list[dict[str, Any]] | None = None
+    ) -> list[dict[str, Any]]:
+        """How useful each rule is, from the saved snapshots (needs 14 days of them).
+
+        With ``rules`` it says what those rules would have done in the saved snapshots.
+        """
+        if rules is None:
+            events = [
+                dict(row)
+                for row in self.conn.execute(
+                    "SELECT rule_id, resource_key, new_state, at FROM transitions "
+                    "ORDER BY at ASC, id ASC"
+                )
+            ]
+            names = set(json.loads(self._get_meta("rules", "[]")))
+        else:
+            events = self._replay(rules)
+            names = {str(r["policy"]["name"]) for r in rules}
+        names |= {str(e["rule_id"]) for e in events}
+        first = self.conn.execute("SELECT MIN(captured_at) AS at FROM snapshots").fetchone()["at"]
+        start = _parse_iso(str(first)) if first else None
+        if start is None and events:
+            start = _parse_iso(str(events[0]["at"]))
+        if start is None:
+            return []
+        now_utc = now.astimezone(UTC)
+        days = max(0.0, (now_utc - start).total_seconds() / 86400.0)
 
         out: list[dict[str, Any]] = []
-        for rule_id, events in sorted(by_rule.items()):
-            alerts = [e for e in events if e["new_state"] == "alert"]
+        for rule_id in sorted(names):
+            mine = [e for e in events if e["rule_id"] == rule_id]
+            alerts = [(i, e) for i, e in enumerate(mine) if e["new_state"] == "alert"]
             resolved_fast = 0
-            for idx, ev in enumerate(alerts):
+            for idx, ev in alerts:
                 t_alert = _parse_iso(str(ev["at"]))
-                if t_alert is None:
-                    continue
-                for later in events[idx + 1 :]:
-                    if (
-                        later["resource_key"] == ev["resource_key"]
-                        and later["new_state"] == "resolved"
-                    ):
-                        t_res = _parse_iso(str(later["at"]))
-                        if t_res and t_res - t_alert <= timedelta(hours=24):
-                            resolved_fast += 1
-                        break
-            avg_per_day = len(alerts) / max(days, 1.0)
-            hint = "too early" if too_early else ("likely too noisy" if avg_per_day > 1.0 else "ok")
+                later = next(
+                    (
+                        e
+                        for e in mine[idx + 1 :]
+                        if e["resource_key"] == ev["resource_key"] and e["new_state"] == "resolved"
+                    ),
+                    None,
+                )
+                t_res = _parse_iso(str(later["at"])) if later else None
+                if t_alert and t_res and t_res - t_alert <= timedelta(hours=24):
+                    resolved_fast += 1
+            per_day = len(alerts) / max(days, 1.0)
+            noisy = "likely too noisy" if per_day > 1.0 else "ok"
             out.append(
                 {
                     "rule_id": rule_id,
                     "history_days": round(days, 2),
                     "fired": len(alerts),
                     "resolved_within_24h": resolved_fast,
-                    "avg_alerts_per_day": round(avg_per_day, 2),
-                    "hint": hint,
+                    "avg_alerts_per_day": round(per_day, 2),
+                    "hint": "too early" if days < 14.0 else noisy,
                 }
             )
         return out

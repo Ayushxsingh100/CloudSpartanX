@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import subprocess
 import sys
@@ -481,3 +482,81 @@ def test_18_10_tries_are_few_and_far_apart(csx, tmp_path, monkeypatch) -> None:
     ids = [head["X-Csx-Event-Id"] for _, head, _ in web.got]
     assert len(ids) == 7
     assert ids[-1] == ids[-2] and len(set(ids[:5])) == 1
+
+
+def _check(csx, snapshot: Path, rules: Path) -> str:
+    code, said = csx("guard", "check", "--snapshot", snapshot, "--rules", rules)
+    assert code in (0, 1, 2), said
+    return said
+
+
+def _scan(csx, folder: Path, *extra: str) -> Path:
+    code, said = csx("scan", "--fake", "--region", "us-east-1", "--out", folder, *extra)
+    assert code == 0, said
+    return next(folder.rglob("*us-east-1*.json"))
+
+
+def _tagged(net: dict[str, str], name: str, region: str = "us-east-1", **tags: str) -> str:
+    pairs = [{"Key": "Name", "Value": name}]
+    pairs += [{"Key": k, "Value": v} for k, v in tags.items()]
+    spec = [{"ResourceType": "instance", "Tags": pairs}]
+    return world.server(region, net["a"], net["sg"], TagSpecifications=spec)
+
+
+def test_18_12_new_rule_types(csx, tmp_path, monkeypatch) -> None:
+    time = _Clock(monkeypatch)
+    ask_code, asked = csx("guard", "explain", "--rule", "flag servers running at night")
+
+    night = _rules(csx, tmp_path, "flag servers running at night in Europe/Berlin")
+    weekend = tmp_path / "weekend"
+    tags = tmp_path / "tags"
+    expiry = tmp_path / "expiry"
+    region = tmp_path / "region"
+    for folder in (weekend, tags, expiry, region):
+        folder.mkdir()
+    weekend = _rules(csx, weekend, "flag servers running on weekends in Europe/Berlin")
+    tags = _rules(csx, tags, "flag servers without an Owner tag")
+    expiry = _rules(csx, expiry, "flag servers whose ExpiresOn date has passed")
+    region = _rules(csx, region, "flag servers outside eu-west-1")
+
+    with mock_aws():
+        net = world.network("us-east-1")
+        nobody = _tagged(net, "a", ExpiresOn="2020-01-01")
+        owned = _tagged(net, "b", Owner="team", ExpiresOn="someday")
+        lasting = _tagged(net, "c", Owner="team")
+
+        def at(rules: Path, moment: datetime) -> str:
+            """A scan at this moment, checked at once."""
+            time.now = moment
+            return _check(csx, _scan(csx, tmp_path / moment.strftime("%d%H")), rules)
+
+        # Berlin leaves summer time on 25 October 2026: the same UTC time changes its meaning.
+        summer = at(night, datetime(2026, 10, 24, 4, 30, tzinfo=UTC))
+        winter = at(night, datetime(2026, 10, 25, 4, 30, tzinfo=UTC))
+        saturday = at(weekend, datetime(2026, 10, 16, 22, 30, tzinfo=UTC))
+        friday = at(weekend, datetime(2026, 10, 9, 21, 30, tzinfo=UTC))
+        time.now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+        day = _scan(csx, tmp_path / "day")
+        unread = _scan(csx, tmp_path / "unread", "--tags", "Owner")
+
+        missing = _check(csx, day, tags)
+        expired = _check(csx, day, expiry)
+        not_read = _check(csx, unread, expiry)
+        away = _check(csx, day, region)
+        time.now = datetime(2026, 12, 2, 23, 0, tzinfo=UTC)
+        watched = csx("watch", "--once", "--fake", "--rules", night, "--data", tmp_path / "d")[1]
+
+    assert ask_code == 2 and "time zone" in asked
+    assert ": clean: 0 breaking" in summer
+    assert ": breach: 3 breaking" in winter
+    assert ": breach: 3 breaking" in saturday
+    assert ": clean: 0 breaking" in friday
+    assert ": breach: 1 breaking" in missing and nobody in missing and owned not in missing
+    assert ": breach: 1 breaking" in expired
+    assert f"Breaking: {nobody}" in expired
+    assert f"Not judged: {owned}: the date in the tag cannot be read" in expired
+    assert f"Note: {lasting}: no ExpiresOn tag" in expired
+    assert ": not_checked: 0 breaking" in not_read
+    assert f"Not judged: {nobody}: tags were not read" in not_read
+    assert ": breach: 3 breaking" in away
+    assert len(_messages(watched)) == 3

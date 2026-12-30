@@ -213,6 +213,7 @@ def run_round(
         with tempfile.TemporaryDirectory(prefix="csx-watch-") as folder:
             index_path = scan(Path(folder))
             now = clock.utc_now()
+            store.note_rules([rule.rule_id for rule in rules or []])
             if rules is None:
                 parts = finding_parts(index_path, now, store)
             else:

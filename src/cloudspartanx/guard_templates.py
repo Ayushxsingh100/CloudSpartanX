@@ -75,7 +75,23 @@ TEMPLATE_PARAMS: Final[dict[str, tuple[str, ...]]] = {
     "rds_min_backup_days": ("min_days",),
     "unattached_volume": (),
     "name_matches_pattern": ("pattern",),
+    "runs_at_night": ("timezone",),
+    "runs_on_weekends": ("timezone",),
+    "missing_tag": ("resource", "tag"),
+    "expired_tag": ("resource", "tag"),
+    "outside_regions": ("resource", "regions"),
     **dict.fromkeys(FLAG_TEMPLATES, ()),
+}
+
+
+# Rules that can leave out servers whose Environment tag says production.
+CAN_SKIP_PRODUCTION: Final = frozenset(
+    {"max_hours", "gpu_max_hours", "runs_at_night", "runs_on_weekends"}
+)
+_TAGGED: Final[dict[str, str]] = {
+    "aws.ec2": "servers",
+    "aws.rds": "databases",
+    "aws.ebs": "disks",
 }
 
 
@@ -172,6 +188,46 @@ def build_from_template(template_id: str, params: dict[str, Any]) -> GuardTempla
             "filters": [{field_name: bad}],
         }
         spec = {"template": tid}
+    elif tid in ("runs_at_night", "runs_on_weekends"):
+        zone = str(params["timezone"])
+        night = tid == "runs_at_night"
+        flt: dict[str, Any] = {
+            "type": "runs-at-night" if night else "runs-on-weekend",
+            "timezone": zone,
+        }
+        if night:
+            flt |= {"start": 22, "end": 6}
+        when = "at night" if night else "on weekends"
+        policy = {
+            "name": f"no-servers-{'at-night' if night else 'on-weekends'}",
+            "resource": "aws.ec2",
+            "description": f"Flag servers running {when} ({zone})",
+            "filters": [flt],
+        }
+        spec = {"template": tid, "timezone": zone}
+    elif tid in ("missing_tag", "expired_tag", "outside_regions"):
+        resource = str(params["resource"])
+        if resource not in _TAGGED:
+            raise ValueError("this rule is for servers, databases or disks")
+        kind = _TAGGED[resource]
+        if tid == "outside_regions":
+            regions = sorted({str(r) for r in params["regions"]})
+            flt = {"type": "outside-regions", "regions": regions}
+            name, value = f"{kind}-only-in-{'-'.join(regions)}", regions
+            text = f"Flag {kind} outside {', '.join(regions)}"
+            spec = {"template": tid, "resource": resource, "regions": value}
+        else:
+            tag = str(params["tag"])
+            flt = {"type": tid.replace("_", "-"), "tag": tag}
+            missing = tid == "missing_tag"
+            name = f"{kind}-{'without' if missing else 'expired'}-{tag.lower()}-tag"
+            text = (
+                f"Flag {kind} without an {tag} tag"
+                if missing
+                else f"Flag {kind} whose {tag} date has passed"
+            )
+            spec = {"template": tid, "resource": resource, "tag": tag}
+        policy = {"name": name, "resource": resource, "description": text, "filters": [flt]}
     elif tid == "name_matches_pattern":
         pattern = str(params["pattern"])
         policy = {
@@ -185,6 +241,14 @@ def build_from_template(template_id: str, params: dict[str, Any]) -> GuardTempla
         spec = {"template": tid, "pattern": pattern}
     else:
         return GuardTemplateResult(status="refused", message=f"unknown template: {template_id}")
+
+    if params.get("non_production"):
+        if tid not in CAN_SKIP_PRODUCTION:
+            raise ValueError("this rule cannot leave out production")
+        policy["filters"] = [*policy["filters"], {"type": "not-production"}]
+        policy["name"] += "-not-production"
+        policy["description"] += ", except production"
+        spec["non_production"] = True
 
     only_ids = params.get("only_ids")
     if only_ids:

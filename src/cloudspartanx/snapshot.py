@@ -392,6 +392,7 @@ def build_snapshot(
 ) -> dict[str, Any]:
     """Build a ``cloudspartanx-snapshot-1`` dict using strictly allowlisted fields."""
     ts = (captured_at or datetime.now(UTC)).astimezone(UTC).isoformat()
+    kept = {} if tag_names == SNAPSHOT_TAGS else {"tags_kept": sorted(tag_names)}
     norm_coverage: dict[str, str] = {}
     for k, v in sorted(coverage.items()):
         norm_coverage[str(k)] = v if v in COVERAGE_STATES else "failed"
@@ -986,6 +987,7 @@ def build_snapshot(
         "coverage": norm_coverage,
         "resources": resources,
         "not_checked": sorted(set(hide_accounts(extra_nc, account_ref.account_hash))),
+        **kept,
     }
 
 
