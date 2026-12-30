@@ -30,6 +30,19 @@ DEFAULT_FRESHNESS_HOURS: Final = 24
 
 MAX_FUTURE_MINUTES: Final = 10
 
+# Attributes that were added for the money guard. Older snapshots do not have them.
+_ADDED_LATER: Final = frozenset(
+    {
+        "platform",
+        "lifecycle",
+        "db_instance_class",
+        "allocated_storage",
+        "storage_type",
+        "multi_az",
+        "status",
+    }
+)
+
 # The only resource types, reads and attributes a snapshot may hold.
 SNAPSHOT_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
     ("ec2", "vpc"): ("ec2:vpcs", frozenset({"cidr_block", "is_default"})),
@@ -53,6 +66,8 @@ SNAPSHOT_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
                 "subnet_id",
                 "security_group_ids",
                 "instance_profile",
+                "platform",
+                "lifecycle",
             }
         ),
     ),
@@ -88,6 +103,11 @@ SNAPSHOT_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
                 "deletion_protection",
                 "security_group_ids",
                 "db_subnet_group",
+                "db_instance_class",
+                "allocated_storage",
+                "storage_type",
+                "multi_az",
+                "status",
             }
         ),
     ),
@@ -506,6 +526,8 @@ def build_snapshot(
                         for sg in (inst.get("SecurityGroups") or [])
                         if sg.get("GroupId")
                     ),
+                    "platform": inst.get("PlatformDetails"),
+                    "lifecycle": inst.get("InstanceLifecycle"),
                 },
                 read_name="ec2:instances",
                 tags=inst.get("Tags", []),
@@ -573,6 +595,11 @@ def build_snapshot(
                         for sg in (db.get("VpcSecurityGroups") or [])
                         if sg.get("VpcSecurityGroupId")
                     ),
+                    "db_instance_class": db.get("DBInstanceClass"),
+                    "allocated_storage": db.get("AllocatedStorage"),
+                    "storage_type": db.get("StorageType"),
+                    "multi_az": db.get("MultiAZ"),
+                    "status": db.get("DBInstanceStatus"),
                 },
                 read_name="rds:db_instances",
                 tags=db.get("TagList", []),
@@ -1227,6 +1254,10 @@ def diff_snapshots(
         else:
             old_attrs = old_map[key].get("attributes") or {}
             new_attrs = new_map[key].get("attributes") or {}
+            # A field that older snapshots never had is not a change.
+            new_attrs = {
+                k: v for k, v in new_attrs.items() if k in old_attrs or k not in _ADDED_LATER
+            }
             old_tags, new_tags = old_map[key].get("tags"), new_map[key].get("tags")
             tags_differ = None not in (old_tags, new_tags) and old_tags != new_tags
             renamed = old_map[key].get("name") != new_map[key].get("name")

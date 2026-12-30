@@ -10,6 +10,7 @@ import re
 from typing import Any, Final
 
 import boto3
+from botocore.config import Config
 
 # Exact read-only operations used by scan_aws and account identification.
 READ_ONLY_OPERATIONS: Final[frozenset[str]] = frozenset(
@@ -182,6 +183,32 @@ def create_read_only_session(
         kwargs["region_name"] = region
     session = boto3.Session(**kwargs)
     install_read_only_guard(session)
+    return session
+
+
+_BILL_CALL: Final = "ce:GetCostAndUsage"
+
+
+def _bill_guard(model: Any, **_kwargs: Any) -> None:
+    action = f"{model.service_model.service_name}:{model.name}"
+    if action != _BILL_CALL and action not in LOGIN_OPERATIONS:
+        raise ReadOnlyViolationError(f"blocked: only {_BILL_CALL} is allowed here, not {action}")
+
+
+def create_cost_explorer_session(
+    *,
+    profile: str | None = None,
+    region: str | None = None,
+) -> boto3.Session:
+    """A session for ``money bill`` alone: one call, and no repeat, because AWS charges for it."""
+    kwargs: dict[str, Any] = {}
+    if profile:
+        kwargs["profile_name"] = profile
+    if region:
+        kwargs["region_name"] = region
+    session = boto3.Session(**kwargs)
+    session.events.register("before-call.*.*", _bill_guard)
+    session._session.set_default_client_config(Config(retries={"total_max_attempts": 1}))
     return session
 
 

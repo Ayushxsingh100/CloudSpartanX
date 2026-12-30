@@ -4,26 +4,30 @@ No AWS account is needed. The lists are large (the EC2 list has about 300 MB), s
 line by line and never stored. No price is typed in by hand. A price that is missing, or that the
 list gives twice with different values, is left out, and CloudSpartanX then shows it as unknown.
 
-Usage: python tools/prices.py [output file]
+Usage: python tools/prices.py [--region NAME]... [--keep-existing]
+
+One file per region is written: src/cloudspartanx/data/prices_<region>.json. With
+--keep-existing, values that are already in a file stay, and only missing tables are added.
 """
 
 from __future__ import annotations
 
+import argparse
 import csv
 import io
 import json
+import re
 import sys
 import urllib.request
 from collections.abc import Iterable, Iterator
 from decimal import Decimal, InvalidOperation
+from functools import partial
 from pathlib import Path
 from typing import Final
 
-REGION: Final = "us-east-1"
+REGIONS: Final = ("us-east-1", "us-west-2", "eu-west-1", "eu-central-1", "ap-south-1")
 BASE_URL: Final = "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws"
-DEFAULT_OUT: Final = (
-    Path(__file__).resolve().parents[1] / "src" / "cloudspartanx" / "data" / "prices_us_east_1.json"
-)
+DATA_DIR: Final = Path(__file__).resolve().parents[1] / "src" / "cloudspartanx" / "data"
 EC2_FAMILIES: Final = frozenset(
     "t2 t3 t3a t4g m5 m5a m6i m6a m6g m7i m7a m7g c5 c5a c6i c6a c6g c7i c7a c7g "
     "r5 r5a r6i r6a r6g r7i r7a r7g g4dn g5 g6 p3".split()
@@ -51,13 +55,27 @@ def read_offer(lines: Iterable[str]) -> tuple[str, Iterator[dict[str, str]]]:
     return date, (dict(zip(header, row, strict=False)) for row in rows)
 
 
-def ec2_price(r: dict[str, str]) -> Found | None:
-    if r["TermType"] != "OnDemand" or r["Region Code"] != REGION or r["Currency"] != "USD":
+def _wanted_row(r: dict[str, str], region: str) -> bool:
+    return r["TermType"] == "OnDemand" and r["Region Code"] == region and r["Currency"] == "USD"
+
+
+def _usage(r: dict[str, str]) -> str:
+    """The usage type without the short region name in front of it, such as ``APS3-``."""
+    # ``TS-`` is not a region: it means a trust store, which has another price.
+    return re.sub(r"^(?!TS-)[A-Z]{2,4}[0-9]?-", "", r["usageType"])
+
+
+def ec2_price(r: dict[str, str], region: str) -> Found | None:
+    if not _wanted_row(r, region):
+        return None
+    if r["Product Family"] == "NAT Gateway":
+        if _usage(r) == "NatGateway-Hours" and r["Unit"] == "Hrs":
+            return "nat_gateway", "hourly", r["PricePerUnit"]
         return None
     if r["Product Family"] == "Storage":
         volume = r["Volume API Name"]
         names = ("EBS:VolumeUsage", f"EBS:VolumeUsage.{volume}")
-        if r["Unit"] in ("GB-Mo", "GB-month") and volume and r["usageType"] in names:
+        if r["Unit"] in ("GB-Mo", "GB-month") and volume and _usage(r) in names:
             return "ebs_gb_month_usd", volume, r["PricePerUnit"]
         return None
     wanted = {
@@ -75,8 +93,8 @@ def ec2_price(r: dict[str, str]) -> Found | None:
     return "ec2_hourly_usd", kind, r["PricePerUnit"]
 
 
-def rds_price(r: dict[str, str]) -> Found | None:
-    if r["TermType"] != "OnDemand" or r["Region Code"] != REGION or r["Currency"] != "USD":
+def rds_price(r: dict[str, str], region: str) -> Found | None:
+    if not _wanted_row(r, region):
         return None
     zones = {"Single-AZ": "single", "Multi-AZ": "multi"}.get(r["Deployment Option"])
     if zones is None:
@@ -97,6 +115,28 @@ def rds_price(r: dict[str, str]) -> Found | None:
     return "rds_hourly_usd", f"{engine}|{zones}|{kind}", r["PricePerUnit"]
 
 
+_BALANCERS: Final = {
+    "LoadBalancing": "classic",
+    "LoadBalancing:Application": "application",
+    "LoadBalancing:Network": "network",
+}
+
+
+def elb_price(r: dict[str, str], region: str) -> Found | None:
+    kind = _BALANCERS.get(r["operation"]) if _wanted_row(r, region) else None
+    if kind is None or r["Unit"] != "Hrs" or _usage(r) != "LoadBalancerUsage":
+        return None
+    return "load_balancer_hourly_usd", kind, r["PricePerUnit"]
+
+
+def address_price(r: dict[str, str], region: str) -> Found | None:
+    if not _wanted_row(r, region) or r["Unit"] != "Hrs":
+        return None
+    if _usage(r) != "PublicIPv4:InUseAddress":
+        return None
+    return "public_ip", "hourly", r["PricePerUnit"]
+
+
 def collect(found: Iterable[Found | None]) -> dict[str, dict[str, str]]:
     """Sort prices into tables. Two different prices for one thing mean that none is used."""
     seen: dict[tuple[str, str], set[Decimal]] = {}
@@ -115,29 +155,63 @@ def collect(found: Iterable[Found | None]) -> dict[str, dict[str, str]]:
     return out
 
 
+OFFERS: Final = (
+    ("AmazonEC2", "price_date", ec2_price),
+    ("AmazonRDS", "rds_price_date", rds_price),
+    ("AWSELB", "load_balancer_price_date", elb_price),
+    ("AmazonVPC", "address_price_date", address_price),
+)
+_NEEDED: Final = (
+    "ec2_hourly_usd",
+    "ebs_gb_month_usd",
+    "rds_hourly_usd",
+    "rds_gb_month_usd",
+    "nat_gateway_hourly_usd",
+    "load_balancer_hourly_usd",
+    "public_ip_hourly_usd",
+)
+
+
+def region_prices(region: str) -> dict[str, object]:
+    """Every price of one region, read from the public lists."""
+    doc: dict[str, object] = {
+        "schema": "cloudspartanx-prices-1",
+        "region": region,
+        "source": f"{BASE_URL}/<service>/current/{region}/index.csv",
+    }
+    for offer, date_key, pick in OFFERS:
+        url = f"{BASE_URL}/{offer}/current/{region}/index.csv"
+        with urllib.request.urlopen(url, timeout=120) as resp:  # noqa: S310
+            date, rows = read_offer(io.TextIOWrapper(resp, encoding="utf-8", newline=""))
+            doc[date_key] = date[:10]
+            tables = collect(map(partial(pick, region=region), rows))
+        for name in ("nat_gateway", "public_ip"):
+            if name in tables:
+                doc[f"{name}_hourly_usd"] = tables.pop(name)["hourly"]
+        doc.update(tables)
+    missing = [table for table in _NEEDED if not doc.get(table)]
+    if missing:
+        raise ValueError(f"the price lists of {region} have no {', '.join(missing)}")
+    return doc
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = argv if argv is not None else sys.argv[1:]
-    out_path = Path(args[0]) if args else DEFAULT_OUT
-    doc: dict[str, object] = {"schema": "cloudspartanx-prices-1", "region": REGION}
-    try:
-        for offer, date_key, pick in (
-            ("AmazonEC2", "price_date", ec2_price),
-            ("AmazonRDS", "rds_price_date", rds_price),
-        ):
-            url = f"{BASE_URL}/{offer}/current/{REGION}/index.csv"
-            with urllib.request.urlopen(url, timeout=120) as resp:  # noqa: S310
-                date, rows = read_offer(io.TextIOWrapper(resp, encoding="utf-8", newline=""))
-                doc[date_key] = date[:10]
-                doc.update(collect(pick(r) for r in rows))
-        for table in ("ec2_hourly_usd", "ebs_gb_month_usd", "rds_hourly_usd", "rds_gb_month_usd"):
-            if not doc.get(table):
-                raise ValueError(f"the price list has no {table}")
-    except Exception as exc:
-        print(f"Error: prices not updated, the old file stays: {exc}", file=sys.stderr)
-        return 1
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8", newline="\n")
-    print(f"Wrote the prices of {doc['price_date']} to {out_path}")
+    parser = argparse.ArgumentParser(description="Write the price file of each region.")
+    parser.add_argument("--region", action="append", choices=REGIONS)
+    parser.add_argument("--keep-existing", action="store_true")
+    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    for region in args.region or REGIONS:
+        path = DATA_DIR / f"prices_{region.replace('-', '_')}.json"
+        try:
+            doc = region_prices(region)
+            if args.keep_existing and path.is_file():
+                doc.update(json.loads(path.read_text(encoding="utf-8")))
+        except Exception as exc:
+            print(f"Error: {region} not updated, the old file stays: {exc}", file=sys.stderr)
+            return 1
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8", newline="\n")
+        print(f"Wrote the prices of {region}, {doc['price_date']}, to {path}", flush=True)
     return 0
 
 

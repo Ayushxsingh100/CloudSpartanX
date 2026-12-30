@@ -247,6 +247,10 @@ class WatchStore:
                 complete INTEGER NOT NULL,
                 snapshot_json TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS forecasts (
+                month TEXT PRIMARY KEY,
+                result_json TEXT NOT NULL
+            );
             """)
         # Folders of an older watcher get the new columns.
         for table, column in (
@@ -254,6 +258,7 @@ class WatchStore:
             ("states", "resource_type TEXT NOT NULL DEFAULT ''"),
             ("states", "resource_name TEXT NOT NULL DEFAULT ''"),
             ("outbox", "next_try_at TEXT"),
+            ("snapshots", "cost_json TEXT NOT NULL DEFAULT ''"),
         ):
             have = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
             if column.split()[0] not in have:
@@ -295,12 +300,15 @@ class WatchStore:
         now: datetime,
         retention_days: int = DEFAULT_RETENTION_DAYS,
     ) -> None:
+        from cloudspartanx.money import cost_record
+
         cov = snapshot.get("coverage") or {}
         complete = 1 if cov and all(v == "complete" for v in cov.values()) else 0
         self.conn.execute(
             """
-            INSERT INTO snapshots(captured_at, account_hash, region, complete, snapshot_json)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO snapshots
+            (captured_at, account_hash, region, complete, snapshot_json, cost_json)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
             (
                 str(snapshot.get("captured_at") or now.astimezone(UTC).isoformat()),
@@ -308,11 +316,58 @@ class WatchStore:
                 str(snapshot.get("region") or ""),
                 complete,
                 json.dumps(snapshot, sort_keys=True),
+                json.dumps(cost_record(snapshot), sort_keys=True),
             ),
         )
         cutoff = (now.astimezone(UTC) - timedelta(days=retention_days)).isoformat()
         self.conn.execute("DELETE FROM snapshots WHERE captured_at < ?", (cutoff,))
         self.conn.commit()
+
+    def money_rows(self) -> list[tuple[str, str, str, str, str]]:
+        rows = self.conn.execute(
+            "SELECT captured_at, account_hash, region, snapshot_json, cost_json "
+            "FROM snapshots ORDER BY captured_at ASC, id ASC"
+        ).fetchall()
+        return [tuple(row) for row in rows]
+
+    def save_forecast(self, month: str, result: dict[str, Any]) -> None:
+        """The newest forecast of a month replaces the one before."""
+        self.conn.execute(
+            "INSERT OR REPLACE INTO forecasts(month, result_json) VALUES (?, ?)",
+            (month, json.dumps(result, sort_keys=True)),
+        )
+        self.conn.commit()
+
+    def forecast_of(self, month: str) -> dict[str, Any] | None:
+        row = self.conn.execute(
+            "SELECT result_json FROM forecasts WHERE month = ?", (month,)
+        ).fetchone()
+        return json.loads(str(row["result_json"])) if row else None
+
+    def once(
+        self,
+        key: str,
+        period: str,
+        subject: str,
+        body: str,
+        *,
+        now: datetime,
+        channels: Sequence[NotifierChannel],
+    ) -> int:
+        """Queue one message, and no second one for the same ``key`` in the same ``period``."""
+        if self._get_meta(f"said:{key}") == period:
+            return 0
+        stamp = now.astimezone(UTC).isoformat()
+        message = AlertMessage(
+            message_id=make_message_id("money", key, "said", period),
+            subject=subject,
+            body=body,
+            channel_payload={"event": key, "period": period, "timestamp": stamp},
+        )
+        self._enqueue(message, channels, stamp)
+        self._set_meta(f"said:{key}", period)
+        self.conn.commit()
+        return 1
 
     def _get_meta(self, key: str, default: str = "") -> str:
         row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()

@@ -7,6 +7,7 @@ Missing prices are always reported as unknown (never ``0``), with totals marked 
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -15,10 +16,51 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any, Final
 
+from cloudspartanx.connections import REGION_RE
 from cloudspartanx.cost import HOURS_PER_MONTH
 
 DATA_DIR: Final = Path(__file__).with_name("data")
-ESTIMATE_NOTE: Final = "Estimate from AWS list prices only; excludes traffic, taxes, and discounts."
+ESTIMATE_NOTE: Final = (
+    "Estimate from AWS list prices only; it is without traffic, taxes, and discounts. "
+    "Servers are priced as Linux; public addresses that AWS gives by itself are not counted."
+)
+# The reads that a money total needs.
+COST_READS: Final = (
+    "ec2:instances",
+    "ec2:volumes",
+    "rds:db_instances",
+    "ec2:nat_gateways",
+    "ec2:addresses",
+    "elbv2:load_balancers",
+    "elb:load_balancers",
+)
+KINDS: Final = {
+    ("ec2", "instance"): "servers",
+    ("ec2", "volume"): "disks",
+    ("rds", "db_instance"): "databases",
+    ("ec2", "nat_gateway"): "nat_gateways",
+    ("elbv2", "load_balancer"): "load_balancers",
+    ("elb", "classic_load_balancer"): "load_balancers",
+    ("ec2", "eip"): "addresses",
+}
+_RDS_UP: Final = frozenset(
+    {
+        "available",
+        "backing-up",
+        "configuring-enhanced-monitoring",
+        "creating",
+        "maintenance",
+        "modifying",
+        "rebooting",
+        "renaming",
+        "resetting-master-credentials",
+        "starting",
+        "stopping",
+        "storage-full",
+        "storage-optimization",
+        "upgrading",
+    }
+)
 _Q2: Final = Decimal("0.01")
 _Q4: Final = Decimal("0.0001")
 _SAFE_EC2_ID_RE: Final = re.compile(r"^i-[0-9a-f]{8,17}$")
@@ -34,12 +76,17 @@ def _q2(val: Decimal) -> Decimal:
     return val.quantize(_Q2, rounding=ROUND_HALF_UP)
 
 
-def load_region_prices(region: str, *, data_dir: Path = DATA_DIR) -> dict[str, Any] | None:
+def price_dir() -> Path:
+    """Where the price files are. ``CSX_PRICE_DIR`` names another folder."""
+    return Path(os.environ.get("CSX_PRICE_DIR", "") or DATA_DIR)
+
+
+def load_region_prices(region: str, *, data_dir: Path | None = None) -> dict[str, Any] | None:
     """Load dated price JSON for ``region``. Never falls back to another region."""
     slug = str(region or "").strip().lower().replace("-", "_")
     if not slug or not re.fullmatch(r"[a-z0-9_]+", slug):
         return None
-    path = data_dir / f"prices_{slug}.json"
+    path = (data_dir or price_dir()) / f"prices_{slug}.json"
     if not path.is_file():
         return None
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -62,39 +109,165 @@ def convert_currency(
     }
 
 
-def _hourly_rate(rec: Mapping[str, Any], price_data: Mapping[str, Any] | None) -> Decimal | None:
-    if price_data is None:
+@dataclass(frozen=True)
+class Line:
+    """One thing that costs money by the hour."""
+
+    key: str
+    name: str
+    kind: str  # servers, disks, databases, database_storage, nat_gateways, ...
+    size: str  # "table|name|amount" in the price file, so that a price can be looked up again
+    hourly: Decimal | None  # None: unknown, never 0
+    why: str = ""  # why the price is unknown
+
+
+def table_price(prices: Mapping[str, Any] | None, size: str) -> Decimal | None:
+    """The hourly price of ``table|name|amount`` in a price file, or None."""
+    if prices is None or not size:
         return None
-    svc = str(rec.get("service") or "")
-    rtype = str(rec.get("resource_type") or "")
-    attrs = rec.get("attributes") if isinstance(rec.get("attributes"), Mapping) else {}
-    if svc == "ec2" and rtype == "instance":
-        if str(attrs.get("state") or "") == "stopped":
-            return Decimal("0")
+    table, name, amount = size.split("#")
+    raw: Any = prices.get(table)
+    if name:
+        raw = raw.get(name) if isinstance(raw, Mapping) else None
+    if raw is None or isinstance(raw, Mapping):
+        return None
+    value = _d(raw) * _d(amount)
+    return value / HOURS_PER_MONTH if "_gb_month_" in table else value
+
+
+def _amount(value: Any) -> str | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return None
+    return str(value)
+
+
+def resource_lines(rec: Mapping[str, Any], prices: Mapping[str, Any] | None) -> list[Line]:
+    """What one resource of a snapshot costs. Empty: not a resource that is counted here."""
+    service, rtype = str(rec.get("service") or ""), str(rec.get("resource_type") or "")
+    kind = KINDS.get((service, rtype))
+    if kind is None:
+        return []
+    key = str(rec.get("key") or rec.get("aws_id") or "")
+    name = str(rec.get("name") or rec.get("aws_id") or key)
+    attrs: Mapping[str, Any] = rec.get("attributes") or {}
+
+    def free() -> Line:
+        return Line(key, name, kind, "", Decimal(0))
+
+    def unknown(why: str, *, of: str = kind, ident: str = key) -> Line:
+        return Line(ident, name, of, "", None, why)
+
+    def priced(table: str, entry: str, amount: str, *, of: str = kind, ident: str = key) -> Line:
+        size = f"{table}#{entry}#{amount}"
+        hourly = table_price(prices, size)
+        if hourly is None:
+            why = "no price file for the region" if prices is None else f"no price for {entry}"
+            return Line(ident, name, of, size, None, why)
+        return Line(ident, name, of, size, hourly)
+
+    state = str(attrs.get("state") or "")
+    if kind == "servers":
+        if state in ("stopped", "stopping", "terminated", "shutting-down"):
+            return [free()]
+        if state not in ("running", "pending"):
+            return [unknown(f"its state is not known ({state or 'not read'})")]
+        if str(attrs.get("platform") or "Linux/UNIX") != "Linux/UNIX":
+            return [unknown("it is not a Linux server")]
+        if attrs.get("lifecycle"):
+            return [unknown(f"it is a {attrs['lifecycle']} server")]
         itype = str(attrs.get("instance_type") or "")
-        raw = (price_data.get("ec2_hourly_usd") or {}).get(itype)
-        return _d(raw) if raw is not None else None
-    if svc == "ec2" and rtype == "volume":
-        size = attrs.get("size")
-        vtype = str(attrs.get("volume_type") or "gp3")
-        raw = (price_data.get("ebs_gb_month_usd") or {}).get(vtype)
-        if raw is None or isinstance(size, bool) or size is None:
-            return None
-        return (_d(raw) * _d(size)) / HOURS_PER_MONTH
-    if svc == "rds" and rtype == "db_instance":
-        dclass = str(attrs.get("db_instance_class") or attrs.get("engine") or "")
-        raw = (price_data.get("rds_hourly_usd") or {}).get(dclass)
-        return _d(raw) if raw is not None else None
-    if svc == "ec2" and rtype == "nat_gateway":
-        raw = price_data.get("nat_gateway_hourly_usd")
-        return _d(raw) if raw is not None else None
-    if svc in ("elbv2", "elb"):
-        raw = price_data.get("load_balancer_hourly_usd")
-        return _d(raw) if raw is not None else None
-    if svc == "ec2" and rtype == "eip":
-        raw = price_data.get("public_ip_hourly_usd")
-        return _d(raw) if raw is not None else None
-    return None
+        if not itype:
+            return [unknown("its type is not known")]
+        return [priced("ec2_hourly_usd", itype, "1")]
+    if kind == "disks":
+        if state in ("deleting", "deleted"):
+            return [free()]
+        vtype, size = str(attrs.get("volume_type") or ""), _amount(attrs.get("size"))
+        if not vtype or size is None:
+            return [unknown("its type or size is not known")]
+        lines = [priced("ebs_gb_month_usd", vtype, size)]
+        if vtype.startswith("io"):
+            lines.append(unknown("the price of its provisioned speed", ident=f"{key}#speed"))
+        return lines
+    if kind == "databases":
+        engine, size = str(attrs.get("engine") or ""), _amount(attrs.get("allocated_storage"))
+        dclass = str(attrs.get("db_instance_class") or "")
+        storage, multi = str(attrs.get("storage_type") or ""), attrs.get("multi_az")
+        status = str(attrs.get("status") or "")
+        zones = {True: "multi", False: "single"}.get(multi) if isinstance(multi, bool) else None
+        store_key = f"{key}#storage"
+        if status == "stopped":
+            lines = [free()]
+        elif status not in _RDS_UP:
+            lines = [unknown(f"its state is not known ({status or 'not read'})")]
+        elif not (engine and dclass and zones):
+            lines = [unknown("its engine, class or Multi-AZ setting is not known")]
+        else:
+            lines = [priced("rds_hourly_usd", f"{engine}|{zones}|{dclass}", "1")]
+        if not (size and storage and zones) or engine.startswith("aurora"):
+            why = "the size or type of its storage is not known"
+            lines.append(unknown(why, of="database_storage", ident=store_key))
+        else:
+            entry = f"{storage}|{zones}"
+            lines.append(
+                priced("rds_gb_month_usd", entry, size, of="database_storage", ident=store_key)
+            )
+        return lines
+    if kind == "nat_gateways":
+        if state in ("deleting", "deleted", "failed"):
+            return [free()]
+        if state not in ("available", "pending"):
+            return [unknown("its state is not known")]
+        return [priced("nat_gateway_hourly_usd", "", "1")]
+    if kind == "load_balancers":
+        flavour = "classic" if service == "elb" else str(attrs.get("type") or "")
+        if flavour not in ("classic", "application", "network"):
+            return [unknown(f"no price for a {flavour or 'unknown'} load balancer")]
+        return [priced("load_balancer_hourly_usd", flavour, "1")]
+    return [priced("public_ip_hourly_usd", "", "1")]
+
+
+def price_date(prices: Mapping[str, Any] | None) -> str:
+    if not prices:
+        return "unknown"
+    return str(prices.get("price_date") or prices.get("fetched_at") or "unknown")
+
+
+def unread_reads(snapshot: Mapping[str, Any]) -> list[str]:
+    """The reads a total needs that did not work. A snapshot made by hand names none."""
+    if "coverage" not in snapshot:
+        return []
+    coverage = snapshot.get("coverage") or {}
+    return [name for name in COST_READS if coverage.get(name) != "complete"]
+
+
+def cost_record(snapshot: Mapping[str, Any]) -> dict[str, Any]:
+    """What a snapshot cost by the hour, with the prices of today. ``watch`` keeps this."""
+    prices = load_region_prices(str(snapshot.get("region") or ""))
+    lines: dict[str, Any] = {}
+    for rec in snapshot.get("resources") or []:
+        for line in resource_lines(rec, prices):
+            lines[line.key] = [
+                line.name,
+                line.kind,
+                line.size,
+                None if line.hourly is None else str(line.hourly),
+                line.why,
+            ]
+    return {
+        "region": str(snapshot.get("region") or ""),
+        "price_date": price_date(prices),
+        "unread": unread_reads(snapshot),
+        "lines": lines,
+    }
+
+
+def _amounts(hourly: Decimal) -> dict[str, str]:
+    return {
+        "hourly_usd": str(hourly.quantize(_Q4, rounding=ROUND_HALF_UP)),
+        "daily_usd": str(_q2(hourly * _HOURS_PER_DAY)),
+        "monthly_usd": str(_q2(hourly * HOURS_PER_MONTH)),
+    }
 
 
 def cost_today(
@@ -106,61 +279,87 @@ def cost_today(
     region = str(snapshot.get("region") or "us-east-1")
     prices = price_data if price_data is not None else load_region_prices(region)
     items: list[dict[str, Any]] = []
-    unknown: list[str] = []
+    unknown: list[dict[str, str]] = []
+    by_kind: dict[str, Decimal] = {}
     total_hourly = Decimal("0")
 
     for rec in snapshot.get("resources") or []:
         if not isinstance(rec, Mapping):
             continue
-        svc = str(rec.get("service") or "")
-        rtype = str(rec.get("resource_type") or "")
-        if (svc, rtype) not in {
-            ("ec2", "instance"),
-            ("ec2", "volume"),
-            ("rds", "db_instance"),
-            ("ec2", "nat_gateway"),
-            ("elbv2", "load_balancer"),
-            ("elb", "classic_load_balancer"),
-            ("ec2", "eip"),
-        }:
+        lines = resource_lines(rec, prices)
+        if not lines:
             continue
-        key = str(rec.get("key") or rec.get("aws_id") or "")
-        hourly = _hourly_rate(rec, prices)
-        if hourly is None:
-            unknown.append(key)
+        for line in lines:
+            if line.hourly is None:
+                unknown.append({"key": line.key, "name": line.name, "why": line.why})
+            else:
+                by_kind[line.kind] = by_kind.get(line.kind, Decimal(0)) + line.hourly
+        known = [line.hourly for line in lines if line.hourly is not None]
+        if not known:
             continue
+        hourly = sum(known, Decimal(0))
         total_hourly += hourly
         items.append(
             {
-                "key": key,
-                "service": svc,
-                "resource_type": rtype,
+                "key": str(rec.get("key") or rec.get("aws_id") or ""),
+                "service": str(rec.get("service") or ""),
+                "resource_type": str(rec.get("resource_type") or ""),
                 "name": str(rec.get("name") or ""),
-                "hourly_usd": str(hourly.quantize(_Q4, rounding=ROUND_HALF_UP)),
-                "daily_usd": str(_q2(hourly * _HOURS_PER_DAY)),
-                "monthly_usd": str(_q2(hourly * HOURS_PER_MONTH)),
+                **_amounts(hourly),
             }
         )
 
     items.sort(key=lambda x: (-_d(x["hourly_usd"]), x["key"]))
-    at_least = bool(unknown) or prices is None
-    total_daily = _q2(total_hourly * _HOURS_PER_DAY)
-    total_monthly = _q2(total_hourly * HOURS_PER_MONTH)
+    unread = unread_reads(snapshot)
+    at_least = bool(unknown) or bool(unread) or prices is None
+    total = _amounts(total_hourly)
     prefix = "at least " if at_least else ""
     return {
         "region": region,
-        "price_date": (
-            str(prices.get("fetched_at") or prices.get("price_date") or "unknown")
-            if prices
-            else "unknown"
-        ),
-        "hourly_usd": str(total_hourly.quantize(_Q4, rounding=ROUND_HALF_UP)),
-        "daily_usd": str(total_daily),
-        "monthly_usd": str(total_monthly),
-        "monthly_label": f"{prefix}${total_monthly}/month",
+        "price_date": price_date(prices),
+        **total,
+        "monthly_label": f"{prefix}${total['monthly_usd']}/month",
         "at_least": at_least,
-        "unknown_items": sorted(unknown),
+        "by_kind": {kind: _amounts(value) for kind, value in sorted(by_kind.items())},
+        "unknown_items": sorted({u["key"] for u in unknown}),
+        "unknown": sorted(unknown, key=lambda u: (u["name"], u["key"])),
+        "not_read": unread,
         "items": items,
+        "note": ESTIMATE_NOTE,
+    }
+
+
+def totals_of(snapshots: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """``cost_today`` of several accounts and regions together."""
+    if not snapshots:
+        raise ValueError("there is no snapshot to price")
+    parts = [cost_today(snap) for snap in snapshots]
+    hourly = Decimal(0)
+    by_kind: dict[str, Decimal] = {}
+    for snap in snapshots:
+        prices = load_region_prices(str(snap.get("region") or ""))
+        for rec in snap.get("resources") or []:
+            for line in resource_lines(rec, prices):
+                if line.hourly is not None:
+                    hourly += line.hourly
+                    by_kind[line.kind] = by_kind.get(line.kind, Decimal(0)) + line.hourly
+    at_least = any(p["at_least"] for p in parts)
+    total = _amounts(hourly)
+    return {
+        **total,
+        "monthly_label": f"{'at least ' if at_least else ''}${total['monthly_usd']}/month",
+        "at_least": at_least,
+        "by_kind": {kind: _amounts(value) for kind, value in sorted(by_kind.items())},
+        "regions": sorted({p["region"] for p in parts}),
+        "price_dates": {p["region"]: p["price_date"] for p in parts},
+        "unknown": sorted(
+            (u for p in parts for u in p["unknown"]), key=lambda u: (u["name"], u["key"])
+        ),
+        "not_read": sorted({f"{p['region']}: {r}" for p in parts for r in p["not_read"]}),
+        "items": sorted(
+            (i for p in parts for i in p["items"]),
+            key=lambda x: (-_d(x["hourly_usd"]), x["key"]),
+        ),
         "note": ESTIMATE_NOTE,
     }
 
@@ -360,6 +559,102 @@ def whatif_hours(
     return out
 
 
+def _check_first(rec: Mapping[str, Any], tags_kept: Sequence[str] | None) -> str:
+    """Why a person must look first. Empty: nothing speaks against stopping it."""
+    if str(rec.get("service") or "") == "rds":
+        return "it is a database"
+    tags = rec.get("tags", {})
+    if not isinstance(tags, Mapping):
+        return "its tags were not read"
+    if tags_kept is not None and "environment" not in {str(t).casefold() for t in tags_kept}:
+        return "the Environment tag was not kept"
+    for name, value in tags.items():
+        if str(name).strip().casefold() == "environment":
+            word = str(value).strip().casefold()
+            if "prod" in word or "prd" in word or word == "[redacted]":
+                return "its Environment tag says production"
+    return ""
+
+
+def _commands(
+    snapshot: Mapping[str, Any], price_data: Mapping[str, Any] | None
+) -> list[dict[str, Any]]:
+    today = cost_today(snapshot, price_data=price_data)
+    region = str(snapshot.get("region") or "us-east-1")
+    good_region = REGION_RE.match(region) is not None
+    recs = {
+        str(r.get("key") or r.get("aws_id") or ""): r
+        for r in (snapshot.get("resources") or [])
+        if isinstance(r, Mapping)
+    }
+    priced = {item["key"]: item for item in today["items"]}
+    # A resource without a price is listed too: it may be the most expensive one.
+    for key in sorted({u["key"].split("#")[0] for u in today["unknown"]} - set(priced)):
+        rec = recs.get(key, {})
+        priced[key] = {
+            "key": key,
+            "service": str(rec.get("service") or ""),
+            "resource_type": str(rec.get("resource_type") or ""),
+            "name": str(rec.get("name") or ""),
+            "hourly_usd": None,
+            "daily_usd": None,
+            "monthly_usd": None,
+        }
+    entries: list[dict[str, Any]] = []
+    for item in priced.values():
+        rec = recs.get(item["key"], {})
+        aws_id = str(rec.get("aws_id") or "")
+        is_server = item["service"] == "ec2" and item["resource_type"] == "instance"
+        state = str((rec.get("attributes") or {}).get("state") or "")
+        safe = is_server and good_region and _SAFE_EC2_ID_RE.fullmatch(aws_id) is not None
+        first = _check_first(rec, snapshot.get("tags_kept"))
+        cmd = None
+        if first:
+            note = "check first"
+        elif safe and state in ("running", "pending"):
+            note = "review before stopping"
+            cmd = f"aws ec2 stop-instances --region {region} --instance-ids {aws_id}"
+        else:
+            note = "no automatic command"
+        home = f"https://{region}.console.aws.amazon.com"
+        link = None
+        if good_region:
+            link = f"{home}/console/home?region={region}"
+        if safe:
+            link = f"{home}/ec2/home?region={region}#InstanceDetails:instanceId={aws_id}"
+        entries.append(
+            {
+                **item,
+                "region": region,
+                "aws_id": aws_id,
+                "console_url": link,
+                "stop_command": cmd,
+                "safety_note": note,
+                "reason": first,
+            }
+        )
+    return entries
+
+
+def _dearest_first(entry: Mapping[str, Any]) -> tuple[Decimal, str]:
+    hourly = entry["hourly_usd"]
+    return (Decimal("-Infinity") if hourly is None else -_d(hourly), str(entry["key"]))
+
+
+def emergency_list(snapshots: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The most expensive resources of all accounts and regions. Nothing is run."""
+    total = totals_of(snapshots)
+    entries = [e for snap in snapshots for e in _commands(snap, None)]
+    return {
+        "hourly_usd": total["hourly_usd"],
+        "monthly_label": total["monthly_label"],
+        "at_least": total["at_least"],
+        "not_read": total["not_read"],
+        "resources": sorted(entries, key=_dearest_first),
+        "note": ESTIMATE_NOTE,
+    }
+
+
 def emergency_view(
     snapshot: Mapping[str, Any],
     *,
@@ -369,54 +664,12 @@ def emergency_view(
 ) -> dict[str, Any]:
     """Return highest-cost running resources first with safe stop commands (never executed)."""
     today = cost_today(snapshot, price_data=price_data)
-    region = str(snapshot.get("region") or "us-east-1")
-    recs = {
-        str(r.get("key") or ""): r
-        for r in (snapshot.get("resources") or [])
-        if isinstance(r, Mapping)
-    }
-    entries: list[dict[str, Any]] = []
-
-    for item in today["items"]:
-        rec = recs.get(item["key"], {})
-        aws_id = str(rec.get("aws_id") or "")
-        svc = item["service"]
-        rtype = item["resource_type"]
-        tags = rec.get("tags") if isinstance(rec.get("tags"), Mapping) else {}
-        is_prod = str(tags.get("Environment") or "").lower() == "production"
-        is_db = svc == "rds"
-
-        if is_db or is_prod:
-            note = "check first"
-            cmd = None
-        elif svc == "ec2" and rtype == "instance" and _SAFE_EC2_ID_RE.fullmatch(aws_id):
-            note = "review before stopping"
-            cmd = f"aws ec2 stop-instances --region {region} --instance-ids {aws_id}"
-        else:
-            note = "no automatic command"
-            cmd = None
-
-        link = (
-            f"https://{region}.console.aws.amazon.com/ec2/home?region={region}#InstanceDetails:instanceId={aws_id}"
-            if svc == "ec2" and rtype == "instance" and _SAFE_EC2_ID_RE.fullmatch(aws_id)
-            else f"https://{region}.console.aws.amazon.com/console/home?region={region}"
-        )
-        entries.append(
-            {
-                **item,
-                "aws_id": aws_id,
-                "console_url": link,
-                "stop_command": cmd,
-                "safety_note": note,
-            }
-        )
-
     return {
         "spent_usd": str(_q2(_d(spent_usd))),
         "budget_usd": str(_q2(_d(budget_usd))),
         "hourly_usd": today["hourly_usd"],
         "at_least": today["at_least"],
-        "resources": entries,
+        "resources": sorted(_commands(snapshot, price_data), key=_dearest_first),
         "note": ESTIMATE_NOTE,
     }
 
@@ -444,16 +697,16 @@ def fetch_cost_explorer_bill(
         Metrics=["UnblendedCost"],
     )
     results = resp.get("ResultsByTime") or []
-    amount = Decimal("0")
-    unit = "USD"
-    if results:
-        total = (results[0].get("Total") or {}).get("UnblendedCost") or {}
-        amount = _d(total.get("Amount", "0"))
-        unit = str(total.get("Unit", "USD"))
+    amounts = [(r.get("Total") or {}).get("UnblendedCost") or {} for r in results]
+    if not amounts or not all("Amount" in a for a in amounts):
+        raise ValueError("Cost Explorer gave no amount; the bill is not known")
+    amount = sum((_d(a["Amount"]) for a in amounts), Decimal("0"))
+    unit = str(amounts[0].get("Unit", "USD"))
     return {
         "start_date": start_date,
         "end_date": end_date,
         "amount": str(_q2(amount)),
         "unit": unit,
+        "at_least": bool(resp.get("NextPageToken")),
         "cost_explorer_fee_usd": "0.01",
     }

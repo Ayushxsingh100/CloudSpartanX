@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from cloudspartanx import clock
+from cloudspartanx import clock, money_cli
 from cloudspartanx.checker import check_folders, write_report_json
 from cloudspartanx.history import DEFAULT_HISTORY_PATH, append_event
 
@@ -101,79 +101,6 @@ def _cmd_architect(args: argparse.Namespace) -> int:
         return 3
 
 
-def _cmd_money(args: argparse.Namespace) -> int:
-    try:
-        from decimal import Decimal
-
-        from cloudspartanx.money import (
-            cost_today,
-            emergency_view,
-            fetch_cost_explorer_bill,
-            forecast_month,
-            whatif_hours,
-        )
-        from cloudspartanx.snapshot import load_snapshot
-
-        cmd = args.money_command
-        if cmd == "today":
-            snap = json.loads(Path(args.snapshot).read_text(encoding="utf-8"))
-            print(json.dumps(cost_today(snap), indent=2))
-            return 0
-        if cmd == "emergency":
-            snap = load_snapshot(Path(args.snapshot))
-            out = emergency_view(
-                snap,
-                spent_usd=Decimal(args.spent),
-                budget_usd=Decimal(args.budget),
-            )
-            print(json.dumps(out, indent=2))
-            return 0
-        if cmd == "forecast":
-            days = [Decimal(x.strip()) for x in args.daily.split(",") if x.strip()]
-            budget = Decimal(args.budget) if args.budget is not None else None
-            out = forecast_month(
-                days,
-                spent_so_far_usd=Decimal(args.spent),
-                days_remaining=args.days_remaining,
-                budget_usd=budget,
-            )
-            print(json.dumps(out, indent=2))
-            return 0
-        if cmd == "whatif":
-            thresholds = [int(x.strip()) for x in args.hours.split(",") if x.strip()]
-            print(json.dumps(whatif_hours([], thresholds=thresholds), indent=2))
-            return 0
-        if cmd == "bill":
-            if not args.use_cost_explorer:
-                print(
-                    "Cost Explorer is off by default (AWS charges $0.01/request). "
-                    "Pass --use-cost-explorer to opt in.",
-                    file=sys.stderr,
-                )
-                return 3
-            if not args.yes:
-                print(
-                    "AWS Cost Explorer charges $0.01 per request. Re-run with --yes to confirm.",
-                    file=sys.stderr,
-                )
-                return 3
-            from cloudspartanx.aws_session import create_read_only_session
-
-            sess = create_read_only_session(profile=args.profile, region=args.region)
-            out = fetch_cost_explorer_bill(
-                sess,
-                use_cost_explorer=True,
-                start_date=args.start,
-                end_date=args.end,
-            )
-            print(json.dumps(out, indent=2))
-            return 0
-        raise ValueError(f"unknown money subcommand: {cmd}")
-    except Exception as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 3
-
-
 def _every(text: str) -> float:
     """``15m`` as seconds."""
     units = {"s": 1, "m": 60, "h": 3600}
@@ -183,7 +110,7 @@ def _every(text: str) -> float:
     return float(int(number) * units[unit])
 
 
-def _watch_scan(args: argparse.Namespace, *, with_rules: bool) -> Any:
+def _watch_scan(args: argparse.Namespace) -> Any:
     """A function that reads AWS once and writes a scan set into a folder."""
     import contextlib
 
@@ -224,7 +151,8 @@ def _watch_scan(args: argparse.Namespace, *, with_rules: bool) -> Any:
                     regions=regions,
                     out_dir=folder,
                     allow_real_aws=not args.fake,
-                    include_extended=with_rules,
+                    # Always: the money guard counts load balancers and NAT gateways too.
+                    include_extended=True,
                 )
         return write_scan_set(index, folder)
 
@@ -242,7 +170,7 @@ def _watch_rounds(args: argparse.Namespace) -> int:
         raise ValueError("give exactly one of --fake or --aws")
     every = _every(args.every)
     data_dir = Path(args.data)
-    scan = _watch_scan(args, with_rules=bool(args.rules))
+    scan = _watch_scan(args)
     with WatchLock(data_dir):
         while True:
             started = clock.utc_now()
@@ -256,6 +184,7 @@ def _watch_rounds(args: argparse.Namespace) -> int:
                     include_names=bool(args.include_names),
                     warn_at=args.warn_at,
                     pause=timedelta(seconds=every),
+                    settings_path=Path(args.settings) if args.settings else None,
                     where=(
                         "all connections"
                         if args.connections
@@ -1694,6 +1623,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--warn-at", type=float, default=75.0, help="Warn at this percent of an hour limit"
     )
     p_watch.add_argument("--include-names", action="store_true", help="Include resource names")
+    p_watch.add_argument("--settings", help="Settings file with budget and currency")
     watch_sub = p_watch.add_subparsers(dest="watch_command")
     p_ws = watch_sub.add_parser("snooze", help="Snooze one rule+resource (max 30 days)")
     p_ws.add_argument("--data", required=True, help="Watcher data folder")
@@ -1726,33 +1656,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cost.add_argument("--json", action="store_true", help="Print JSON")
     p_cost.set_defaults(func=_cmd_cost)
 
-    p_money = sub.add_parser("money", help="Money guard: spend, forecast, why, what-if, emergency")
-    money_sub = p_money.add_subparsers(dest="money_command", required=True)
-    p_mt = money_sub.add_parser("today", help="Current hourly, daily, and monthly estimate")
-    p_mt.add_argument("--snapshot", required=True, help="Snapshot JSON file")
-    p_mt.set_defaults(func=_cmd_money)
-    p_me = money_sub.add_parser("emergency", help="Most expensive running resources first")
-    p_me.add_argument("--snapshot", required=True, help="Snapshot JSON file")
-    p_me.add_argument("--spent", default="0", help="USD spent so far")
-    p_me.add_argument("--budget", default="0", help="Monthly USD budget")
-    p_me.set_defaults(func=_cmd_money)
-    p_mf = money_sub.add_parser("forecast", help="Forecast month-end spend")
-    p_mf.add_argument("--daily", required=True, help="Comma-separated complete daily USD values")
-    p_mf.add_argument("--spent", default="0", help="USD spent so far")
-    p_mf.add_argument("--days-remaining", type=int, default=15, help="Days left in month")
-    p_mf.add_argument("--budget", help="Optional monthly USD budget")
-    p_mf.set_defaults(func=_cmd_money)
-    p_mw = money_sub.add_parser("whatif", help="Replay hour thresholds")
-    p_mw.add_argument("--hours", default="4,6,12,24", help="Comma-separated hour thresholds")
-    p_mw.set_defaults(func=_cmd_money)
-    p_mb = money_sub.add_parser("bill", help="Read real bill via Cost Explorer (opt-in)")
-    p_mb.add_argument("--use-cost-explorer", action="store_true")
-    p_mb.add_argument("--yes", action="store_true", help="Confirm $0.01/request AWS charge")
-    p_mb.add_argument("--start", default="2026-11-01")
-    p_mb.add_argument("--end", default="2026-12-01")
-    p_mb.add_argument("--profile")
-    p_mb.add_argument("--region", default="us-east-1")
-    p_mb.set_defaults(func=_cmd_money)
+    money_cli.add_parser(sub)
 
     p_grd = sub.add_parser("guardian", help="Run waste/settings checks and weekly top 3")
     p_grd.add_argument("--snapshot", help="Snapshot JSON file")

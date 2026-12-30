@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import tempfile
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +15,15 @@ from cloudspartanx import clock
 from cloudspartanx.aws_session import error_code
 from cloudspartanx.guard_rules import load_rules_file, reads_of, run_rule
 from cloudspartanx.identity import GLOBAL_SERVICES
+from cloudspartanx.money import ESTIMATE_NOTE
+from cloudspartanx.money_history import (
+    Settings,
+    days_of,
+    forecast,
+    load_settings,
+    make_history,
+    q2,
+)
 from cloudspartanx.notifier import NotifierChannel
 from cloudspartanx.scan_set import load_scan_set
 from cloudspartanx.snapshot import states_that_count
@@ -206,6 +215,40 @@ class RoundResult:
     problem: str = ""  # why AWS could not be read at all
 
 
+def budget_messages(
+    store: WatchStore, settings: Settings, now: datetime, channels: list[NotifierChannel]
+) -> int:
+    """ "forecast over budget" once a month, "one day used more than 20%" once a day."""
+    if settings.budget is None:
+        return 0
+    history = make_history(store.money_rows())
+    result = forecast(history, now, settings.budget)
+    budget = q2(settings.budget)
+    queued = 0
+    if result.get("over_budget"):
+        middle = result.get("middle_usd") or result["measured_usd"]
+        queued += store.once(
+            "forecast_over_budget",
+            result["month"],
+            "CloudSpartanX: forecast over budget",
+            f"This month is heading for ${middle}; the budget is ${budget}. {ESTIMATE_NOTE}",
+            now=now,
+            channels=channels,
+        )
+    today = now.astimezone(UTC).date()
+    spent = next((d.cost for d in days_of(history) if d.start.date() == today), None)
+    if spent is not None and spent > settings.budget / 5:
+        queued += store.once(
+            "day_over_20_percent",
+            today.isoformat(),
+            "CloudSpartanX: one day used more than 20% of the month budget",
+            f"Today used ${q2(spent)} of ${budget} so far. {ESTIMATE_NOTE}",
+            now=now,
+            channels=channels,
+        )
+    return queued
+
+
 def run_round(
     *,
     scan: Any,
@@ -216,12 +259,14 @@ def run_round(
     warn_at: float,
     pause: timedelta,
     where: str,
+    settings_path: Path | None = None,
 ) -> RoundResult:
     """``scan(folder)`` reads AWS and writes a scan set into the folder."""
     store = WatchStore(data_dir)
     try:
         # A changed rules file is used in the next round. A broken one fails the round.
         rules = load_rules(rules_path, warn_at=warn_at) if rules_path else None
+        settings = load_settings(settings_path)
         with tempfile.TemporaryDirectory(prefix="csx-watch-") as folder:
             try:
                 index_path = scan(Path(folder))
@@ -257,6 +302,7 @@ def run_round(
             queued += len(
                 store.note_visibility(key, part.label, seen=part.seen, now=now, channels=channels)
             )
+        queued += budget_messages(store, settings, now, channels)
         sent, failed = store.flush_outbox(channels, now=now, pause=pause)
         return RoundResult(
             observations=len(observations),

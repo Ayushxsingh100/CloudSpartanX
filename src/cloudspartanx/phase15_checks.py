@@ -76,7 +76,11 @@ def filter_allowed_tags(
         if not isinstance(item, Mapping):
             continue
         key = str(item.get("Key") or "")
-        if key not in allowed_set:
+        # Environment decides what may be stopped, so it is kept in every spelling.
+        wanted = "environment" if key.casefold() == "environment" else None
+        if key not in allowed_set and (
+            wanted is None or all(a.casefold() != wanted for a in allowed_set)
+        ):
             continue
         # A tag that says it holds a secret is never copied, whatever its value looks like.
         if _SECRET_NAME_RE.search(key):
