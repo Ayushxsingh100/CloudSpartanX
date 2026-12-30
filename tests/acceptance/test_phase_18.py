@@ -133,3 +133,37 @@ def test_18_02_connections_are_watched_apart(csx, tmp_path, monkeypatch) -> None
             assert f"account ...{last4}, {region}" in first
     assert len(_messages(second)) == 1
     assert "solved" in second and "account ...2222, eu-west-1" in second
+
+
+def test_18_03_every_repeats_until_ctrl_c(csx, tmp_path, monkeypatch) -> None:
+    time = _Clock(monkeypatch)
+    rules = _rules(csx, tmp_path, _HOURS)
+    waits: list[float] = []
+    rounds: list[int] = []
+
+    def pause(seconds: float) -> None:
+        waits.append(round(seconds))
+        if len(waits) == 3:
+            raise KeyboardInterrupt
+        time.forward(seconds=seconds)
+
+    def slow(_service: str, operation: str, _params: Any, onward: Any) -> Any:
+        if operation == "DescribeInstances":
+            rounds.append(1)
+            if len(rounds) == 2:  # the second round takes 40 minutes
+                time.forward(minutes=40)
+        return onward()
+
+    monkeypatch.setattr(clock, "pause", pause)
+    with mock_aws():
+        _server()
+        world.answer_with(monkeypatch, slow)
+        code, said = csx(
+            "watch", "--every", "15m", "--fake", "--rules", rules, "--data", tmp_path / "d"
+        )
+
+    assert code == 0, said
+    assert said.count("Watch round complete") == 4
+    # Round 2 was late, so round 3 started at once, one time. No round was made up later.
+    assert waits == [900, 900, 900]
+    assert "stopped" in said
