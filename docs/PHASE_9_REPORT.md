@@ -4,7 +4,7 @@
 
 ## What was added on 29 December
 
-- **Plain English without AI (`guard_words.py`):** a sentence gives a rule, a question, or a reason why a scan cannot check it. A word that is not understood, an exception, a second condition or a wish in the other direction gives a question. Tags, regions and usage are not covered by the scan.
+- **Plain English without AI (`guard_words.py`):** a sentence gives a rule, a question, or a reason why a scan cannot check it. A word that is not understood, an exception, a second condition or a wish in the other direction gives a question. On the 200 example sentences of Ward, 70 were read, all of them correctly, and 130 gave a question or a reason. 57 of those are about tags, regions or usage, which a scan does not hold.
 - **AI reader (`guard_ai.py`, only with `--model`):** the model may only name a rule type and its values, at most 3 tries. Numbers and names must be in the sentence. It gets no resource. Tested with recorded replies. Real model: **NOT RUN**.
 - **Rule types:** 13 instead of 8, and rules about named resources. Each is proven on made-up cases before it is saved.
 - **Readback:** the text "It checks this" is made by code from the policy.

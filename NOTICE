@@ -3,5 +3,5 @@ CloudSpartanX
 This product contains parts adapted from other projects:
 
 - DAIL (https://github.com/Ayushxsingh100/DAIL), folder engine/, Apache License 2.0.
-
-Existing third-party license and attribution obligations remain unchanged.
+- Ward (https://github.com/Vanshdeep001/Ward) by Vanshdeep Srivastava, used with the
+  author's permission. See third_party/ward/README.md for the list of files.

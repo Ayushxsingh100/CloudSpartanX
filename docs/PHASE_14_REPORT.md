@@ -1,13 +1,23 @@
-# Phase 14 Report: Release Readiness (No Release)
+# Phase 14 report: release preparation
 
-> **Correction after the review of 29 December 2026:** `tools/release_check.py` checks building blocks with hand-made values. It does **not** prove a release.
+**Status: preparation DONE. No version 1.0, no tag, no release.** This replaces the report of the night run, whose check used hand-made values.
 
-**Branch:** `feature/phase-14` (base: `feature/phase-11` at `2d5741c`, PR #14)
-**Status:** DONE (no `1.0` tag, no release published).
+| Part | State | Where |
+| --- | --- | --- |
+| A. The whole story with the real commands, 9 steps | DONE | `tools/release_check.py`, runs in the tests |
+| B. Security: every API route needs a token, packages checked, weak points written down | DONE | [SECURITY.md](SECURITY.md), `tests/api/test_api_phase14.py` |
+| C. Backup and restore, tried with real containers. Update from the Phase 6 database with data | DONE | `tools/backup.py`, `tools/compose_smoke.py`, `tests/api/test_api_phase14.py` |
+| D. Speed with 1,000 and 5,000 resources and 20 readers at once | DONE | [SPEED.md](SPEED.md), `tools/speed.py` |
+| E. Clean up | Two functions that nothing used were removed | |
+| F. README, status with proof, list of packages and licences | DONE | [README](../README.md), [SCOPE_STATUS.md](SCOPE_STATUS.md), [PACKAGES.md](PACKAGES.md) |
+| G. Release list | DONE | [RELEASE_CHECK.md](RELEASE_CHECK.md) |
+| Credit for the parts adapted from Ward by Vanshdeep Srivastava | DONE | `NOTICE`, `third_party/ward/README.md` |
 
-## What works
+## Found and repaired on the way
 
-- **14A Whole-product check (`tools/release_check.py`):** runs snapshot, diff, finding lifecycle, risk score (`85`), reverse impact (`limited`), guard breach, EC2 change plan/check (`PASS`), `Decimal` cost estimate, approval decision & pre-use verify, drift, and post-merge `Trusted` check on simulated data.
-- **14B Security (`docs/SECURITY.md`):** documents protections and open items honestly.
-- **14D Speed (`tests/test_phase14.py`):** 1,000-resource snapshot + diff + graph + impact verified under 5 seconds.
-- **14F–14G Docs:** `docs/USER_GUIDE.md`, `CHANGELOG.md`, `docs/SCOPE_STATUS.md`, `docs/RELEASE_CHECK.md`.
+- The API refused snapshots above 1 MB, about 2,500 resources. It now takes up to 8 MB for a snapshot, and only there.
+- The resources of a snapshot were saved one by one. They are now saved together.
+
+## Not checked
+
+The security list from the old specification (a PDF) was not used; the review followed an own list. Real AWS, a real AI model, the live sign-in and the internet were not part of this phase. `terraform validate` in `release_check.py` is a stand-in unless you give `--mirror`.

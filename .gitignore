@@ -21,6 +21,7 @@ env/
 *.tfstate
 *.tfstate.*
 .cloudspartanx/
+*.dump
 
 # Do NOT ignore .terraform.lock.hcl: engine test data needs it.
 

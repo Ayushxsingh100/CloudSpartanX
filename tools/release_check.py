@@ -1,188 +1,168 @@
-"""Check of the building blocks of Phases 7 to 12 with hand-made values (Phase 14A).
+"""Walk through the whole product once, like a new user, and print what really happened (Phase 14).
 
-This does not prove a release: it does not run the real scan, fix or checker.
-The tests of each phase do that.
+It uses simulated AWS and a scripted model: no real AWS account and no AI model. It works on a
+copy of ``demo/terraform`` in a temporary folder and calls the real commands.
 
-Runs without AI models and without any real AWS account.
+    python tools/release_check.py
+    python tools/release_check.py --mirror <folder with the hashicorp/aws provider>
+
+Without ``--mirror`` the step ``terraform validate`` is replaced by a stand-in, and it says so.
+Approvals and the database are not in here. ``tests/api`` and ``tools/compose_smoke.py`` try them.
 """
 
 from __future__ import annotations
 
+import argparse
+import contextlib
+import io
 import json
-from datetime import UTC, datetime, timedelta
-from decimal import Decimal
-from typing import Any
+import shutil
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, Final
 
-from cloudspartanx.approval import (
-    FixApprovalRecord,
-    compute_fix_version,
-    decide_approval,
-    is_fix_trusted,
-    verify_before_use,
-)
-from cloudspartanx.change_agent import plan_change_request
-from cloudspartanx.change_rules import evaluate_ec2_change
-from cloudspartanx.checker import PASS
-from cloudspartanx.cost import estimate_ec2_count_delta
-from cloudspartanx.dep_graph import build_graph, compute_impact
-from cloudspartanx.drift import detect_drift
-from cloudspartanx.findings_lifecycle import apply_scan_to_findings
-from cloudspartanx.guard_eval import evaluate_guard_policy
-from cloudspartanx.guard_templates import build_from_template
-from cloudspartanx.identity import build_resource_key, make_account_ref
-from cloudspartanx.risk import compute_risk_score
-from cloudspartanx.scan import Inventory
-from cloudspartanx.snapshot import build_snapshot, diff_snapshots
+from llm.validation.patch import TerraformCheck
+
+from cloudspartanx.cli import main as command
+from cloudspartanx.demo import run_demo
+from cloudspartanx.history import verify_history
+
+ROOT: Final = Path(__file__).resolve().parents[1]
+FIXTURES: Final = ROOT / "engine" / "fixtures" / "canonical_regression"
+
+OPEN_SSH: Final = """
+resource "aws_security_group_rule" "more" {
+  type              = "ingress"
+  protocol          = "tcp"
+  from_port         = 22
+  to_port           = 22
+  cidr_blocks       = ["0.0.0.0/0"]
+  security_group_id = aws_security_group.app.id
+}
+"""
 
 
-def run_release_check() -> dict[str, Any]:
-    t0 = datetime(2026, 12, 28, 12, 0, 0, tzinfo=UTC)
-    t1 = t0 + timedelta(hours=1)
-    acct = make_account_ref("123456789012", key=b"release-check-dummy-key")
-    inv1 = Inventory(
-        vpcs=({"VpcId": "vpc-1", "CidrBlock": "10.0.0.0/16"},),
-        security_groups=({"GroupId": "sg-app", "GroupName": "app", "VpcId": "vpc-1"},),
-        instances=(
-            {
-                "InstanceId": "i-app",
-                "InstanceType": "t3.micro",
-                "VpcId": "vpc-1",
-                "SecurityGroups": [{"GroupId": "sg-app"}],
-            },
-        ),
-        db_instances=(
-            {
-                "DBInstanceIdentifier": "db-main",
-                "Engine": "postgres",
-                "PubliclyAccessible": False,
-                "StorageEncrypted": False,
-                "VpcSecurityGroups": [{"VpcSecurityGroupId": "sg-app"}],
-            },
-        ),
-    )
-    cov = {
-        "ec2:vpcs": "complete",
-        "ec2:security_groups": "complete",
-        "ec2:instances": "complete",
-        "rds:db_instances": "complete",
-    }
-    snap1 = build_snapshot(inv1, account_ref=acct, region="us-east-1", coverage=cov, captured_at=t0)
-    snap2 = build_snapshot(inv1, account_ref=acct, region="us-east-1", coverage=cov, captured_at=t1)
-    diff = diff_snapshots(snap1, snap2, now=t1)
+def _run(*args: object) -> tuple[int, str]:
+    """Run one real command. Returns its exit code and everything it printed."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        code = command([str(a) for a in args])
+    return code, out.getvalue()
 
-    sg_key = build_resource_key(
-        account_hash=acct.account_hash,
-        region="us-east-1",
-        service="ec2",
-        resource_type="security_group",
-        aws_id="sg-app",
-    )
-    assert sg_key is not None
 
-    findings, _ = apply_scan_to_findings(
-        {},
-        [
-            {
-                "resource_key": sg_key,
-                "rule": "SSH_OPEN_TO_INTERNET",
-                "cause": "0.0.0.0/0",
-                "severity": "High",
-                "required_reads": ["ec2:security_groups"],
-            }
-        ],
-        coverage=cov,
-        scan_time=t0,
-        now=t0,
-    )
-    risk = compute_risk_score(
-        "High", internet_reachable=True, reaches_db=True, sensitive_data=False
-    )
-    graph = build_graph(snap1)
-    impact = compute_impact(graph, sg_key, snapshot=snap1, now=t0)
+def _line(text: str, start: str) -> str:
+    return next((ln.strip() for ln in text.splitlines() if ln.strip().startswith(start)), "")
 
-    tpl = build_from_template("rds_encrypted", {})
-    assert tpl.policy is not None
-    guard = evaluate_guard_policy(tpl.policy, [{"StorageEncrypted": False}], now=t0)
 
-    plan = plan_change_request(
-        "double count on aws_instance.app",
-        {"aws_instance.app": {"count": 2, "instance_type": "t3.micro"}},
-    )
-    assert plan.status == "plan" and plan.new_value == 4
-    chg = evaluate_ec2_change(
-        {"count": 2, "instance_type": "t3.micro"},
-        {"count": 4, "instance_type": "t3.micro"},
-    )
-    cost = estimate_ec2_count_delta(
-        "t3.micro", 2, 4, prices={"t3.micro": Decimal("0.0104")}, price_date="example-check"
-    )
+def _stand_in(_folder: Path) -> TerraformCheck:
+    return TerraformCheck(ok=True, versions={"terraform": "stand-in"}, error="")
 
-    vh = compute_fix_version(
-        before_hash="a" * 64,
-        after_hash="b" * 64,
-        resource="aws_security_group.app",
-        change_kind="ssh_fix",
-        pr_url="https://github.com/Ayushxsingh100/CloudSpartanX/pull/1",
-        server_check_id="chk-1",
-    )
-    rec = decide_approval(
-        FixApprovalRecord(
-            version_hash=vh,
-            before_hash="a" * 64,
-            after_hash="b" * 64,
-            author_id="u1",
-            check_source="server_check",
-            check_status="pass",
-        ),
-        actor_id="u2",
-        actor_role="approver",
-        decision="approved",
-        reason="release check",
-        member_count=2,
-        now=t0,
-    )
-    ok_use, _ = verify_before_use(
-        rec, current_version_hash=vh, approver_still_authorized=True, now=t0
-    )
-    trusted, _ = is_fix_trusted(
-        merged=True,
-        post_merge_snapshot_complete=True,
-        post_merge_scan_time=t1,
-        merged_at=t0,
-        problem_still_present=False,
-        new_problems_introduced=False,
-    )
-    drift = detect_drift(snapshot=snap1, state_by_id={})
 
-    return {
-        "scope": "building blocks with hand-made values",
-        "snapshot_diff_state": diff.state,
-        "findings_count": len(findings),
-        "risk_score": risk.score,
-        "impact_level": impact["impact_level"],
-        "guard_status": guard["status"],
-        "change_outcome": chg.outcome,
-        "cost_label": cost.label,
-        "approval_verified": ok_use,
-        "trusted": trusted,
-        "drift_items": len(drift),
-        "all_ok": (
-            diff.state == "fresh"
-            and len(findings) == 1
-            and risk.score == 85
-            and impact["impact_level"] == "at least limited"
-            and guard["status"] == "breach"
-            and chg.outcome == PASS
-            and ok_use
-            and trusted
-        ),
-    }
+def walk(work: Path, mirror: Path | None = None) -> list[tuple[str, bool, str]]:
+    """Every step as (name, is it as expected, what was seen)."""
+    steps: list[tuple[str, bool, str]] = []
+
+    def step(name: str, try_it: Callable[[], tuple[bool, str]]) -> None:
+        try:
+            good, seen = try_it()
+        except Exception as exc:  # one broken step must not hide the others
+            good, seen = False, f"{type(exc).__name__}: {exc}"
+        steps.append((name, good, seen))
+
+    code, snap, rules = work / "code", work / "snap.json", work / "rules.json"
+    shutil.copytree(ROOT / "demo" / "terraform", code)
+
+    def check() -> tuple[bool, str]:
+        old, new, opened = work / "old", work / "new", work / "opened"
+        for folder, name in ((old, "baseline"), (new, "patch_safe"), (opened, "patch_safe")):
+            folder.mkdir()
+            for file in (FIXTURES / name).glob("*.tf"):
+                shutil.copy(file, folder)
+        (opened / "more.tf").write_text(OPEN_SSH, encoding="utf-8")
+        safe, one = _run("check", "--old", old, "--new", new)
+        bad, two = _run("check", "--old", new, "--new", opened)
+        return (safe, bad) == (0, 1), f"{_line(one, 'Result')} / {_line(two, 'Result')}"
+
+    def rule() -> tuple[bool, str]:
+        words = "No server may be open to the internet on port 22"
+        done, text = _run("guard", "explain", "--rule", words, "--severity", "High", "--out", rules)
+        unclear, _ = _run("guard", "explain", "--rule", "Servers must not run too long")
+        return (done, unclear) == (0, 2), _line(text, "It checks this")
+
+    def scan() -> tuple[bool, str]:
+        out = work / "scan.json"
+        args = ("--fake", "--snapshot-out", snap, "--guard-rules", rules, "--json", out)
+        done, text = _run("scan", "--code", code, *args)
+        found = json.loads(out.read_text(encoding="utf-8"))["findings"]
+        ssh = [f for f in found if "SSH" in json.dumps(f).upper()]
+        broken = _line(text, "1. No server")
+        return done == 0 and bool(ssh) and "breach" in broken, f"{len(found)} findings; {broken}"
+
+    def impact() -> tuple[bool, str]:
+        data = json.loads(snap.read_text(encoding="utf-8"))
+        groups = [r["key"] for r in data["resources"] if ":security_group:" in r["key"]]
+        texts = [_run("impact", "--snapshot", snap, "--resource", key) for key in groups]
+        hits = [t for c, t in texts if c == 0 and _line(t, "- Impact") != "- Impact: **unknown**"]
+        seen = f"{len(groups)} security groups, for one of them: {_line(hits[0], '- Directly')[2:]}"
+        return len(hits) == len(groups) > 0, seen
+
+    def ask() -> tuple[bool, str]:
+        done, text = _run("ask", "how many high findings are there", "--snapshot", snap)
+        return done == 0 and "High" in text, text.splitlines()[0]
+
+    def blocked_change() -> tuple[bool, str]:
+        done, text = _run("change", "--code", code, "--request", "double my EC2 instances")
+        return done == 1 and "already broken" in text, _line(text, "Result")
+
+    def fix() -> tuple[bool, str]:
+        history = work / "history.jsonl"
+        result = run_demo(
+            terraform_validate=None if mirror else _stand_in,
+            mirror_dir=mirror,
+            history_path=history,
+        )
+        tries = ", ".join(t.result for t in result.fix_result.tries)
+        chain, _ = verify_history(history)
+        said = "Trusted" if result.verify_result.trusted else "not trusted"
+        how = "real terraform validate" if mirror else "stand-in for terraform validate"
+        good = result.verify_result.trusted and chain and tries == "BLOCK, PASS"
+        return good, f"tries: {tries}; after the second scan: {said} ({how})"
+
+    def not_deployed() -> tuple[bool, str]:
+        result = run_demo(terraform_validate=_stand_in, simulate_deploy_after_merge=False)
+        return not result.verify_result.trusted, "a fix that is not deployed is not trusted"
+
+    def good_change() -> tuple[bool, str]:
+        fixed = FIXTURES / "patch_safe"
+        done, text = _run("change", "--code", fixed, "--request", "double my EC2 instances")
+        return done == 0, f"{_line(text, 'Result')}; {_line(text, 'Cost').split('. ')[0]}"
+
+    for name, try_it in (
+        ("Check a safe and a dangerous change", check),
+        ("Write a guard rule in plain English", rule),
+        ("Scan, save a snapshot, run the guard rule", scan),
+        ("Show what depends on a resource", impact),
+        ("Ask a question", ask),
+        ("Refuse a change while SSH is open", blocked_change),
+        ("Fix it, check it, scan again", fix),
+        ("Do not trust a fix that is not deployed", not_deployed),
+        ("Allow the same change on the fixed code", good_change),
+    ):
+        step(name, try_it)
+    return steps
 
 
 def main() -> int:
-    result = run_release_check()
-    print(json.dumps(result, indent=2))
-    return 0 if result["all_ok"] else 1
+    parser = argparse.ArgumentParser(description=str(__doc__).splitlines()[0])
+    parser.add_argument("--mirror", type=Path, help="folder with the hashicorp/aws provider")
+    args = parser.parse_args()
+    print("Simulated AWS and a scripted model. No real AWS and no AI model.")
+    with tempfile.TemporaryDirectory(prefix="csx-release-") as tmp:
+        steps: list[tuple[str, bool, Any]] = walk(Path(tmp), args.mirror)
+    for name, good, seen in steps:
+        print(f"{'ok  ' if good else 'FAIL'} {name}\n       {seen}")
+    return 0 if all(good for _, good, _ in steps) else 1
 
 
 if __name__ == "__main__":

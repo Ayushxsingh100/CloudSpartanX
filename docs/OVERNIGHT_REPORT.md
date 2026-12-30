@@ -12,6 +12,6 @@ The first version of this report said DONE for parts that were not finished. Thi
 | 11 Own small model | Preparation done | Training and test sentences, scorer, training script and notebook | Training and all model results (NOT RUN) |
 | 12 Approval and drift | Works locally, nothing is applied | Approvals in database, API and commands, check before use, Trusted after a later scan, drift, signed messages | A run on real AWS |
 | 13 Website | Works with a local API | Eight pages that read the API, or show real saved answers as example data | A place on the internet for the API |
-| 14 Release | Preparation only | Check of the building blocks, documents | A check of the whole product, backup test, release |
+| 14 Release | Preparation done | Check of the whole product, backup and restore, speed, documents | The open rows of [RELEASE_CHECK.md](RELEASE_CHECK.md) |
 
-All parts are in the branch `feature/phase-14`, because every branch was built on the one before it.
+The proof for every phase is in [SCOPE_STATUS.md](SCOPE_STATUS.md).

@@ -65,19 +65,6 @@ class CostEstimate:
         }
 
 
-def load_price_table(path: Path | None) -> tuple[dict[str, Decimal], str]:
-    """Load hourly USD prices from a JSON file produced by ``tools/prices.py``."""
-    if path is None or not path.is_file():
-        return {}, "unknown"
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
-        return {}, "unknown"
-    prices: dict[str, Decimal] = {}
-    for k, v in (data.get("ec2_hourly_usd") or {}).items():
-        prices[str(k)] = Decimal(str(v))
-    return prices, str(data.get("price_date") or "unknown")
-
-
 def estimate_ec2_count_delta(
     instance_type: str,
     old_count: int,

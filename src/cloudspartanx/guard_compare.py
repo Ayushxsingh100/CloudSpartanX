@@ -1,8 +1,8 @@
 """Compare guard rules with each other, and try one rule on older snapshots.
 
-Compare the matched resources of rules and evaluate earlier snapshots.
-Distinguish overlapping results from incomplete coverage.
-Use the same rule evaluator for both operations.
+Adapted from Ward (https://github.com/Vanshdeep001/Ward) by Vanshdeep Srivastava,
+files guardian/conflicts.py and simulator/timetravel.py in backend/app.
+Used with the author's permission. See third_party/ward/README.md.
 
 What is different here: a rule that could not be checked is never called useless or double.
 """

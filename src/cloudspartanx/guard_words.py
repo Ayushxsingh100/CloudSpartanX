@@ -1,10 +1,10 @@
 """Read a guard rule in plain English, without AI.
 
-Interpret supported sentence patterns, durations and named resources.
-Ask a question when a sentence is ambiguous.
-Refuse requests that require information the scan does not contain.
+Adapted from Ward (https://github.com/Vanshdeep001/Ward) by Vanshdeep Srivastava,
+files templates.py, clarify.py, router.py and targets.py in backend/app/compiler.
+Used with the author's permission. See third_party/ward/README.md.
 
-The reader uses explicit patterns and does not infer missing requirements: nothing is
+The idea and many of the sentence patterns come from there. What is different here: nothing is
 guessed. A word that is not understood, an exception, a second rule in the same sentence or a
 wish in the other direction gives a question.
 """
