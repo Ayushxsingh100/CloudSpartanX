@@ -64,3 +64,35 @@ that never answered was shown as `account ...????`.
 Known limit: a broken rules file fails each round with an error on screen; it sends no message.
 
 NOT RUN: real AWS, real Telegram, email, Slack or webhook (out of scope).
+
+## Phase 19: the money guard
+
+All 13 points have a test in `tests/acceptance/test_phase_19.py`. Expected amounts are worked out
+by hand. The price files were written by `tools/prices.py` from the public AWS price lists; three
+prices per new region were also looked up in the raw lists by text search.
+
+```
+$ cloudspartanx money why --data watch-data --from 2026-03-03 --to 2026-03-03 --against 2026-03-01 --until 2026-03-01
+  "period_usd": "2.62",  "against_usd": "1.00",  "difference_usd": "1.62",
+  "parts_usd": {"new": "0.25", "gone": "-0.25", "ran_longer_or_shorter": "-0.12",
+                "other_type_or_size": "1.75", "other_price_list": "0.00", "unknown": "0.00"},
+  "not_explained_usd": "-0.01",
+```
+
+(Shortened; the history was written by the test helper.)
+
+Judgement calls:
+- `money forecast` assumes that time of the month without data costs like the complete days.
+- `money why --from A --to B --against C --until E`: A to B is the period that is explained.
+- `money whatif` assumes that a server is stopped when the first round alerts.
+- Any tag value with "prod" in it counts as production, also "non-production": it only removes a command.
+- `watch` now also reads load balancers, NAT gateways and addresses without `--rules`, for the money
+  data. Its findings without a rules file are the same as before.
+
+Known limits: servers are priced as Linux (others are "unknown"); public addresses that AWS gives a
+server by itself, extra gp3 speed and traffic are not counted.
+
+One probe of mine would have run `money bill --use-cost-explorer --yes` without a simulator. The
+permission check of the coding tool blocked it, so nothing ran.
+
+NOT RUN: real AWS, the real bill (out of scope).

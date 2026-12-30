@@ -85,6 +85,17 @@ Attach this policy to the IAM role or user you use for scanning:
 }
 ```
 
+## Optional: the real bill
+
+`cloudspartanx money bill --use-cost-explorer` is the only command that needs one more permission. It is not in the policy above, and no scan uses it. AWS charges $0.01 for each request. Add it only if you want this command:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{ "Effect": "Allow", "Action": "ce:GetCostAndUsage", "Resource": "*" }]
+}
+```
+
 ## Using a local AWS profile
 
 Pass `--aws`, your profile, your region, and the path to your local Terraform state file (`--state` is required; CloudSpartanX only reads resource addresses, types, and IDs from it):

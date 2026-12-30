@@ -153,6 +153,53 @@ flag non-production servers running longer than 6 hours
 
 A missing tag, a date that cannot be read and tags that were not read are three different answers.
 
+## The money guard
+
+The money commands read saved data. Nothing in AWS is changed. `--data` is the folder of `watch`; `--scan-set` is the folder of a scan.
+
+```powershell
+# Get some data with simulated AWS
+cloudspartanx watch --once --fake --data watch-data
+cloudspartanx scan --fake --out myscan
+
+cloudspartanx money today --data watch-data
+cloudspartanx money today --scan-set myscan
+cloudspartanx money emergency --data watch-data
+cloudspartanx money history --data watch-data
+cloudspartanx money forecast --data watch-data
+```
+
+`history`, `forecast`, `why` and `whatif` need data over time, so leave `watch` running. A time without data is shown as unknown time. A forecast needs 3 complete days (UTC).
+
+```powershell
+# Why did 3 March cost more or less than 1 March? Both days need data.
+cloudspartanx money why --data watch-data --from 2026-03-03 --to 2026-03-03 --against 2026-03-01 --until 2026-03-01 --out offered.json
+
+# What would other hour limits have saved? rules.json holds a rule about running hours.
+cloudspartanx money whatif --data watch-data --rule rules.json --hours 4,6,12,24
+```
+
+- Prices are for `us-east-1`, `us-west-2`, `eu-west-1`, `eu-central-1` and `ap-south-1`. Another region is unknown.
+- "at least" means that something could not be priced or read. It is listed by name.
+- `money emergency` may print a stop command for you to run yourself. Databases, production servers and resources with unread tags get "check first" and no command.
+- Every amount is an estimate, without traffic, taxes and discounts.
+
+A settings file sets a budget and, if you like, a second currency with its rate and date:
+
+```json
+{"budget_month_usd": "50", "currency": {"code": "INR", "per_usd": "83", "date": "2026-12-31"}}
+```
+
+Give it to any money command with `--settings settings.json`. With `watch --settings settings.json` you get "forecast over budget" once a month and "one day used more than 20%" once a day.
+
+### The real bill (opt-in, AWS charges $0.01)
+
+```text
+cloudspartanx money bill --use-cost-explorer --profile my-profile
+```
+
+It asks you to type `yes`, makes one request, and refuses a second one on the same day. It needs the permission `ce:GetCostAndUsage`, which no other command uses. See `docs/AWS_SETUP.md`.
+
 ## Change servers with a sentence
 
 ```powershell
