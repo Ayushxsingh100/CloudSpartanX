@@ -560,3 +560,33 @@ def test_18_12_new_rule_types(csx, tmp_path, monkeypatch) -> None:
     assert f"Not judged: {nobody}: tags were not read" in not_read
     assert ": breach: 3 breaking" in away
     assert len(_messages(watched)) == 3
+
+
+def test_18_13_six_starter_rules(csx, tmp_path, monkeypatch) -> None:
+    time = _Clock(monkeypatch)
+    code, shown = csx("guard", "starter")
+    path = tmp_path / "starter.json"
+    no_zone_code, no_zone = csx("guard", "starter", "--out", path)
+    saved_code, saved = csx("guard", "starter", "--out", path, "--timezone", "Europe/Berlin")
+    with mock_aws():
+        net = world.network("us-east-1")
+        world.client("ec2").authorize_security_group_ingress(
+            GroupId=net["sg"], IpProtocol="tcp", FromPort=22, ToPort=22, CidrIp="0.0.0.0/0"
+        )
+        _tagged(net, "live", Environment="Production", Owner="team")
+        _database("orders", public=True)
+        world.client("s3").create_bucket(Bucket="open-bucket")
+        time.now = datetime(2027, 1, 2, 12, 0, tzinfo=UTC)  # a Saturday, days after the start
+        checked = _check(csx, _scan(csx, tmp_path / "set"), path)
+        watched = csx("watch", "--once", "--fake", "--rules", path, "--data", tmp_path / "d")[1]
+        without = csx("watch", "--once", "--fake", "--data", tmp_path / "e")[1]
+
+    assert code == 0 and shown.count("Rule ") == 6 and "None of them is on" in shown
+    assert no_zone_code == 3 and "--timezone" in no_zone
+    assert saved_code == 0, saved
+    assert len(json.loads(path.read_text(encoding="utf-8"))["rules"]) == 6
+    # The production server is left out of the two rules for other servers.
+    assert checked.count(": breach: 1 breaking") == 3
+    assert checked.count(": clean: 0 breaking") == 3
+    assert len(_messages(watched)) == 3
+    assert "no-open-port-22" not in without
