@@ -1076,7 +1076,7 @@ def observed_findings(
             reaches_db=f.reaches_db,
             sensitive_data=f.sensitive_data,
         )
-    return out
+    return sorted(out, key=lambda f: (f["resource_key"], f["rule"], f["cause"]))
 
 
 def write_snapshot(snapshot: dict[str, Any], path: Path) -> Path:

@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from cloudspartanx.identity import GLOBAL_SERVICES
+from cloudspartanx.identity import GLOBAL_SERVICES, hide_accounts
 from cloudspartanx.scan_set import load_scan_set, missing_parts, part_label
 
 _WORST = {"not_asked": 0, "complete": 1, "partial": 2, "failed": 3}
@@ -121,12 +121,15 @@ def impact_in_set(scan: ScanSet, name: str, *, now: datetime) -> dict[str, Any]:
     """Who uses one resource, named by its key, AWS ID or name. Raises ValueError."""
     from cloudspartanx.dep_graph import build_graph, compute_impact
 
-    keys = {
-        str(r["key"])
-        for snap in scan.snapshots
-        for r in snap.get("resources") or []
-        if r.get("key") and name in (r["key"], r.get("aws_id"), r.get("name"))
-    }
+    keys: set[str] = set()
+    for snap in scan.snapshots:
+        # Account numbers are hidden in a snapshot, and the user may type the real name.
+        asked = (name, hide_accounts(name, str(snap.get("account_hash") or "")))
+        keys |= {
+            str(r["key"])
+            for r in snap.get("resources") or []
+            if r.get("key") and {r["key"], r.get("aws_id"), r.get("name")} & set(asked)
+        }
     if not keys:
         raise ValueError("this resource is not in the scan set")
     if len(keys) > 1:

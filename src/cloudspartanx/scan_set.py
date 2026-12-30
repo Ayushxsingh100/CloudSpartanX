@@ -192,9 +192,12 @@ def _trail_finding(kind: str, severity: str, name: str, text: str) -> ExtendedFi
 
 def missing_parts(index: dict[str, Any]) -> list[str]:
     """The accounts and regions of a set that are not completely in it. Empty when all are."""
+    entries = index.get("entries") or []
+    if all(e.get("state") == "off" for e in entries):
+        return ["no account or region of this set was read"]
     return [
         part_label(e.get("account_last4", "????"), str(e.get("region")), str(e.get("state")))
-        for e in index.get("entries") or []
+        for e in entries
         if e.get("state") in ("partial", "failed")
     ]
 
@@ -421,7 +424,10 @@ def load_scan_set(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         raise ValueError(f"expected {SCAN_SET_SCHEMA} JSON object")
 
     snapshots: list[dict[str, Any]] = []
-    for entry in data.get("entries") or []:
+    entries = data.get("entries") or []
+    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+        raise ValueError("scan set: the entries are not a list of parts")
+    for entry in entries:
         rel = entry.get("snapshot_file")
         region = str(entry.get("region") or "")
         if not rel:

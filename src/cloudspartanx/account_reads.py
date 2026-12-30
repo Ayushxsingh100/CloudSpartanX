@@ -119,6 +119,7 @@ def _read_ecs(r: Reader) -> dict[str, list[dict[str, Any]]]:
             clusters.append({**item, "Tags": _ecs_tags(item.get("tags"))})
         if answer and answer.get("failures"):
             r.mark("ecs:clusters", "partial")
+            r.not_checked.append("ecs:describe_clusters did not return every cluster")
 
     r.mark("ecs:services", "complete")
     r.blocked_by("ecs:services", "ecs:clusters")
@@ -235,14 +236,17 @@ def _read_load_balancers(r: Reader) -> dict[str, list[dict[str, Any]]]:
         balancer["listeners_read"] = r.coverage["elbv2:listeners"] == "complete"
         r.mark("elbv2:listeners", before)
         for listener in found:
-            rules = r.call(
+            refusals = len(r.not_checked)
+            rules = r.pages(
                 "elbv2:rules",
                 "elbv2",
                 "describe_rules",
+                "Rules",
                 ListenerArn=listener["ListenerArn"],
                 got=listeners,
             )
-            listener["Rules"] = None if rules is None else rules.get("Rules") or []
+            # A half-read list of rules is as good as none.
+            listener["Rules"] = rules if len(r.not_checked) == refusals else None
             listeners.append(listener)
     r.blocked_by("elbv2:rules", "elbv2:listeners")
 

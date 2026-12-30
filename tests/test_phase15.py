@@ -36,6 +36,7 @@ from cloudspartanx.scan_set import (
     discover_regions,
     load_scan_set,
     merge_scan_sets,
+    missing_parts,
     scan_account_regions,
     summarize_scan_set,
     write_scan_set,
@@ -500,3 +501,10 @@ def test_cli_connect_and_scan_all_regions(
     index_data = json.loads((out_dir / "scan-set.json").read_text(encoding="utf-8"))
     assert index_data["schema"] == "cloudspartanx-scan-set-1"
     assert len(index_data["entries"]) == 2
+
+
+def test_a_set_with_nothing_read_is_never_zero() -> None:
+    empty = {"schema": "cloudspartanx-scan-set-1", "entries": []}
+    off = {**empty, "entries": [{"account_last4": "9012", "region": "sa-east-1", "state": "off"}]}
+    for index in (empty, off):
+        assert missing_parts(index) == ["no account or region of this set was read"]
