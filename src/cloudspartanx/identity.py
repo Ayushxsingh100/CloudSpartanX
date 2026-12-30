@@ -75,9 +75,7 @@ def mask_account_numbers(text: str) -> str:
 
 
 # The last part of a UUID also has 12 signs, and it is not an account number.
-_HIDE_RE: Final = re.compile(
-    r"(?<![0-9A-Za-z])(?<![0-9a-f]{4}-[0-9a-f]{4}-)\d{12}(?![0-9A-Za-z])"
-)
+_HIDE_RE: Final = re.compile(r"(?<![0-9A-Za-z])(?<![0-9a-f]{4}-[0-9a-f]{4}-)\d{12}(?![0-9A-Za-z])")
 
 
 def hide_accounts(value: Any, own_hash: str = "") -> Any:

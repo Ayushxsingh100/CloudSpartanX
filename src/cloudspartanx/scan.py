@@ -591,12 +591,28 @@ def scan_aws(
         s3_bucket_details = ext.s3_bucket_details
 
         from cloudspartanx.account_reads import read_account_services
+        from cloudspartanx.phase15_checks import run_checks
 
         services, service_coverage, service_problems = read_account_services(
             session, global_services=global_services
         )
         coverage.update(service_coverage)
         not_checked.extend(service_problems)
+        problems, unjudged = run_checks(services, coverage)
+        not_checked.extend(unjudged)
+        for found in problems:
+            extended_findings.append(found)
+            findings.append(
+                Finding(
+                    finding_type=found.finding_type,
+                    severity=found.severity,
+                    rule_id=found.aws_id,
+                    group_id=found.aws_id,
+                    instances=(),
+                    can_reach_db=False,
+                    description=found.description,
+                )
+            )
     else:
         services = {}
 

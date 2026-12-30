@@ -152,9 +152,7 @@ SNAPSHOT_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
     ),
     ("elbv2", "listener"): (
         "elbv2:listeners",
-        frozenset(
-            {"load_balancer_arn", "port", "protocol", "redirects_https", "forwards_http"}
-        ),
+        frozenset({"load_balancer_arn", "port", "protocol", "redirects_https", "forwards_http"}),
     ),
     ("elbv2", "target_group"): (
         "elbv2:target_groups",
@@ -991,8 +989,13 @@ def build_snapshot(
     }
 
 
-def observed_findings(scan: Any, *, account_ref: AccountRef, region: str) -> list[dict[str, Any]]:
-    """Turn the findings of a scan into the ``findings`` list that the API accepts."""
+def observed_findings(
+    scan: Any, *, account_ref: AccountRef, region: str, describe: bool = False
+) -> list[dict[str, Any]]:
+    """Turn the findings of a scan into the ``findings`` list that the API accepts.
+
+    With ``describe`` each one also says in words what it is, for the scan set.
+    """
     out: list[dict[str, Any]] = []
 
     def _add(service: str, rtype: str, aws_id: str, rule: str, cause: str, **more: Any) -> None:
@@ -1005,6 +1008,9 @@ def observed_findings(scan: Any, *, account_ref: AccountRef, region: str) -> lis
             resource_type=rtype,
             aws_id=aws_id,
         )
+        text = hide_accounts(str(more.pop("description", "")), account_ref.account_hash)
+        if describe:
+            more["description"] = text
         if key is not None:
             out.append({"resource_key": key, "rule": rule, "cause": cause, **more})
 
@@ -1019,6 +1025,7 @@ def observed_findings(scan: Any, *, account_ref: AccountRef, region: str) -> lis
                 f.rule_id,
                 f.finding_type,
                 f"source={rule.get('CidrIpv4') or rule.get('CidrIpv6') or 'internet'}",
+                description=f.description,
                 severity=f.severity,
                 required_reads=["ec2:security_group_rules"],
                 internet_reachable=True,
@@ -1032,6 +1039,7 @@ def observed_findings(scan: Any, *, account_ref: AccountRef, region: str) -> lis
                 f.rule_id,
                 f.finding_type,
                 "public_access_block=incomplete",
+                description=f.description,
                 severity=f.severity,
                 required_reads=["s3:buckets", "s3:public_access"],
                 internet_reachable=None,
@@ -1045,6 +1053,7 @@ def observed_findings(scan: Any, *, account_ref: AccountRef, region: str) -> lis
                 f.rule_id,
                 f.finding_type,
                 "full_admin=true",
+                description=f.description,
                 severity=f.severity,
                 required_reads=["iam:policies"],
                 internet_reachable=None,
@@ -1060,6 +1069,7 @@ def observed_findings(scan: Any, *, account_ref: AccountRef, region: str) -> lis
             f.aws_id,
             f.finding_type,
             f.cause,
+            description=f.description,
             severity=f.severity,
             required_reads=list(f.required_reads),
             internet_reachable=f.internet_reachable,

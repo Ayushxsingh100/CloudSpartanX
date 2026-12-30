@@ -513,7 +513,9 @@ def run_extended_checks(
         except Exception as exc:
             fn["Tags"] = None
             res.coverage["lambda:tags"] = "failed"
-            res.not_checked.append(f"lambda:list_tags failed for {fname} ({_is_access_denied(exc)})")
+            res.not_checked.append(
+                f"lambda:list_tags failed for {fname} ({_is_access_denied(exc)})"
+            )
         fn["UrlAuthType"] = url_auth_type
         fn["PublicPolicy"] = public_policy
         sanitized_fns.append(fn)

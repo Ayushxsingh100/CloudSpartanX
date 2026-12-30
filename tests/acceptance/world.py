@@ -230,9 +230,7 @@ def read_set(folder: Path) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
 
 def records(snapshot: dict[str, Any], service: str, kind: str) -> list[dict[str, Any]]:
     return [
-        r
-        for r in snapshot["resources"]
-        if r["service"] == service and r["resource_type"] == kind
+        r for r in snapshot["resources"] if r["service"] == service and r["resource_type"] == kind
     ]
 
 

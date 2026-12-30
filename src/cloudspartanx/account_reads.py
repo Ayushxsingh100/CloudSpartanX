@@ -108,7 +108,11 @@ def _read_ecs(r: Reader) -> dict[str, list[dict[str, Any]]]:
     arns = r.pages("ecs:clusters", "ecs", "list_clusters", "clusterArns")
     for batch in _chunks(arns, 100):
         answer = r.call(
-            "ecs:clusters", "ecs", "describe_clusters", clusters=batch, include=["TAGS"],
+            "ecs:clusters",
+            "ecs",
+            "describe_clusters",
+            clusters=batch,
+            include=["TAGS"],
             got=clusters,
         )
         for item in (answer or {}).get("clusters") or []:
@@ -158,7 +162,10 @@ def _read_ecs(r: Reader) -> dict[str, list[dict[str, Any]]]:
                 )
 
     listed = r.pages(
-        "ecs:task_definitions", "ecs", "list_task_definitions", "taskDefinitionArns",
+        "ecs:task_definitions",
+        "ecs",
+        "list_task_definitions",
+        "taskDefinitionArns",
         status="ACTIVE",
     )
     # The newest revision of each family, and every revision that a service runs.
@@ -209,9 +216,7 @@ def _tag_map(
 
 
 def _read_load_balancers(r: Reader) -> dict[str, list[dict[str, Any]]]:
-    balancers = r.pages(
-        "elbv2:load_balancers", "elbv2", "describe_load_balancers", "LoadBalancers"
-    )
+    balancers = r.pages("elbv2:load_balancers", "elbv2", "describe_load_balancers", "LoadBalancers")
     listeners: list[dict[str, Any]] = []
     r.mark("elbv2:listeners", "complete")
     r.mark("elbv2:rules", "complete")
@@ -231,7 +236,10 @@ def _read_load_balancers(r: Reader) -> dict[str, list[dict[str, Any]]]:
         r.mark("elbv2:listeners", before)
         for listener in found:
             rules = r.call(
-                "elbv2:rules", "elbv2", "describe_rules", ListenerArn=listener["ListenerArn"],
+                "elbv2:rules",
+                "elbv2",
+                "describe_rules",
+                ListenerArn=listener["ListenerArn"],
                 got=listeners,
             )
             listener["Rules"] = None if rules is None else rules.get("Rules") or []
@@ -291,8 +299,11 @@ def _read_groups_alarms_network(r: Reader) -> dict[str, list[dict[str, Any]]]:
     alarms = r.pages("cloudwatch:alarms", "cloudwatch", "describe_alarms", "MetricAlarms")
     for alarm in alarms:
         answer = r.call(
-            "cloudwatch:tags", "cloudwatch", "list_tags_for_resource",
-            ResourceARN=alarm.get("AlarmArn"), got=len(alarms) > 1,
+            "cloudwatch:tags",
+            "cloudwatch",
+            "list_tags_for_resource",
+            ResourceARN=alarm.get("AlarmArn"),
+            got=len(alarms) > 1,
         )
         alarm["Tags"] = None if answer is None else answer.get("Tags") or []
     nats = r.pages("ec2:nat_gateways", "ec2", "describe_nat_gateways", "NatGateways")
@@ -311,9 +322,7 @@ def _iam_tags(r: Reader, op: str, key: str, name: str) -> list[dict[str, Any]] |
 
 
 def _read_iam(r: Reader) -> dict[str, list[dict[str, Any]]]:
-    profiles = r.pages(
-        "iam:instance_profiles", "iam", "list_instance_profiles", "InstanceProfiles"
-    )
+    profiles = r.pages("iam:instance_profiles", "iam", "list_instance_profiles", "InstanceProfiles")
     for profile in profiles:
         # The list does not hold the tags of a profile. The single read does.
         answer = r.call(
@@ -330,6 +339,8 @@ def _read_iam(r: Reader) -> dict[str, list[dict[str, Any]]]:
         record: dict[str, Any] = {
             "RoleName": name,
             "public_trust": trust_state(name, item.get("AssumeRolePolicyDocument")),
+            # Only for the check. The snapshot never holds the text of a policy.
+            "trust_policy": item.get("AssumeRolePolicyDocument"),
             "Tags": _iam_tags(r, "list_role_tags", "RoleName", name),
         }
         for read_key, op, key, field in (

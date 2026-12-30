@@ -264,3 +264,96 @@ def test_15_05_snapshots_hold_the_listed_tags(csx, tmp_path, monkeypatch) -> Non
     old.write_text(json.dumps(snap), encoding="utf-8")
     code, said = csx("snapshot", "diff", "--old", old, "--new", old)
     assert (code, "changed=0" in said) == (0, True), said
+
+
+def test_15_06_four_checks_show_problem_clean_and_not_checked(csx, tmp_path, monkeypatch) -> None:
+    out = tmp_path / "set"
+    by_condition = {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Principal": "*",
+                "Action": "sts:AssumeRole",
+                "Condition": {"StringEquals": {"aws:PrincipalOrgID": "o-1"}},
+            }
+        ],
+    }
+    all_but = {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "NotPrincipal": {"AWS": "arn:aws:iam::123456789012:root"},
+                "Action": "sts:AssumeRole",
+            }
+        ],
+    }
+    hidden: dict[str, str] = {}
+
+    def handler(service: str, operation: str, params: Any, onward: Any) -> Any:
+        if operation == "DescribeRules" and "/unread/" in params["ListenerArn"]:
+            raise world.refused(operation)
+        if operation == "DescribeTaskDefinition" and params["taskDefinition"] == hidden.get("td"):
+            raise world.refused(operation)
+        if operation == "ListServices" and params["cluster"].endswith("/closed"):
+            raise world.refused(operation)
+        return onward()
+
+    with mock_aws():
+        net = world.network(_A)
+        world.load_balancer(_A, net, name="plain")
+        world.load_balancer(_A, net, name="moved", redirect=True)
+        world.load_balancer(_A, net, name="unread", redirect=True)
+        side = world.load_balancer(_A, net, name="side-door", redirect=True)
+        world.client("elbv2", _A).create_rule(
+            ListenerArn=side["listener"],
+            Priority=5,
+            Conditions=[{"Field": "path-pattern", "Values": ["/api/*"]}],
+            Actions=[{"Type": "forward", "TargetGroupArn": side["group"]}],
+        )
+        world.containers(_A, net)  # privileged, with a public address
+        ecs = world.client("ecs", _A)
+        for family, full in (("calm", False), ("secretive", True)):
+            made = ecs.register_task_definition(
+                family=family,
+                containerDefinitions=[
+                    {"name": "c", "image": "nginx", "memory": 64, "privileged": full}
+                ],
+            )
+            hidden["td"] = made["taskDefinition"]["taskDefinitionArn"]
+        ecs.create_service(cluster="apps", serviceName="inside", taskDefinition="calm")
+        ecs.create_cluster(clusterName="closed")
+        world.role("anyone", world.EVERYONE)
+        world.role("servers", world.SERVERS_ONLY)
+        world.role("by-condition", by_condition)
+        world.role("all-but-one", all_but)
+        world.answer_with(monkeypatch, handler)
+        code, said = csx("scan", "--fake", "--region", _A, "--out", out)
+
+    assert code == 2, said
+    index, snaps = world.read_set(out)
+    found = {(f["finding_type"], f["name"]) for f in index["findings"]}
+    checks = {
+        "ELB_HTTP_NO_HTTPS_REDIRECT",
+        "ECS_TASK_PRIVILEGED",
+        "ECS_SERVICE_PUBLIC_IP",
+        "IAM_ROLE_PUBLIC_TRUST",
+    }
+    assert {pair for pair in found if pair[0] in checks} == {
+        ("ELB_HTTP_NO_HTTPS_REDIRECT", "plain"),
+        ("ELB_HTTP_NO_HTTPS_REDIRECT", "side-door"),
+        ("ECS_TASK_PRIVILEGED", "api"),
+        ("ECS_SERVICE_PUBLIC_IP", "api"),
+        ("IAM_ROLE_PUBLIC_TRUST", "anyone"),
+    }
+    assert {f["rule"] for f in snaps[_A]["findings"]} >= checks
+    unjudged = "\n".join(index["not_checked"])
+    for name in ("unread", "by-condition", "all-but-one"):
+        assert name in unjudged and name in said
+    assert "ECS task with full rights" in unjudged  # the task definition that was refused
+    assert "ECS service with public address" in unjudged  # the services of one cluster
+    for clean in ("moved", "servers", "calm", "inside"):
+        assert f"{clean} " not in unjudged
+    for kind in checks:
+        assert kind in said

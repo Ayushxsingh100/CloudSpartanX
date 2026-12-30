@@ -27,6 +27,7 @@ from cloudspartanx.snapshot import (
     SNAPSHOT_TAGS,
     build_snapshot,
     load_snapshot,
+    observed_findings,
     write_snapshot,
 )
 
@@ -126,6 +127,9 @@ def format_scan_set(index: dict[str, Any], path: Path) -> str:
         name = f" {e['connection']}" if e.get("connection") else ""
         line = f"  account ...{e['account_last4']}{name}, {e['region']}: {e['state']}"
         lines.append(f"{line} ({e['error']})" if e.get("error") else line)
+    found = index.get("findings") or []
+    lines.append(f"Findings ({len(found)}):")
+    lines += [finding_line(f) for f in found]
     if index.get("not_checked"):
         lines.append("Not checked:")
         lines += [f"  - {m}" for m in index["not_checked"]]
@@ -136,6 +140,47 @@ def scan_exit_code(index: dict[str, Any]) -> int:
     """2 when something was not read or could not be judged."""
     gap = any(e.get("state") in ("partial", "failed") for e in index.get("entries") or [])
     return 2 if gap or index.get("not_checked") else 0
+
+
+def _listed(
+    observed: list[dict[str, Any]], snapshot: dict[str, Any], account: AccountRef, region: str
+) -> list[dict[str, Any]]:
+    """The findings of one part, with what a person needs to read them."""
+    names = {r["key"]: r.get("name") or r.get("aws_id") for r in snapshot["resources"]}
+    out = []
+    for f in observed:
+        key = f["resource_key"]
+        out.append(
+            {
+                "account_last4": account.account_last4,
+                "account_hash": account.account_hash,
+                "region": "global" if key.split(":")[2] == "global" else region,
+                "resource_key": key,
+                "name": str(names.get(key) or key.split(":", 5)[-1]),
+                "finding_type": f["rule"],
+                "cause": f["cause"],
+                "severity": f["severity"],
+                "description": f["description"],
+            }
+        )
+    return out
+
+
+_SEVERITY_ORDER: Final = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3}
+
+
+def _finding_order(f: dict[str, Any]) -> tuple[Any, ...]:
+    return (
+        _SEVERITY_ORDER.get(str(f.get("severity")), 4),
+        str(f.get("finding_type")),
+        str(f.get("resource_key")),
+        str(f.get("cause")),
+    )
+
+
+def finding_line(f: dict[str, Any]) -> str:
+    where = f"account ...{f.get('account_last4')}, {f.get('region')}"
+    return f"  - [{f.get('severity')}] {f.get('finding_type')}: {f.get('description')} ({where})"
 
 
 def scan_account_regions(
@@ -188,6 +233,7 @@ def scan_account_regions(
     region_states: dict[str, str] = {}
     entries: list[dict[str, Any]] = []
     problems: list[str] = []
+    listed: list[dict[str, Any]] = []
 
     for reg in sorted_regions:
         if reg in region_errors:
@@ -214,6 +260,13 @@ def scan_account_regions(
             captured_at=ts,
             not_checked=res.not_checked,
             tag_names=tag_names,
+        )
+        snap["findings"] = observed_findings(res, account_ref=acct_ref, region=reg)
+        listed += _listed(
+            observed_findings(res, account_ref=acct_ref, region=reg, describe=True),
+            snap,
+            acct_ref,
+            reg,
         )
         rel_name = f"snapshots/{acct_ref.account_hash[:12]}-{reg}.json"
         snap_path = out_dir / rel_name
@@ -253,6 +306,7 @@ def scan_account_regions(
         "captured_at": ts.isoformat(),
         "cloudtrail_multi_region_active": has_multi_trail,
         "not_checked": sorted(set(problems + ct_nc)),
+        "findings": sorted(listed, key=_finding_order),
         "entries": entries,
     }
     return index, region_results

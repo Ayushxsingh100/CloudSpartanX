@@ -143,48 +143,54 @@ def check_elb_http_no_https_redirect(
             state="not_checked",
             reason=f"listeners could not be read for load balancer {lb_id}",
         )
-    if not listeners:
-        return CheckOutcome(
-            state="not_checked",
-            reason=f"no listener data returned for load balancer {lb_id}",
-        )
+    unjudged = ""
     for lst in listeners:
         proto = str(lst.get("Protocol") or "").upper()
-        port = lst.get("Port")
-        if proto == "HTTP" or port == 80:
-            actions = lst.get("DefaultActions")
-            if not isinstance(actions, list) or not actions:
-                return CheckOutcome(
-                    state="not_checked",
-                    reason=f"HTTP listener on {lb_id} has missing DefaultActions",
-                )
-            redirects_https = any(
-                isinstance(a, Mapping)
-                and str(a.get("Type") or "").lower() == "redirect"
-                and str((a.get("RedirectConfig") or {}).get("Protocol") or "").upper() == "HTTPS"
-                for a in actions
-            )
-            if not redirects_https:
-                return CheckOutcome(
-                    state="problem",
-                    finding=Phase15Finding(
-                        finding_type="ELB_HTTP_NO_HTTPS_REDIRECT",
-                        severity="Medium",
-                        service="elbv2",
-                        resource_type="load_balancer",
-                        aws_id=lb_id,
-                        cause="http_listener_without_https_redirect",
-                        description=(
-                            f"Internet-facing load balancer {lb.get('LoadBalancerName') or lb_id} "
-                            "serves HTTP without redirecting to HTTPS"
-                        ),
-                        required_reads=("elbv2:load_balancers", "elbv2:listeners"),
-                        internet_reachable=True,
-                        reaches_db=None,
-                        sensitive_data=None,
-                    ),
-                )
+        if not proto:
+            unjudged = f"a listener of load balancer {lb_id} has no protocol"
+            continue
+        if proto != "HTTP":
+            # A network balancer passes bytes on. What runs on port 80 behind it is unknown.
+            if proto in ("TCP", "TCP_UDP") and lst.get("Port") == 80:
+                unjudged = f"load balancer {lb_id} passes port 80 on, and may carry plain HTTP"
+            continue
+        actions = lst.get("DefaultActions")
+        if not isinstance(actions, list) or not actions:
+            unjudged = f"HTTP listener on {lb_id} has missing DefaultActions"
+            continue
+        rules = lst.get("Rules", [])
+        extra = [r.get("Actions") or [] for r in rules or [] if not r.get("IsDefault")]
+        if any(serves_http(a) for a in (actions, *extra)):
+            return CheckOutcome(state="problem", finding=_http_finding(lb, lb_id))
+        if rules is None:
+            unjudged = f"the listener rules of load balancer {lb_id} could not be read"
+    if unjudged:
+        return CheckOutcome(state="not_checked", reason=unjudged)
     return CheckOutcome(state="clean")
+
+
+def _http_finding(lb: Mapping[str, Any], lb_id: str) -> Phase15Finding:
+    classic = not lb.get("LoadBalancerArn")
+    return Phase15Finding(
+        finding_type="ELB_HTTP_NO_HTTPS_REDIRECT",
+        severity="Medium",
+        service="elb" if classic else "elbv2",
+        resource_type="classic_load_balancer" if classic else "load_balancer",
+        aws_id=lb_id,
+        cause="http_listener_without_https_redirect",
+        description=(
+            f"Internet-facing load balancer {lb.get('LoadBalancerName') or lb_id} "
+            "serves HTTP without redirecting to HTTPS"
+        ),
+        required_reads=(
+            ("elb:load_balancers",)
+            if classic
+            else ("elbv2:load_balancers", "elbv2:listeners", "elbv2:rules")
+        ),
+        internet_reachable=True,
+        reaches_db=None,
+        sensitive_data=None,
+    )
 
 
 def check_ecs_task_privileged(task_def_id: str, task_attrs: Mapping[str, Any]) -> CheckOutcome:
@@ -250,15 +256,8 @@ def trust_state(role_name: str, trust_policy: Any) -> bool | None:
 
 
 def _principal_is_wildcard(principal: Any) -> bool:
-    if principal == "*":
-        return True
-    if isinstance(principal, Mapping):
-        aws_p = principal.get("AWS")
-        if aws_p == "*":
-            return True
-        if isinstance(aws_p, list) and "*" in aws_p:
-            return True
-    return False
+    values = principal.values() if isinstance(principal, Mapping) else [principal]
+    return any(v == "*" or (isinstance(v, list) and "*" in v) for v in values)
 
 
 def check_iam_role_public_trust(role_name: str, trust_policy: Any) -> CheckOutcome:
@@ -297,24 +296,27 @@ def check_iam_role_public_trust(role_name: str, trust_policy: Any) -> CheckOutco
             reason=f"IAM role {role_name} trust policy has no Statement list",
         )
 
+    unjudged = ""
     for stmt in stmts:
-        if not isinstance(stmt, Mapping):
-            return CheckOutcome(
-                state="not_checked",
-                reason=f"IAM role {role_name} trust policy has an invalid statement",
-            )
-        if str(stmt.get("Effect") or "") != "Allow":
+        if not isinstance(stmt, Mapping) or stmt.get("Effect") not in ("Allow", "Deny"):
+            unjudged = f"IAM role {role_name} trust policy has an invalid statement"
+            continue
+        if stmt["Effect"] != "Allow":
+            continue
+        if "NotPrincipal" in stmt:
+            unjudged = f"IAM role {role_name} trust policy uses NotPrincipal"
             continue
         if not _principal_is_wildcard(stmt.get("Principal")):
             continue
         if stmt.get("Condition"):
-            return CheckOutcome(
-                state="not_checked",
-                reason=(
-                    f"IAM role {role_name} trust policy has wildcard principal "
-                    "with unjudged condition"
-                ),
+            unjudged = (
+                f"IAM role {role_name} trust policy has wildcard principal "
+                "with unjudged condition"
             )
+            continue
+        if any(isinstance(s, Mapping) and s.get("Effect") == "Deny" for s in stmts):
+            unjudged = f"IAM role {role_name} trust policy allows everyone and also denies some"
+            continue
         return CheckOutcome(
             state="problem",
             finding=Phase15Finding(
@@ -325,10 +327,85 @@ def check_iam_role_public_trust(role_name: str, trust_policy: Any) -> CheckOutco
                 aws_id=role_name,
                 cause="trust_principal=*",
                 description=f"IAM role {role_name} allows any AWS principal to assume it",
-                required_reads=("iam:policies",),
+                required_reads=("iam:roles",),
                 internet_reachable=True,
                 reaches_db=None,
                 sensitive_data=None,
             ),
         )
+    if unjudged:
+        return CheckOutcome(state="not_checked", reason=unjudged)
     return CheckOutcome(state="clean")
+
+
+# The four checks, and the reads that each one needs for its answer about the whole region.
+_CHECK_READS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
+    (
+        "HTTP without HTTPS",
+        ("elbv2:load_balancers", "elbv2:listeners", "elbv2:rules", "elb:load_balancers"),
+    ),
+    ("ECS task with full rights", ("ecs:task_definitions",)),
+    ("ECS service with public address", ("ecs:clusters", "ecs:services")),
+    ("Role that everyone may take", ("iam:roles",)),
+)
+
+
+def _classic_outcome(lb: Mapping[str, Any]) -> CheckOutcome:
+    """A classic load balancer cannot redirect, so every HTTP listener serves plain HTTP."""
+    name = str(lb.get("LoadBalancerName") or "")
+    scheme = lb.get("Scheme")
+    described = lb.get("ListenerDescriptions")
+    if scheme == "internal":
+        return CheckOutcome(state="clean")
+    if scheme != "internet-facing" or described is None:
+        return CheckOutcome(state="not_checked", reason=f"load balancer {name} missing scheme")
+    for item in described:
+        if str((item.get("Listener") or {}).get("Protocol") or "").upper() == "HTTP":
+            return CheckOutcome(state="problem", finding=_http_finding(lb, name))
+    return CheckOutcome(state="clean")
+
+
+def run_checks(
+    parts: Mapping[str, Any], coverage: Mapping[str, str]
+) -> tuple[list[Phase15Finding], list[str]]:
+    """Run the four checks on what was read. Returns (problems, what could not be judged)."""
+    found: list[Phase15Finding] = []
+    unjudged: list[str] = []
+
+    def _take(check: str, what: str, outcome: CheckOutcome) -> None:
+        if outcome.finding is not None:
+            found.append(outcome.finding)
+        elif outcome.state == "not_checked":
+            unjudged.append(f"{check}: {what} : {outcome.reason}")
+
+    by_balancer: dict[str, list[Mapping[str, Any]]] = {}
+    for listener in parts.get("listeners") or []:
+        by_balancer.setdefault(str(listener.get("LoadBalancerArn")), []).append(listener)
+    for lb in parts.get("load_balancers") or []:
+        listeners = by_balancer.get(str(lb.get("LoadBalancerArn")), [])
+        if not lb.get("listeners_read", True):
+            listeners = None
+        outcome = check_elb_http_no_https_redirect(lb, listeners)
+        _take("HTTP without HTTPS", str(lb.get("LoadBalancerName")), outcome)
+    for lb in parts.get("classic_load_balancers") or []:
+        _take("HTTP without HTTPS", str(lb.get("LoadBalancerName")), _classic_outcome(lb))
+    for td in parts.get("ecs_task_definitions") or []:
+        arn = str(td.get("taskDefinitionArn"))
+        outcome = check_ecs_task_privileged(arn, td)
+        _take("ECS task with full rights", str(td.get("family")), outcome)
+    for svc in parts.get("ecs_services") or []:
+        outcome = check_ecs_service_public_ip(str(svc.get("serviceArn")), svc)
+        _take("ECS service with public address", str(svc.get("serviceName")), outcome)
+    for role in parts.get("iam_roles") or []:
+        name = str(role.get("RoleName"))
+        outcome = check_iam_role_public_trust(name, role.get("trust_policy"))
+        _take("Role that everyone may take", name, outcome)
+
+    for check, reads in _CHECK_READS:
+        missing = [r for r in reads if coverage.get(r) in ("partial", "failed")]
+        if missing:
+            unjudged.append(
+                f"{check}: not checked for everything, because a read is incomplete "
+                f"({', '.join(missing)})"
+            )
+    return found, unjudged
