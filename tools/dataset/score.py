@@ -1,75 +1,127 @@
-"""Model-free scorer for guard-rule predictions (Phase 11D).
+"""Score answers for the guard rule test. No model is needed for scoring (Phase 11).
 
-Scores answers by the Phase 9 verifier/validator — never by string comparison.
-Accepted-but-wrong policies carry a 5x penalty compared to safe refusals.
+An answers file has one JSON object per line: {"id": "test-0001", "answer": "<raw model text>"}.
+Every answer goes through the check that the product uses. An accepted rule that is wrong counts
+five times, because a person may switch it on. A question is always safe.
+
+    python tools/dataset/score.py                          # the program without a model
+    python tools/dataset/score.py --answers answers.jsonl  # the model, and program plus model
 """
 
 from __future__ import annotations
 
+import argparse
 import json
-from typing import Any
+import sys
+from pathlib import Path
+from typing import Any, Final
 
-from cloudspartanx.guard_policy import PolicyRejectedError, validate_policy
-from cloudspartanx.guard_verifier import verify_policy
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from make_dataset import SAVED_TEST, load_rows  # noqa: E402
+from sentences import ONLY_IN_TEST  # noqa: E402
+
+from cloudspartanx.guard_ai import check_ai_reading  # noqa: E402
+from cloudspartanx.guard_rules import prepare_rule  # noqa: E402
+from cloudspartanx.guard_words import RuleReading, read_rule  # noqa: E402
+
+WRONG_COUNTS: Final = 5
 
 
-def score_predictions(
-    gold: list[dict[str, Any]],
-    preds: list[dict[str, Any]],
-) -> dict[str, Any]:
-    by_text = {str(p.get("text", "")): p for p in preds if isinstance(p, dict)}
-    counts = {
-        "total": len(gold),
-        "correct": 0,
-        "safe_refusal": 0,
-        "false_accept": 0,
-        "invalid_json": 0,
-        "wrong_other": 0,
+def _same_rule(reading: RuleReading, answer: dict[str, Any]) -> bool:
+    """Same kind and same values. The order of server types does not matter."""
+
+    def plain(params: dict[str, Any]) -> dict[str, Any]:
+        return {
+            k: (
+                sorted(v)
+                if isinstance(v, list)
+                else v.replace("\\-", "-") if isinstance(v, str) else float(v)
+            )
+            for k, v in params.items()
+        }
+
+    return reading.template == answer["template"] and plain(reading.params) == plain(
+        answer["params"]
+    )
+
+
+def judge(reading: RuleReading | None, answer: dict[str, Any]) -> str:
+    """right_rule, wrong_rule, right_question, missed_rule or broken."""
+    wants_rule = answer["template"] != "none"
+    if reading is None:
+        return "broken"
+    if reading.status != "rule":
+        return "missed_rule" if wants_rule else "right_question"
+    try:
+        prepare_rule(reading.template, reading.params)
+    except ValueError:
+        return "broken"
+    return "right_rule" if wants_rule and _same_rule(reading, answer) else "wrong_rule"
+
+
+def _summary(rows: list[dict[str, Any]], results: list[str]) -> dict[str, Any]:
+    names = ("right_rule", "right_question", "missed_rule", "broken", "wrong_rule")
+    out: dict[str, Any] = {name: results.count(name) for name in names}
+    out["sentences"] = len(rows)
+    out["points"] = out["right_rule"] + out["right_question"] - WRONG_COUNTS * out["wrong_rule"]
+    new = [r for row, r in zip(rows, results, strict=True) if row["kind"] in ONLY_IN_TEST]
+    out["right_rule_new_kinds"] = f"{new.count('right_rule')} of {len(new)}"
+    out["wrong"] = [
+        f"{row['id']} {row['kind']}"
+        for row, r in zip(rows, results, strict=True)
+        if r == "wrong_rule"
+    ]
+    return out
+
+
+def score(
+    rows: list[dict[str, Any]], answers: dict[str, str] | None = None
+) -> dict[str, dict[str, Any]]:
+    """Score the program alone and, with answers, the model alone and both together."""
+    program = [read_rule(row["text"]) for row in rows]
+    out = {
+        "program": _summary(
+            rows, [judge(p, r["answer"]) for p, r in zip(program, rows, strict=True)]
+        )
     }
-    for row in gold:
-        pred = by_text.get(str(row["text"]))
-        if pred is None or not isinstance(pred, dict):
-            counts["invalid_json"] += 1
-            continue
-        gold_label = row["label"]
-        pred_label = pred.get("label")
-        if gold_label in ("refuse", "question"):
-            if pred_label in ("refuse", "question"):
-                counts["correct"] += 1
-            elif pred_label == "accept":
-                counts["false_accept"] += 1
-            else:
-                counts["wrong_other"] += 1
-            continue
+    if answers is None:
+        return out
+    if unknown := set(answers) - {row["id"] for row in rows}:
+        raise ValueError(f"answers for sentences that are not in the test: {sorted(unknown)[:3]}")
+    model = [
+        check_ai_reading(answers[r["id"]], r["text"])[0] if r["id"] in answers else None
+        for r in rows
+    ]
+    out["model"] = _summary(rows, [judge(m, r["answer"]) for m, r in zip(model, rows, strict=True)])
+    # The product asks a model only after a question, and keeps the question if the model fails.
+    both = [
+        m if p.status == "question" and not p.options and m and m.status == "rule" else p
+        for p, m in zip(program, model, strict=True)
+    ]
+    out["program_and_model"] = _summary(
+        rows, [judge(b, r["answer"]) for b, r in zip(both, rows, strict=True)]
+    )
+    return out
 
-        # Gold expects accept with policy
-        if pred_label in ("refuse", "question"):
-            counts["safe_refusal"] += 1
-            continue
-        pol = pred.get("policy")
-        if not isinstance(pol, dict):
-            counts["invalid_json"] += 1
-            continue
-        try:
-            validate_policy(pol)
-        except PolicyRejectedError:
-            counts["false_accept"] += 1
-            continue
-        spec = row.get("spec")
-        ver = verify_policy(pol, spec) if spec else None
-        if ver is not None and ver.tested_status == "verified":
-            counts["correct"] += 1 if ver.passed else 0
-            if not ver.passed:
-                counts["false_accept"] += 1
-        elif ver is not None and ver.failures == ("no generated test cases for spec",):
-            # Templates without generated edge cases match on policy JSON equality.
-            if json.dumps(pol, sort_keys=True) == json.dumps(row["policy"], sort_keys=True):
-                counts["correct"] += 1
-            else:
-                counts["false_accept"] += 1
-        else:
-            counts["false_accept"] += 1
 
-    penalty = counts["false_accept"] * 5 + counts["safe_refusal"] + counts["invalid_json"] * 2
-    counts["weighted_error"] = penalty
-    return counts
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--answers", help="answers file, one JSON object per line")
+    parser.add_argument("--test", default=str(SAVED_TEST))
+    args = parser.parse_args()
+    answers = None
+    if args.answers:
+        lines = load_rows(Path(args.answers))
+        answers = {line["id"]: str(line["answer"]) for line in lines}
+        if len(answers) != len(lines):
+            raise ValueError("a sentence has two answers")
+        seconds = sorted(float(line["seconds"]) for line in lines if "seconds" in line)
+        if seconds:
+            print(f"Middle answer time: {seconds[len(seconds) // 2]:.1f} seconds")
+    print(json.dumps(score(load_rows(Path(args.test)), answers), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

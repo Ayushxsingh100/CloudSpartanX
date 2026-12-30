@@ -4,6 +4,8 @@ All notable changes are recorded here. No `1.0` tag or release has been publishe
 
 ## Unreleased
 
+- **Preparation of an own small model (Phase 11, 29 December 2026):** 1,830 training sentences and a separate test of 306 for all 13 kinds of guard rule, pass marks written before any result, scoring with the product's own check, a training script with a notebook. No model was trained or run. Repaired: a full stop at the end of a name rule was read as a part of the name.
+
 - **Website with real data (Phase 13, 29 December 2026):** the eight project pages read the API: dashboard, resources, findings, map, guard rules, fixes, history and settings. You can accept a finding, write and switch rules, decide about a fix, and manage members and tokens there. Without an API they show saved real answers, marked as example data. The API now also gives the age state of a scan, the test cases of a rule, the reason of an accepted finding, and the cost in a check result.
 
 - **Approvals, drift and messages (Phase 12, 29 December 2026):** approvals for one exact version of a change, in the database (migration `0005`), the API and `cloudspartanx approval`; a merged fix is Trusted only after a later complete scan; `cloudspartanx drift` compares the Terraform state with a snapshot; `cloudspartanx upload`; signed webhook messages from a separate process that is off by default. Nothing is applied to AWS.

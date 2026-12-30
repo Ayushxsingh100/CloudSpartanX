@@ -1,0 +1,8 @@
+# Only for the training on a GPU, never for the product. Checked together on 29 December 2026.
+torch==2.16.0
+transformers==5.27.1
+trl==1.21.0
+peft==0.22.0
+bitsandbytes==0.51.0
+datasets==5.2.0
+accelerate==1.16.0
