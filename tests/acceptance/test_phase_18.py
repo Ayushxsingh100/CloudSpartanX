@@ -590,3 +590,53 @@ def test_18_13_six_starter_rules(csx, tmp_path, monkeypatch) -> None:
     assert checked.count(": clean: 0 breaking") == 3
     assert len(_messages(watched)) == 3
     assert "no-open-port-22" not in without
+
+
+def test_18_14_score_uses_the_saved_snapshots(csx, tmp_path, monkeypatch) -> None:
+    time = _Clock(monkeypatch)
+    start = time.now
+    rules = _rules(csx, tmp_path, "no database may be public", _HOURS)
+    data = tmp_path / "d"
+
+    def run(day: float) -> None:
+        time.now = start + timedelta(days=day)
+        code, said = csx("watch", "--once", "--fake", "--rules", rules, "--data", data)
+        assert code == 0, said
+
+    def score() -> dict[str, dict[str, Any]]:
+        code, said = csx("guard", "score", "--data", data)
+        assert code == 0, said
+        return {row["rule_id"]: row for row in json.loads(said)}
+
+    def saved() -> int:
+        with sqlite3.connect(data / "watcher.db") as db:
+            count = db.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0]
+        db.close()
+        return int(count)
+
+    with mock_aws():
+        run(0)
+        net = world.network("us-east-1")
+        for _ in range(25):
+            world.server("us-east-1", net["a"], net["sg"])
+        run(10)
+        early = score()
+        run(20)
+        later = score()
+        before = saved()
+        run(105)
+
+    assert early["server-max-6h"]["hint"] == "too early"
+    assert early["server-max-6h"]["fired"] == 25
+    # The history starts with the first snapshot, not with the first alert.
+    assert early["no-public-rds"]["history_days"] == 10.0
+    assert later["server-max-6h"] == {
+        "rule_id": "server-max-6h",
+        "history_days": 20.0,
+        "fired": 25,
+        "resolved_within_24h": 0,
+        "avg_alerts_per_day": 1.25,
+        "hint": "likely too noisy",
+    }
+    assert later["no-public-rds"]["hint"] == "ok" and later["no-public-rds"]["fired"] == 0
+    assert before == 3 and saved() == 2
