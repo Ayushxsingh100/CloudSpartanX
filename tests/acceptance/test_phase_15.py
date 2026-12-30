@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import boto3
 import world
 from moto import mock_aws
 
@@ -455,3 +456,80 @@ def test_15_09_all_regions_without_a_gap(csx, tmp_path, monkeypatch) -> None:
         )
     assert refused_code != 0 and "AccessDenied" in refused_said
     assert not (tmp_path / "refused").exists()
+
+
+_ACCOUNTS = ("111111111111", "222222222222", "333333333333")
+
+
+def _connections(tmp_path, monkeypatch, *accounts: str, regions: tuple[str, ...] = _FOUR) -> Any:
+    """A connections file with one role for each account, and its external ID."""
+    monkeypatch.setenv("CSX_EXTERNAL_ID", "secret-external-id-0001")
+    listed = ", ".join(f'"{r}"' for r in regions)
+    text = "".join(
+        f'[[connections]]\nname = "acct-{number[0]}"\n'
+        f'role_arn = "arn:aws:iam::{number}:role/reader"\n'
+        f'external_id_env = "CSX_EXTERNAL_ID"\nregions = [{listed}]\n'
+        for number in accounts
+    )
+    path = tmp_path / "connections.toml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _in_account(number: str, region: str) -> Any:
+    keys = world.client("sts").assume_role(
+        RoleArn=f"arn:aws:iam::{number}:role/reader", RoleSessionName="setup"
+    )["Credentials"]
+    return boto3.client(
+        "ec2",
+        region_name=region,
+        aws_access_key_id=keys["AccessKeyId"],
+        aws_secret_access_key=keys["SecretAccessKey"],
+        aws_session_token=keys["SessionToken"],
+    )
+
+
+def test_15_10_scan_all_connections(csx, tmp_path, monkeypatch) -> None:
+    path = _connections(tmp_path, monkeypatch, *_ACCOUNTS)
+    with mock_aws():
+        for count, number in enumerate(_ACCOUNTS, start=1):
+            for _ in range(count):  # the account number tells how many networks it has
+                _in_account(number, _A).create_vpc(CidrBlock="10.9.0.0/16")
+        code, said = csx("scan", "--fake", "--connections", path, "--out", tmp_path / "three")
+        # A fourth connection whose external ID is not set.
+        broken = '[[connections]]\nname = "gone"\nrole_arn = "arn:aws:iam::444444444444:role/r"\n'
+        broken += 'external_id_env = "CSX_NOT_SET"\nregions = ["us-east-1", "eu-west-1"]\n'
+        path.write_text(path.read_text(encoding="utf-8") + broken, encoding="utf-8")
+        second, told = csx("scan", "--fake", "--connections", path, "--out", tmp_path / "four")
+
+    index, snaps = world.read_set(tmp_path / "three")
+    assert code == 0, said
+    assert len(index["entries"]) == 12
+    assert {e["state"] for e in index["entries"]} == {"complete"}
+    networks = {
+        e["account_last4"]: len(
+            [r for r in _snapshot(tmp_path / "three", e)["resources"] if _custom_vpc(r)]
+        )
+        for e in index["entries"]
+        if e["region"] == _A
+    }
+    assert networks == {"1111": 1, "2222": 2, "3333": 3}
+
+    index, _ = world.read_set(tmp_path / "four")
+    assert second == 2, told
+    failed = [e for e in index["entries"] if e["connection"] == "gone"]
+    assert [(e["region"], e["state"]) for e in sorted(failed, key=lambda e: e["region"])] == [
+        ("eu-west-1", "failed"),
+        ("us-east-1", "failed"),
+    ]
+    assert "CSX_NOT_SET is not set" in told
+    others = [e for e in index["entries"] if e["connection"] != "gone"]
+    assert len(others) == 12 and {e["state"] for e in others} == {"complete"}
+
+
+def _snapshot(folder, entry) -> dict[str, Any]:
+    return json.loads((folder / entry["snapshot_file"]).read_text(encoding="utf-8"))
+
+
+def _custom_vpc(record: dict[str, Any]) -> bool:
+    return record["resource_type"] == "vpc" and record["attributes"]["cidr_block"] == "10.9.0.0/16"

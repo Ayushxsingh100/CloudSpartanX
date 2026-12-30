@@ -12,6 +12,7 @@ import os
 import re
 import secrets
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -22,6 +23,7 @@ from botocore.exceptions import ClientError
 
 from cloudspartanx.aws_session import (
     READ_ONLY_IAM_ACTIONS,
+    error_code,
     install_read_only_guard,
 )
 from cloudspartanx.fake_aws import is_moto_active
@@ -311,6 +313,36 @@ def open_connection_session(
     return assumed, actual_account
 
 
+def session_factory(conn: Connection, session: boto3.Session) -> Callable[[str], boto3.Session]:
+    """A new guarded session for any region, with the login of an opened connection."""
+    if conn.profile:
+
+        def make(region: str) -> boto3.Session:
+            out = boto3.Session(profile_name=conn.profile, region_name=region)
+            install_read_only_guard(out)
+            return out
+
+        return make
+    keys = session.get_credentials().get_frozen_credentials()
+
+    def make_from_keys(region: str) -> boto3.Session:
+        out = boto3.Session(
+            aws_access_key_id=keys.access_key,
+            aws_secret_access_key=keys.secret_key,
+            aws_session_token=keys.token,
+            region_name=region,
+        )
+        install_read_only_guard(out)
+        return out
+
+    return make_from_keys
+
+
+def connection_reason(exc: Exception) -> str:
+    """Why a connection does not open. Never holds a message of AWS or a secret."""
+    return str(exc) if isinstance(exc, ConnectionError) else error_code(exc)
+
+
 def check_connection(
     conn: Connection,
     *,
@@ -344,7 +376,7 @@ def check_connection(
             "account_last4": None,
             "refused": [],
             "not_tested": [],
-            "error": f"{type(exc).__name__}: {exc}",
+            "error": connection_reason(exc),
         }
 
     refused: list[str] = []

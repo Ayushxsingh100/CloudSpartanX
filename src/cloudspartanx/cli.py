@@ -351,10 +351,50 @@ def _safe_reason(exc: Exception) -> str:
     return error_code(exc)
 
 
+def _scan_connections(args: argparse.Namespace) -> int:
+    """``scan --connections``: every connection of the file, in one scan set."""
+    try:
+        import contextlib
+
+        from cloudspartanx.connections import load_connections
+        from cloudspartanx.scan_set import (
+            format_scan_set,
+            scan_connections,
+            scan_exit_code,
+            write_scan_set,
+        )
+
+        conns = load_connections(Path(args.connections))
+        out_dir = Path(args.out) if args.out else Path(".cloudspartanx") / "scan-set"
+        if args.fake:
+            from moto import mock_aws
+
+            simulated: Any = mock_aws()
+        else:
+            simulated = contextlib.nullcontext()
+        with simulated:
+            index = scan_connections(
+                conns,
+                out_dir=out_dir,
+                regions=list(args.region or []),
+                all_regions=bool(args.all_regions),
+                allow_real_aws=not args.fake,
+                tag_names=_tag_names(args),
+            )
+        path = write_scan_set(index, out_dir)
+        print(format_scan_set(index, path))
+        return scan_exit_code(index)
+    except Exception as exc:
+        print(f"Error: {_safe_reason(exc)}", file=sys.stderr)
+        return 3
+
+
 def _cmd_scan(args: argparse.Namespace) -> int:
     if bool(args.fake) == bool(args.aws):
         print("Error: give exactly one of --fake or --aws", file=sys.stderr)
         return 3
+    if args.connections:
+        return _scan_connections(args)
     if args.all_regions or args.out or (args.region and len(args.region) > 1):
         try:
             from cloudspartanx.aws_session import create_read_only_session
@@ -1264,6 +1304,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--region", action="append", help="AWS region (may be repeated)")
     p_scan.add_argument("--all-regions", action="store_true", help="Scan all opted-in AWS regions")
     p_scan.add_argument("--out", help="Output folder for cloudspartanx-scan-set-1")
+    p_scan.add_argument("--connections", help="Scan every connection of this connections.toml")
     p_scan.add_argument("--state", help="Path to a Terraform state file (required with --aws)")
     p_scan.add_argument("--state-s3", help="S3 URI (s3://bucket/key) of the Terraform state file")
     p_scan.add_argument("--findings-out", help="Write masked cloudspartanx-findings-1 JSON file")

@@ -20,7 +20,15 @@ from botocore.exceptions import ClientError
 
 from cloudspartanx.aws_session import error_code, install_read_only_guard
 from cloudspartanx.clock import utc_now
-from cloudspartanx.connections import DEFAULT_BOTO_CONFIG
+from cloudspartanx.connections import (
+    DEFAULT_BOTO_CONFIG,
+    Connection,
+    ConnectionError,
+    connection_reason,
+    ensure_unique_accounts,
+    open_connection_session,
+    session_factory as connection_sessions,
+)
 from cloudspartanx.identity import AccountRef, make_account_ref
 from cloudspartanx.checks_ext import ExtendedFinding
 from cloudspartanx.scan import Finding, ScanResult, scan_aws
@@ -450,13 +458,102 @@ def merge_scan_sets(
     ts = (now or utc_now()).astimezone(UTC)
     entries: list[dict[str, Any]] = []
     not_checked: list[str] = []
+    findings: list[dict[str, Any]] = []
     for idx in indices:
         entries.extend(idx.get("entries") or [])
         not_checked.extend(idx.get("not_checked") or [])
+        findings.extend(idx.get("findings") or [])
     entries.sort(key=lambda e: (e.get("account_hash", ""), e.get("region", "")))
     return {
         "schema": SCAN_SET_SCHEMA,
         "captured_at": ts.isoformat(),
         "not_checked": sorted(set(not_checked)),
         "entries": entries,
+        "findings": sorted(findings, key=_finding_order),
     }
+
+
+def _broken_entries(
+    conn: Connection, regions: list[str], reason: str
+) -> list[dict[str, Any]]:
+    """A connection that does not work is in the set as failed, never left out."""
+    account = make_account_ref(conn.expected_account_id) if conn.expected_account_id else None
+    return [
+        {
+            "account_hash": account.account_hash if account else "",
+            "account_last4": account.account_last4 if account else "????",
+            "connection": conn.name,
+            "region": region,
+            "state": "failed",
+            "snapshot_file": None,
+            "sha256": None,
+            "error": reason,
+        }
+        for region in regions or ["all"]
+    ]
+
+
+def scan_connections(
+    conns: list[Connection],
+    *,
+    out_dir: Path,
+    regions: list[str],
+    all_regions: bool = False,
+    allow_real_aws: bool = False,
+    tag_names: tuple[str, ...] = SNAPSHOT_TAGS,
+) -> dict[str, Any]:
+    """Scan every enabled connection into one set.
+
+    All logins are opened and compared before anything is read.
+    """
+    opened: list[tuple[Connection, boto3.Session, str]] = []
+    broken: list[tuple[Connection, str]] = []
+    for conn in conns:
+        if not conn.enabled:
+            continue
+        probe = (list(conn.regions) or regions or ["us-east-1"])[0]
+        try:
+            session, account_id = open_connection_session(
+                conn, region=probe, allow_real_aws=allow_real_aws
+            )
+        except Exception as exc:
+            broken.append((conn, connection_reason(exc)))
+            continue
+        opened.append((conn, session, account_id))
+    if not opened and not broken:
+        raise ConnectionError("the connections file has no enabled connection")
+    ensure_unique_accounts([(conn, account_id) for conn, _, account_id in opened])
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    indices: list[dict[str, Any]] = []
+    for conn, session, account_id in opened:
+        make = connection_sessions(conn, session)
+        wanted, off = list(conn.regions) or regions, []
+        if all_regions:
+            enabled, switched_off, problem = discover_regions(session)
+            if problem:
+                broken.append((conn, problem))
+                continue
+            wanted = sorted(set(conn.regions) & set(enabled)) if conn.regions else enabled
+            off = sorted(set(conn.regions) & set(switched_off)) if conn.regions else switched_off
+        if not wanted:
+            broken.append((conn, "no regions: name them, or give --region or --all-regions"))
+            continue
+        index, _ = scan_account_regions(
+            session_factory=make,
+            account_id=account_id,
+            regions=wanted,
+            off_regions=off,
+            out_dir=out_dir,
+            allow_real_aws=allow_real_aws,
+            tag_names=tag_names,
+        )
+        for entry in index["entries"]:
+            entry["connection"] = conn.name
+        indices.append(index)
+
+    merged = merge_scan_sets(indices)
+    for conn, reason in broken:
+        merged["entries"] += _broken_entries(conn, list(conn.regions) or regions, reason)
+    merged["entries"].sort(key=lambda e: (e["account_hash"], e["connection"], e["region"]))
+    return merged
