@@ -357,3 +357,37 @@ def test_15_06_four_checks_show_problem_clean_and_not_checked(csx, tmp_path, mon
         assert f"{clean} " not in unjudged
     for kind in checks:
         assert kind in said
+
+
+def _open_ssh(region: str, group: str) -> None:
+    world.client("ec2", region).authorize_security_group_ingress(
+        GroupId=group, IpProtocol="tcp", FromPort=22, ToPort=22, CidrIp="0.0.0.0/0"
+    )
+
+
+def test_15_07_the_set_keeps_the_findings_of_all_regions(csx, tmp_path, monkeypatch) -> None:
+    out = tmp_path / "set"
+    asked: list[str] = []
+
+    def handler(service: str, operation: str, params: Any, onward: Any) -> Any:
+        if service in ("s3", "iam") and operation.startswith("List"):
+            asked.append(f"{service}:{operation}")
+        return onward()
+
+    with mock_aws():
+        for region in (_A, _B):
+            _open_ssh(region, world.network(region)["sg"])
+        world.client("s3").create_bucket(Bucket="open-bucket")
+        world.answer_with(monkeypatch, handler)
+        scanned, _ = csx("scan", "--fake", "--region", _A, "--region", _B, "--out", out)
+    asked_while_scanning = list(asked)
+    code, said = csx("findings", "--scan-set", out)
+
+    assert (scanned, code) == (0, 0), said
+    ssh = [line for line in said.splitlines() if "SSH_OPEN_TO_INTERNET" in line]
+    assert len(ssh) == 2 and _A in "".join(ssh) and _B in "".join(ssh)
+    public = [line for line in said.splitlines() if "S3_PUBLIC_ACCESS_NOT_BLOCKED" in line]
+    assert len(public) == 1 and "open-bucket" in public[0] and "global" in public[0]
+    assert asked_while_scanning.count("s3:ListBuckets") == 1
+    assert asked_while_scanning.count("iam:ListRoles") == 2  # one pass: inline rules and checks
+    assert asked_while_scanning.count("iam:ListPolicies") == 1

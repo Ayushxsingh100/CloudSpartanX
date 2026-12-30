@@ -978,7 +978,14 @@ def _cmd_snapshot_diff(args: argparse.Namespace) -> int:
 
 def _cmd_findings(args: argparse.Namespace) -> int:
     try:
-        data = json.loads(Path(args.file).read_text(encoding="utf-8"))
+        missing = False
+        if args.scan_set:
+            from cloudspartanx.scan_set import load_scan_set, missing_parts
+
+            data, _snaps = load_scan_set(Path(args.scan_set))
+            missing = bool(missing_parts(data))
+        else:
+            data = json.loads(Path(args.file).read_text(encoding="utf-8"))
         items = data.get("findings") if isinstance(data, dict) else data
         if not isinstance(items, list):
             raise ValueError("findings file must contain a list of findings")
@@ -995,7 +1002,16 @@ def _cmd_findings(args: argparse.Namespace) -> int:
         if args.json:
             print(json.dumps({"findings": filtered, "count": len(filtered)}, indent=2))
         else:
-            print(f"Findings ({len(filtered)}):")
+            count = f"at least {len(filtered)}" if missing else str(len(filtered))
+            print(f"Findings ({count}):")
+            if args.scan_set:
+                from cloudspartanx.scan_set import finding_line
+
+                for item in filtered:
+                    print(finding_line(item))
+                for gap in missing_parts(data) if missing else []:
+                    print(f"Not read: {gap}")
+                return 0
             for item in filtered:
                 f = item.get("finding", item) if isinstance(item, dict) else {}
                 print(
@@ -1381,7 +1397,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_snap_diff.set_defaults(func=_cmd_snapshot_diff)
 
     p_find = sub.add_parser("findings", help="List and filter findings from a local JSON file")
-    p_find.add_argument("--file", required=True, help="Path to a findings JSON file")
+    source = p_find.add_mutually_exclusive_group(required=True)
+    source.add_argument("--file", help="Path to a findings JSON file")
+    source.add_argument("--scan-set", help="Scan set folder or scan-set.json")
     p_find.add_argument("--severity", help="Filter by severity (High, Medium, Low)")
     p_find.add_argument("--type", dest="finding_type", help="Filter by finding type")
     p_find.add_argument("--json", action="store_true", help="Output JSON")

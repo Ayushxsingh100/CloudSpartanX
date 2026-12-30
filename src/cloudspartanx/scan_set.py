@@ -115,6 +115,15 @@ def _apply_cloudtrail_account_wide(
     return has_active_multi, nc
 
 
+def missing_parts(index: dict[str, Any]) -> list[str]:
+    """The accounts and regions of a set that are not completely in it. Empty when all are."""
+    return [
+        part_label(e.get("account_last4", "????"), str(e.get("region")), str(e.get("state")))
+        for e in index.get("entries") or []
+        if e.get("state") in ("partial", "failed")
+    ]
+
+
 def part_label(account_last4: str, region: str, message: str) -> str:
     return f"account ...{account_last4}, {region}: {message}"
 
