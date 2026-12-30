@@ -304,7 +304,7 @@ _ZONE = "Asia/Kolkata"
 _HOURS = (2, 10, 14, 23)  # local times of the snapshots of each day
 
 
-def _history(folder: Path, days: int, running: Any, *, skip: Any = None, disks: bool = False):
+def _history(folder: Path, days: int, running: Any, *, leave_out: Any = None, disks: bool = False):
     """``running(local time)`` gives name -> (is running, tags) at that time."""
     zone = ZoneInfo(_ZONE)
     first = (datetime.now(zone) - timedelta(days=days)).replace(
@@ -314,7 +314,7 @@ def _history(folder: Path, days: int, running: Any, *, skip: Any = None, disks: 
     for number in range(days):
         for hour in _HOURS:
             at = first + timedelta(days=number, hours=hour)
-            if skip and skip(at):
+            if leave_out and leave_out(at):
                 continue
             things = [
                 _rec(
@@ -400,9 +400,10 @@ def test_20_05_quiet_missing_and_too_little(csx, tmp_path) -> None:
         return lambda at: at.date() in gone
 
     calm = _habits(csx, _history(tmp_path / "q", 28, quiet), settings)
-    two = _habits(csx, _history(tmp_path / "w2", 35, weekends, skip=without(3)), settings)
-    three = _habits(csx, _history(tmp_path / "w3", 35, weekends, skip=without(1)), settings)
-    little = _habits(csx, _history(tmp_path / "l", 2, quiet), settings)
+    two = _habits(csx, _history(tmp_path / "w2", 35, weekends, leave_out=without(3)), settings)
+    three = _habits(csx, _history(tmp_path / "w3", 35, weekends, leave_out=without(1)), settings)
+    short = _history(tmp_path / "l", 2, quiet)
+    little = _json(csx("guardian", "habits", "--data", short, "--settings", settings))
 
     assert (calm["status"], calm["habits"]) == ("no habit found", [])
     assert [h["habit"] for h in two["habits"]] == []
