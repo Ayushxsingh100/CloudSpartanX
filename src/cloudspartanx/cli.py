@@ -395,6 +395,12 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         return 3
     if args.connections:
         return _scan_connections(args)
+    from cloudspartanx.connections import REGION_RE
+
+    for region in args.region or []:
+        if not REGION_RE.match(region):
+            print(f"Error: {region[:40]!r} is not a region name", file=sys.stderr)
+            return 3
     if args.all_regions or args.out or (args.region and len(args.region) > 1):
         try:
             from cloudspartanx.aws_session import create_read_only_session

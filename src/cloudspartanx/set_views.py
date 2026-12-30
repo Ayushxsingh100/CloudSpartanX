@@ -131,7 +131,8 @@ def impact_in_set(scan: ScanSet, name: str, *, now: datetime) -> dict[str, Any]:
             if r.get("key") and {r["key"], r.get("aws_id"), r.get("name")} & set(asked)
         }
     if not keys:
-        raise ValueError("this resource is not in the scan set")
+        missing = f", and parts are missing: {'; '.join(scan.gaps)}" if scan.gaps else ""
+        raise ValueError(f"this resource is not in the scan set{missing}")
     if len(keys) > 1:
         raise ValueError("more than one resource has this name. Use its key or AWS ID")
     key = keys.pop()

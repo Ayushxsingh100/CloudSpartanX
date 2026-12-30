@@ -57,6 +57,11 @@ def _redact_and_cap(value: Any, max_len: int = MAX_TAG_VALUE_LEN) -> str:
     return redacted[:max_len]
 
 
+_SECRET_NAME_RE: Final = re.compile(
+    r"passw|passphrase|secret|token|credential|api.?key|private.?key", re.IGNORECASE
+)
+
+
 def filter_allowed_tags(
     tags: Any,
     *,
@@ -73,7 +78,11 @@ def filter_allowed_tags(
         key = str(item.get("Key") or "")
         if key not in allowed_set:
             continue
-        out[key] = _redact_and_cap(item.get("Value"))
+        # A tag that says it holds a secret is never copied, whatever its value looks like.
+        if _SECRET_NAME_RE.search(key):
+            out[key] = "[REDACTED]"
+        else:
+            out[key] = _redact_and_cap(item.get("Value"))
     return dict(sorted(out.items()))
 
 

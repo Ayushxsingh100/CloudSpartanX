@@ -517,3 +517,9 @@ def test_a_region_that_is_not_one_is_refused_in_the_connections_file(tmp_path: P
     )
     with pytest.raises(ConnectionError, match="not a region name"):
         load_connections(path)
+
+
+def test_a_tag_named_like_a_secret_is_not_copied() -> None:
+    tags = [{"Key": "DbPassword", "Value": "hunter2"}, {"Key": "Project", "Value": "p1"}]
+    kept = filter_allowed_tags(tags, allowed=("DbPassword", "Project"))
+    assert kept == {"DbPassword": "[REDACTED]", "Project": "p1"}
