@@ -153,15 +153,22 @@ def test_wrong_account_behind_role_refused(monkeypatch: pytest.MonkeyPatch) -> N
         )
 
 
-def test_check_connection_states(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_check_connection_states(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _set_dummy_aws(monkeypatch)
+    # A profile of its own with made-up keys, so the test needs no login on this computer.
+    keys = tmp_path / "credentials"
+    keys.write_text(
+        "[csx-test]\naws_access_key_id = testing\naws_secret_access_key = testing\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(keys))
     off = check_connection(Connection(name="off-acct", profile="x", enabled=False))
     assert off["state"] == "off"
 
     with mock_aws():
         base = create_read_only_session(region="us-east-1")
         ready = check_connection(
-            Connection(name="ok", profile="default"),
+            Connection(name="ok", profile="csx-test"),
             base_session=base,
             allow_real_aws=False,
         )
