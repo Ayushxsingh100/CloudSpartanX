@@ -167,3 +167,53 @@ def test_18_03_every_repeats_until_ctrl_c(csx, tmp_path, monkeypatch) -> None:
     # Round 2 was late, so round 3 started at once, one time. No round was made up later.
     assert waits == [900, 900, 900]
     assert "stopped" in said
+
+
+def test_18_04_a_whole_day_gives_the_hand_written_messages(csx, tmp_path, monkeypatch) -> None:
+    time = _Clock(monkeypatch)
+    start = time.now
+    rules = _rules(csx, tmp_path, _HOURS)
+    launched: dict[str, datetime] = {}
+
+    def times(_service: str, operation: str, _params: Any, onward: Any) -> Any:
+        answer = onward()
+        if operation == "DescribeInstances":
+            for group in answer.get("Reservations", []):
+                for box in group["Instances"]:
+                    box["LaunchTime"] = launched.get(box["InstanceId"], box["LaunchTime"])
+        return answer
+
+    got: list[tuple[int, str, str]] = []
+    with mock_aws():
+        ec2 = world.client("ec2")
+        net = world.network("us-east-1")
+        a, b, c = (world.server("us-east-1", net["a"], net["sg"]) for _ in range(3))
+        ec2.stop_instances(InstanceIds=[b, c])
+        launched[a] = start - timedelta(minutes=1)
+        world.answer_with(monkeypatch, times)
+        names = {a[-4:]: "A", b[-4:]: "B", c[-4:]: "C"}
+        for number in range(96):
+            time.now = start + timedelta(minutes=15 * number)
+            if number == 40:
+                ec2.start_instances(InstanceIds=[b])
+                launched[b] = time.now - timedelta(minutes=1)
+            if number == 60:
+                ec2.stop_instances(InstanceIds=[a])
+            code, said = csx(
+                "watch", "--once", "--fake", "--rules", rules, "--data", tmp_path / "d"
+            )
+            assert code == 0, said
+            for line in _messages(said):
+                word = next(w for w in ("warning", "alert", "solved") if f" {w}: " in line)
+                server = next(name for last4, name in names.items() if f"(...{last4})" in line)
+                got.append((number, server, word))
+
+    # Written by hand: the limit is 6 hours, the warning is at 4 hours 30 minutes.
+    # A has run 1 minute at round 0, so 4:31 at round 18 and 6:01 at round 24.
+    assert got == [
+        (18, "A", "warning"),
+        (24, "A", "alert"),
+        (58, "B", "warning"),
+        (60, "A", "solved"),
+        (64, "B", "alert"),
+    ]
