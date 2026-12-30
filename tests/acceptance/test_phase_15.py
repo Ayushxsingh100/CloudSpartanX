@@ -89,3 +89,38 @@ def test_15_01_reads_new_services(csx, tmp_path) -> None:
     assert app_role["inline_policies"] == ["read-queue"]
     assert app_role["policy_arns"] == ["arn:aws:iam::********9012:policy/logs"]
     assert app_role["public_trust"] is False
+
+
+def test_15_02_each_read_has_its_own_coverage(csx, tmp_path, monkeypatch) -> None:
+    out = tmp_path / "set"
+
+    def handler(service: str, operation: str, params: Any, onward: Any) -> Any:
+        if (service, operation) == ("ecs", "ListServices"):
+            raise world.refused(operation)
+        if (service, operation) == ("elbv2", "DescribeLoadBalancers"):
+            if params.get("Marker"):
+                raise world.refused(operation)
+            return {**onward(), "NextMarker": "more"}  # the second page is then refused
+        return onward()
+
+    with mock_aws():
+        _everything(_A)
+        world.answer_with(monkeypatch, handler)
+        code, said = csx("scan", "--fake", "--region", _A, "--out", out)
+
+    assert code == 2, said
+    index, snaps = world.read_set(out)
+    coverage = snaps[_A]["coverage"]
+    assert coverage["ecs:services"] == "failed"
+    assert coverage["elbv2:load_balancers"] == "partial"
+    # Listeners can be no better than the list of load balancers they belong to.
+    assert coverage["elbv2:listeners"] == "partial"
+    others = {
+        read: state
+        for read, state in coverage.items()
+        if read not in ("ecs:services", "elbv2:load_balancers", "elbv2:listeners", "elbv2:rules")
+    }
+    assert set(others.values()) == {"complete"}, others
+    assert index["entries"][0]["state"] == "partial"
+    assert "ecs:list_services could not be read (AccessDenied)" in said
+    assert "elbv2:describe_load_balancers could not be read (AccessDenied)" in said

@@ -110,6 +110,30 @@ def _apply_cloudtrail_account_wide(
     return has_active_multi, nc
 
 
+def part_label(account_last4: str, region: str, message: str) -> str:
+    return f"account ...{account_last4}, {region}: {message}"
+
+
+def format_scan_set(index: dict[str, Any], path: Path) -> str:
+    """What the scan command prints."""
+    entries = index.get("entries") or []
+    lines = [f"Wrote scan set index to {path} ({len(entries)} entries)."]
+    for e in entries:
+        name = f" {e['connection']}" if e.get("connection") else ""
+        line = f"  account ...{e['account_last4']}{name}, {e['region']}: {e['state']}"
+        lines.append(f"{line} ({e['error']})" if e.get("error") else line)
+    if index.get("not_checked"):
+        lines.append("Not checked:")
+        lines += [f"  - {m}" for m in index["not_checked"]]
+    return "\n".join(lines)
+
+
+def scan_exit_code(index: dict[str, Any]) -> int:
+    """2 when something was not read or could not be judged."""
+    gap = any(e.get("state") in ("partial", "failed") for e in index.get("entries") or [])
+    return 2 if gap or index.get("not_checked") else 0
+
+
 def scan_account_regions(
     *,
     session_factory: Callable[[str], boto3.Session],
@@ -157,6 +181,7 @@ def scan_account_regions(
 
     region_states: dict[str, str] = {}
     entries: list[dict[str, Any]] = []
+    problems: list[str] = []
 
     for reg in sorted_regions:
         if reg in region_errors:
@@ -186,6 +211,7 @@ def scan_account_regions(
         rel_name = f"snapshots/{acct_ref.account_hash[:12]}-{reg}.json"
         snap_path = out_dir / rel_name
         write_snapshot(snap, snap_path)
+        problems += [part_label(acct_ref.account_last4, reg, m) for m in snap["not_checked"]]
         st = _snapshot_state(res.coverage)
         region_states[reg] = st
         entries.append(
@@ -219,7 +245,7 @@ def scan_account_regions(
         "schema": SCAN_SET_SCHEMA,
         "captured_at": ts.isoformat(),
         "cloudtrail_multi_region_active": has_multi_trail,
-        "not_checked": ct_nc,
+        "not_checked": sorted(set(problems + ct_nc)),
         "entries": entries,
     }
     return index, region_results

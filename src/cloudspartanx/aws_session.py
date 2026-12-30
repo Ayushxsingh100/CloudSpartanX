@@ -67,7 +67,7 @@ READ_ONLY_OPERATIONS: Final[frozenset[str]] = frozenset(
         "iam:ListInstanceProfiles",
         "iam:ListAttachedRolePolicies",
         "iam:ListRoleTags",
-        "iam:ListInstanceProfileTags",
+        "iam:GetInstanceProfile",
         "ecs:DescribeClusters",
         "ecs:ListTaskDefinitions",
         "elbv2:DescribeRules",

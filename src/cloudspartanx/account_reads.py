@@ -315,9 +315,14 @@ def _read_iam(r: Reader) -> dict[str, list[dict[str, Any]]]:
         "iam:instance_profiles", "iam", "list_instance_profiles", "InstanceProfiles"
     )
     for profile in profiles:
-        profile["Tags"] = _iam_tags(
-            r, "list_instance_profile_tags", "InstanceProfileName", profile["InstanceProfileName"]
+        # The list does not hold the tags of a profile. The single read does.
+        answer = r.call(
+            "iam:tags",
+            "iam",
+            "get_instance_profile",
+            InstanceProfileName=profile["InstanceProfileName"],
         )
+        profile["Tags"] = None if answer is None else answer["InstanceProfile"].get("Tags") or []
     roles: list[dict[str, Any]] = []
     listed = r.pages("iam:roles", "iam", "list_roles", "Roles")
     for item in listed:

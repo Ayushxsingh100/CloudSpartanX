@@ -338,8 +338,9 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             from cloudspartanx.aws_session import create_read_only_session
             from cloudspartanx.scan_set import (
                 discover_regions,
+                format_scan_set,
                 scan_account_regions,
-                summarize_scan_set,
+                scan_exit_code,
                 write_scan_set,
             )
 
@@ -398,9 +399,8 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                     include_extended=True,
                 )
             idx_path = write_scan_set(index, out_dir)
-            summary = summarize_scan_set(index, [])
-            print(f"Wrote scan set index to {idx_path} ({summary['entries']} entries).")
-            return 2 if summary["failed_regions"] or index.get("not_checked") else 0
+            print(format_scan_set(index, idx_path))
+            return scan_exit_code(index)
         except Exception as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 3
