@@ -92,7 +92,66 @@ cloudspartanx guard replay --rules guard-rules.json --snapshot old1.json old2.js
 cloudspartanx scan --code terraform --fake --guard-rules guard-rules.json
 ```
 
-Always read the line "It checks this". It is made from the rule itself. If your sentence is not clear, you get a question and no rule. A scan cannot check tags other than the name, other regions, prices, or how much something is used.
+Always read the line "It checks this". It is made from the rule itself. If your sentence is not clear, you get a question and no rule. Tags and regions work only with the sentence forms in "The guard that stays awake". A scan cannot check prices or how much something is used.
+
+## The guard that stays awake
+
+```powershell
+# Six ready rules. Without --out they are only shown. Nothing runs until you watch with the file.
+cloudspartanx guard starter --out starter.json --timezone Asia/Kolkata
+
+# Your own rule
+cloudspartanx guard explain --rule "no server may run longer than 6 hours" --out rules.json
+
+# One round with simulated AWS. --fake and --aws: give exactly one.
+cloudspartanx watch --once --fake --rules rules.json --data watch-data
+
+# A round every 15 minutes until you press Ctrl+C
+cloudspartanx watch --aws --profile my-profile --rules rules.json --data watch-data --every 15m
+
+# What is open, and how useful is each rule?
+cloudspartanx watch status --data watch-data
+cloudspartanx guard score --data watch-data --rules rules.json
+```
+
+- `--region` can be repeated. `--connections connections.toml` watches all accounts in the file.
+- An hour rule warns once at 75% of the limit (`--warn-at 50` changes it) and alerts once at the limit.
+- A problem is "solved" only after a complete read. After 3 rounds without one you get "guard cannot see", and "guard sees again" afterwards.
+- Run one watcher for one data folder. A second one is refused.
+- Snapshots are kept for 90 days. With less than 14 days of history, `guard score` says `too early`.
+
+Silence one rule for one resource for at most 30 days. The end needs a time zone:
+
+```powershell
+cloudspartanx watch snooze --data watch-data --rule server-max-6h --resource i-0123456789abcdef0 --until 2027-01-05T18:00:00+05:30 --reason "load test"
+```
+
+### Where messages go
+
+Without a setting, messages are printed. Set the environment variables of the channels you want:
+
+| Channel | Settings |
+|---|---|
+| Telegram | `CSX_TELEGRAM_BOT_TOKEN`, `CSX_TELEGRAM_CHAT_ID` |
+| Slack | `CSX_SLACK_WEBHOOK_URL` |
+| Signed webhook | `CSX_WEBHOOK_URL`, `CSX_WEBHOOK_SECRET` |
+| Email | `CSX_SMTP_HOST`, `CSX_SMTP_TO`; also `CSX_SMTP_PORT`, `CSX_SMTP_USER`, `CSX_SMTP_PASS`, `CSX_SMTP_FROM` |
+
+`cloudspartanx watch test-message --text "hello"` tries them. Resource names are sent only with `--include-names`. A message that fails is tried at most 5 times, with longer waits.
+
+For a test server on your own computer, set `CSX_NOTIFY_ALLOW_LOCAL=1`; `CSX_TELEGRAM_API_URL` then names a local Telegram stand-in.
+
+### Sentences about time, tags and regions
+
+```text
+flag servers running at night in Europe/Berlin
+flag servers without an Owner tag
+flag servers whose ExpiresOn date has passed
+flag servers outside eu-west-1
+flag non-production servers running longer than 6 hours
+```
+
+A missing tag, a date that cannot be read and tags that were not read are three different answers.
 
 ## Change servers with a sentence
 

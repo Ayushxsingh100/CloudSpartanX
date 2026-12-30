@@ -35,3 +35,32 @@ the order of the AWS answer.
 
 Known limit: `guardian` on a scan set does not yet list the findings of the scan (Phase 20,
 point 20-01).
+
+## Phase 18: the guard that stays awake
+
+All 14 points have a test in `tests/acceptance/test_phase_18.py`. The simulated AWS is `moto`,
+the messages go to local fake servers, and the clock is moved by the tests.
+
+```
+$ cloudspartanx watch --once --fake --rules rules.json --data watch-data
+Message: CloudSpartanX alert: server-max-6h | ec2 instance (...5408) is now alert. Flag servers running over 6 hours (account ...9012, us-east-1)
+Watch round complete: 1 observation(s), 1 queued, 0 sent, 0 failed.
+```
+
+(Run with the clock moved 7 hours after the server was started.)
+
+The scorer of the 306 test sentences, before and after the new rule types: 102 points both
+times, 0 wrong answers both times (`docs/night/guard_score_before_phase18.json`). The wrong
+or missed sentences were not used to tune anything.
+
+Judgement call: the older sentences "Every server must have an owner tag" and "Nothing may run
+outside us-east-1" are still refused, as their old tests expect. The refusal now names the
+sentence form that works.
+
+Found while attacking the work, and repaired: a refused sign-in stopped the watcher and no
+"cannot see" message was sent; a wrong webhook or mail port was quoted in the error; an account
+that never answered was shown as `account ...????`.
+
+Known limit: a broken rules file fails each round with an error on screen; it sends no message.
+
+NOT RUN: real AWS, real Telegram, email, Slack or webhook (out of scope).
