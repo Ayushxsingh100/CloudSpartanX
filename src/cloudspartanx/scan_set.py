@@ -19,6 +19,7 @@ import boto3
 from botocore.exceptions import ClientError
 
 from cloudspartanx.aws_session import error_code, install_read_only_guard
+from cloudspartanx.checks_ext import ExtendedFinding
 from cloudspartanx.clock import utc_now
 from cloudspartanx.connections import (
     DEFAULT_BOTO_CONFIG,
@@ -27,10 +28,9 @@ from cloudspartanx.connections import (
     connection_reason,
     ensure_unique_accounts,
     open_connection_session,
-    session_factory as connection_sessions,
 )
+from cloudspartanx.connections import session_factory as connection_sessions
 from cloudspartanx.identity import AccountRef, make_account_ref
-from cloudspartanx.checks_ext import ExtendedFinding
 from cloudspartanx.scan import Finding, ScanResult, scan_aws
 from cloudspartanx.snapshot import (
     SNAPSHOT_TAGS,

@@ -19,7 +19,6 @@ from typing import Any, Final
 
 import boto3
 from botocore.config import Config
-from botocore.exceptions import ClientError
 
 from cloudspartanx.aws_session import (
     READ_ONLY_IAM_ACTIONS,

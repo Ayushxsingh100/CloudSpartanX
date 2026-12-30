@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from cloudspartanx.checker import check_folders, write_report_json
+from cloudspartanx.clock import utc_now
 from cloudspartanx.history import DEFAULT_HISTORY_PATH, append_event
 
 
@@ -59,16 +60,9 @@ def _cmd_guardian(args: argparse.Namespace) -> int:
         from cloudspartanx.guardian import run_guardian_checks, weekly_top_three
 
         if args.scan_set:
-            from cloudspartanx.scan_set import load_scan_set
+            from cloudspartanx.set_views import ScanSet, guardian_on_set
 
-            _idx, snaps = load_scan_set(Path(args.scan_set))
-            all_findings: list[dict[str, Any]] = []
-            all_nc: list[dict[str, str]] = []
-            for s in snaps:
-                res = run_guardian_checks(s)
-                all_findings.extend(res["findings"])
-                all_nc.extend(res["not_checked"])
-            out: dict[str, Any] = {"findings": all_findings, "not_checked": all_nc}
+            out: dict[str, Any] = guardian_on_set(ScanSet(Path(args.scan_set)))
         elif args.snapshot:
             snap = json.loads(Path(args.snapshot).read_text(encoding="utf-8"))
             out = run_guardian_checks(snap)
@@ -1000,13 +994,17 @@ def _cmd_eval(args: argparse.Namespace) -> int:
 
 def _cmd_snapshot_diff(args: argparse.Namespace) -> int:
     try:
-        from datetime import UTC, datetime
-
+        from cloudspartanx.set_views import ScanSet, diff_sets, format_set_diff, is_scan_set
         from cloudspartanx.snapshot import diff_snapshots, load_snapshot
 
+        if is_scan_set(Path(args.old)) or is_scan_set(Path(args.new)):
+            both = ScanSet(Path(args.old)), ScanSet(Path(args.new))
+            sets = diff_sets(*both, now=utc_now())
+            print(json.dumps(sets, indent=2) if args.json else format_set_diff(sets))
+            return 0
         old_snap = load_snapshot(Path(args.old))
         new_snap = load_snapshot(Path(args.new))
-        diff = diff_snapshots(old_snap, new_snap, now=datetime.now(UTC))
+        diff = diff_snapshots(old_snap, new_snap, now=utc_now())
         if args.json:
             print(json.dumps(diff.to_dict(), indent=2))
         else:
@@ -1072,14 +1070,18 @@ def _cmd_findings(args: argparse.Namespace) -> int:
 
 def _cmd_impact(args: argparse.Namespace) -> int:
     try:
-        from datetime import UTC, datetime
-
         from cloudspartanx.dep_graph import build_graph, compute_impact, format_what_this_touches
         from cloudspartanx.snapshot import load_snapshot
 
-        snap = load_snapshot(Path(args.snapshot))
-        graph = build_graph(snap)
-        impact = compute_impact(graph, args.resource, snapshot=snap, now=datetime.now(UTC))
+        if args.scan_set:
+            from cloudspartanx.set_views import ScanSet, impact_in_set
+
+            scan = ScanSet(Path(args.scan_set))
+            impact = impact_in_set(scan, args.resource, now=utc_now())
+        else:
+            snap = load_snapshot(Path(args.snapshot))
+            graph = build_graph(snap)
+            impact = compute_impact(graph, args.resource, snapshot=snap, now=utc_now())
         if args.json:
             print(json.dumps(impact, indent=2))
         else:
@@ -1092,12 +1094,10 @@ def _cmd_impact(args: argparse.Namespace) -> int:
 
 def _cmd_guard(args: argparse.Namespace) -> int:
     try:
-        from datetime import UTC, datetime
-
         from cloudspartanx.guard_policy import load_policy_yaml
         from cloudspartanx.snapshot import load_snapshot
 
-        now = datetime.now(UTC)
+        now = utc_now()
         if args.guard_command == "explain":
             return _guard_explain(args, now)
         if args.guard_command == "starter":
@@ -1119,6 +1119,12 @@ def _cmd_guard(args: argparse.Namespace) -> int:
             from cloudspartanx.guard_inputs import check_policy_on_snapshot
 
             policy = load_policy_yaml(Path(args.policy).read_text(encoding="utf-8"))
+            if args.scan_set:
+                from cloudspartanx.set_views import ScanSet, check_rule, format_rule_result
+
+                result = check_rule(policy, ScanSet(Path(args.scan_set)), now=now)
+                print(format_rule_result(policy["name"], result))
+                return {"clean": 0, "breach": 1}.get(result["status"], 2)
             result = check_policy_on_snapshot(policy, load_snapshot(Path(args.snapshot)), now=now)
             print(json.dumps(result, indent=2))
             return {"clean": 0, "breach": 1}.get(result["status"], 2)
@@ -1244,10 +1250,19 @@ def _cmd_ask(args: argparse.Namespace) -> int:
             snapshot=load_snapshot(Path(args.snapshot)) if args.snapshot else None,
             rules=load_rules_file(Path(args.guard_rules)) if args.guard_rules else None,
             code_dir=Path(args.code) if args.code else None,
+            now=utc_now(),
         )
+        if args.scan_set:
+            from cloudspartanx.set_views import ScanSet
+
+            if args.snapshot:
+                raise ValueError("give --snapshot or --scan-set, not both")
+            facts.scan_set = ScanSet(Path(args.scan_set))
         # A snapshot file holds its findings, unless a file with findings is named.
         listed = args.findings or args.snapshot
         facts.findings = load_findings(Path(listed)) if listed else None
+        if facts.scan_set and not args.findings:
+            facts.findings = facts.scan_set.findings()
         provider, model_name = None, ""
         if args.model:
             from cloudspartanx.fixer import make_provider
@@ -1453,15 +1468,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_find.set_defaults(func=_cmd_findings)
 
     p_imp = sub.add_parser("impact", help="Show what depends on a resource in a snapshot")
-    p_imp.add_argument("--snapshot", required=True, help="Path to cloudspartanx-snapshot-1 JSON")
-    p_imp.add_argument("--resource", required=True, help="Resource key")
+    source = p_imp.add_mutually_exclusive_group(required=True)
+    source.add_argument("--snapshot", help="Path to cloudspartanx-snapshot-1 JSON")
+    source.add_argument("--scan-set", help="Scan set folder or scan-set.json")
+    p_imp.add_argument(
+        "--resource", required=True, help="Resource key (with --scan-set also an ID or name)"
+    )
     p_imp.add_argument("--json", action="store_true", help="Output JSON")
     p_imp.set_defaults(func=_cmd_impact)
 
     p_guard = sub.add_parser("guard", help="Evaluate guard policy rules against snapshots")
     guard_sub = p_guard.add_subparsers(dest="guard_command", required=True)
     p_gc = guard_sub.add_parser("check", help="Check a guard policy YAML against a snapshot JSON")
-    p_gc.add_argument("--snapshot", required=True, help="Path to cloudspartanx-snapshot-1 JSON")
+    source = p_gc.add_mutually_exclusive_group(required=True)
+    source.add_argument("--snapshot", help="Path to cloudspartanx-snapshot-1 JSON")
+    source.add_argument("--scan-set", help="Scan set folder or scan-set.json")
     p_gc.add_argument("--policy", required=True, help="Path to guard policy YAML")
     p_gc.set_defaults(func=_cmd_guard)
     p_ge = guard_sub.add_parser("explain", help="Show what a rule in plain English would check")
@@ -1581,6 +1602,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ask.add_argument("question")
     p_ask.add_argument("--findings", help="JSON file with findings")
     p_ask.add_argument("--snapshot", help="Snapshot JSON file")
+    p_ask.add_argument("--scan-set", help="Scan set folder or scan-set.json")
     p_ask.add_argument("--guard-rules", help="JSON file with guard rules")
     p_ask.add_argument("--code", help="Folder with the Terraform code")
     p_ask.add_argument("--model", help="AI model that may choose which question this is")

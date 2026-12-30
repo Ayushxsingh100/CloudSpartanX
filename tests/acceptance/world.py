@@ -264,7 +264,7 @@ def refused(operation: str, message: str = "not allowed") -> ClientError:
 def refuse(monkeypatch: Any, *actions: str, message: str = "not allowed") -> None:
     """The simulated AWS says no to these operations, for example ``ecs:ListServices``."""
 
-    def handler(service: str, operation: str, params: Any, onward: Any) -> Any:
+    def handler(service: str, operation: str, _params: Any, onward: Any) -> Any:
         if f"{service}:{operation}" in actions:
             raise refused(operation, message)
         return onward()

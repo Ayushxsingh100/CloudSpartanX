@@ -135,7 +135,7 @@ def test_15_03_no_secret_leaves_the_account(csx, tmp_path, monkeypatch) -> None:
     planted = ("hunter2-in-env", "hunter2-in-command", "hunter2-in-tag", "hunter2-in-error")
     database_reads: list[int] = []
 
-    def handler(service: str, operation: str, params: Any, onward: Any) -> Any:
+    def handler(service: str, operation: str, _params: Any, onward: Any) -> Any:
         if (service, operation) == ("ecs", "ListServices"):
             raise world.refused(operation, f"denied for {planted[3]}")
         answer = onward()
@@ -176,7 +176,7 @@ def test_15_04_no_full_account_number_anywhere(csx, tmp_path, monkeypatch) -> No
     near = "111188887777"  # same last 4 digits as the other one
     failing: list[int] = []
 
-    def handler(service: str, operation: str, params: Any, onward: Any) -> Any:
+    def handler(_service: str, operation: str, _params: Any, onward: Any) -> Any:
         answer = onward()
         if operation == "ListAttachedRolePolicies":
             answer["AttachedPolicies"] = [
@@ -294,7 +294,7 @@ def test_15_06_four_checks_show_problem_clean_and_not_checked(csx, tmp_path, mon
     }
     hidden: dict[str, str] = {}
 
-    def handler(service: str, operation: str, params: Any, onward: Any) -> Any:
+    def handler(_service: str, operation: str, params: Any, onward: Any) -> Any:
         if operation == "DescribeRules" and "/unread/" in params["ListenerArn"]:
             raise world.refused(operation)
         if operation == "DescribeTaskDefinition" and params["taskDefinition"] == hidden.get("td"):
@@ -372,7 +372,7 @@ def test_15_07_the_set_keeps_the_findings_of_all_regions(csx, tmp_path, monkeypa
     out = tmp_path / "set"
     asked: list[str] = []
 
-    def handler(service: str, operation: str, params: Any, onward: Any) -> Any:
+    def handler(service: str, operation: str, _params: Any, onward: Any) -> Any:
         if service in ("s3", "iam") and operation.startswith("List"):
             asked.append(f"{service}:{operation}")
         return onward()
@@ -416,7 +416,7 @@ def test_15_08_cloudtrail_is_judged_once_for_the_account(csx, tmp_path, monkeypa
         csx("scan", "--fake", *regions, "--out", tmp_path / "none")
     reads: list[int] = []
 
-    def handler(service: str, operation: str, params: Any, onward: Any) -> Any:
+    def handler(_service: str, operation: str, _params: Any, onward: Any) -> Any:
         if operation == "DescribeTrails":
             reads.append(1)
             if len(reads) == 2:  # one of the four regions says no
@@ -541,7 +541,7 @@ def test_15_11_wrong_account_and_double_account_are_refused(csx, tmp_path, monke
     calls: list[str] = []
     divert: list[bool] = [True]
 
-    def handler(service: str, operation: str, params: Any, onward: Any) -> Any:
+    def handler(_service: str, operation: str, params: Any, onward: Any) -> Any:
         calls.append(operation)
         if operation == "AssumeRole" and divert:
             params["RoleArn"] = "arn:aws:iam::999999999999:role/reader"
@@ -577,25 +577,72 @@ def test_15_11_wrong_account_and_double_account_are_refused(csx, tmp_path, monke
 
 
 # Every read of the scan, written by hand.
-_SCAN_READS = """
-autoscaling:DescribeAutoScalingGroups cloudtrail:DescribeTrails cloudtrail:GetTrailStatus
-cloudtrail:ListTags cloudwatch:DescribeAlarms cloudwatch:ListTagsForResource ec2:DescribeAddresses
-ec2:DescribeFlowLogs ec2:DescribeInstances ec2:DescribeInternetGateways ec2:DescribeNatGateways
-ec2:DescribeRegions ec2:DescribeRouteTables ec2:DescribeSecurityGroupRules
-ec2:DescribeSecurityGroups ec2:DescribeSubnets ec2:DescribeVolumes ec2:DescribeVpcs
-ecs:DescribeClusters ecs:DescribeServices ecs:DescribeTaskDefinition ecs:ListClusters
-ecs:ListServices ecs:ListTaskDefinitions elb:DescribeLoadBalancers elb:DescribeTags
-elbv2:DescribeListeners elbv2:DescribeLoadBalancers elbv2:DescribeRules elbv2:DescribeTags
-elbv2:DescribeTargetGroups elbv2:DescribeTargetHealth iam:GetGroupPolicy iam:GetInstanceProfile
-iam:GetPolicyVersion iam:GetRolePolicy iam:GetUserPolicy iam:ListAttachedRolePolicies
-iam:ListGroupPolicies iam:ListGroups iam:ListInstanceProfiles iam:ListPolicies
-iam:ListRolePolicies iam:ListRoleTags iam:ListRoles iam:ListUserPolicies iam:ListUsers
-kms:DescribeKey kms:GetKeyRotationStatus kms:ListKeys kms:ListResourceTags
-lambda:GetFunctionUrlConfig lambda:GetPolicy lambda:ListFunctions lambda:ListTags
-rds:DescribeDBInstances rds:DescribeDBSubnetGroups s3:GetBucketEncryption s3:GetBucketLogging
-s3:GetBucketPolicy s3:GetBucketTagging s3:GetPublicAccessBlock s3:ListBuckets
-sts:GetCallerIdentity
-""".split()
+_SCAN_READS = [
+    "autoscaling:DescribeAutoScalingGroups",
+    "cloudtrail:DescribeTrails",
+    "cloudtrail:GetTrailStatus",
+    "cloudtrail:ListTags",
+    "cloudwatch:DescribeAlarms",
+    "cloudwatch:ListTagsForResource",
+    "ec2:DescribeAddresses",
+    "ec2:DescribeFlowLogs",
+    "ec2:DescribeInstances",
+    "ec2:DescribeInternetGateways",
+    "ec2:DescribeNatGateways",
+    "ec2:DescribeRegions",
+    "ec2:DescribeRouteTables",
+    "ec2:DescribeSecurityGroupRules",
+    "ec2:DescribeSecurityGroups",
+    "ec2:DescribeSubnets",
+    "ec2:DescribeVolumes",
+    "ec2:DescribeVpcs",
+    "ecs:DescribeClusters",
+    "ecs:DescribeServices",
+    "ecs:DescribeTaskDefinition",
+    "ecs:ListClusters",
+    "ecs:ListServices",
+    "ecs:ListTaskDefinitions",
+    "elb:DescribeLoadBalancers",
+    "elb:DescribeTags",
+    "elbv2:DescribeListeners",
+    "elbv2:DescribeLoadBalancers",
+    "elbv2:DescribeRules",
+    "elbv2:DescribeTags",
+    "elbv2:DescribeTargetGroups",
+    "elbv2:DescribeTargetHealth",
+    "iam:GetGroupPolicy",
+    "iam:GetInstanceProfile",
+    "iam:GetPolicyVersion",
+    "iam:GetRolePolicy",
+    "iam:GetUserPolicy",
+    "iam:ListAttachedRolePolicies",
+    "iam:ListGroupPolicies",
+    "iam:ListGroups",
+    "iam:ListInstanceProfiles",
+    "iam:ListPolicies",
+    "iam:ListRolePolicies",
+    "iam:ListRoleTags",
+    "iam:ListRoles",
+    "iam:ListUserPolicies",
+    "iam:ListUsers",
+    "kms:DescribeKey",
+    "kms:GetKeyRotationStatus",
+    "kms:ListKeys",
+    "kms:ListResourceTags",
+    "lambda:GetFunctionUrlConfig",
+    "lambda:GetPolicy",
+    "lambda:ListFunctions",
+    "lambda:ListTags",
+    "rds:DescribeDBInstances",
+    "rds:DescribeDBSubnetGroups",
+    "s3:GetBucketEncryption",
+    "s3:GetBucketLogging",
+    "s3:GetBucketPolicy",
+    "s3:GetBucketTagging",
+    "s3:GetPublicAccessBlock",
+    "s3:ListBuckets",
+    "sts:GetCallerIdentity",
+]
 
 
 def _something_of_every_kind(region: str) -> None:
@@ -637,7 +684,7 @@ def test_15_12_connect_check_tries_every_read(csx, tmp_path, monkeypatch) -> Non
     tried: set[str] = set()
     closed: set[str] = set()
 
-    def handler(service: str, operation: str, params: Any, onward: Any) -> Any:
+    def handler(service: str, operation: str, _params: Any, onward: Any) -> Any:
         action = f"{service}:{operation}"
         tried.add(action)
         if action in closed:
@@ -662,3 +709,53 @@ def test_15_12_connect_check_tries_every_read(csx, tmp_path, monkeypatch) -> Non
     assert limited_code == 2 and "acct-1: limited" in limited
     refused_line = next(line for line in limited.splitlines() if "refused:" in line)
     assert "ecs:ListClusters" in refused_line and "elbv2:DescribeListeners" in refused_line
+
+
+def test_15_13_other_commands_take_a_scan_set(csx, tmp_path, monkeypatch) -> None:
+    rule = tmp_path / "policy.yaml"
+    rule.write_text("name: micro\nresource: aws.ec2\nfilters:\n  - InstanceType: t3.micro\n")
+    regions = ("--region", _A, "--region", _B)
+    reads: list[int] = []
+
+    def handler(_service: str, operation: str, _params: Any, onward: Any) -> Any:
+        if operation == "DescribeInstances" and reads is not None:
+            reads.append(1)
+            if len(reads) == 1:  # one of the two regions cannot list its servers
+                raise world.refused(operation)
+        return onward()
+
+    with mock_aws():
+        groups = {}
+        for region in (_A, _B):
+            net = world.network(region)
+            world.server(region, net["a"], net["sg"])
+            groups[region] = net["sg"]
+        csx("scan", "--fake", *regions, "--out", tmp_path / "full")
+        csx("scan", "--fake", "--region", _A, "--out", tmp_path / "only-a")
+        world.answer_with(monkeypatch, handler)
+        csx("scan", "--fake", *regions, "--out", tmp_path / "gap")
+    full, gap = tmp_path / "full", tmp_path / "gap"
+
+    code, said = csx("guard", "check", "--scan-set", full, "--policy", rule)
+    assert code == 1 and "2 breaking" in said and "at least" not in said, said
+    code, said = csx("guard", "check", "--scan-set", gap, "--policy", rule)
+    assert code == 1 and "at least 1 breaking" in said, said
+
+    code, said = csx("ask", "how many findings are there", "--scan-set", gap)
+    assert code == 0 and "at least " in said, said
+    code, said = csx("ask", f"what depends on {groups[_B]}", "--scan-set", full)
+    assert code == 0 and ":instance:" in said and _A not in said, said
+
+    code, said = csx("impact", "--scan-set", full, "--resource", groups[_A])
+    assert code == 0 and "ec2 instance" in said and "at least" in said, said
+
+    code, said = csx("snapshot", "diff", "--old", full, "--new", gap)
+    assert code == 0 and "removed=0" in said and "at least" in said, said
+    assert "unknown=" in said and "unknown=0" not in said
+    code, said = csx("snapshot", "diff", "--old", full, "--new", tmp_path / "only-a")
+    assert code == 0 and "removed=0" in said and f"{_B}: not compared" in said, said
+
+    code, said = csx("guardian", "--scan-set", gap)
+    assert code == 0 and json.loads(said)["total"].startswith("at least "), said
+    code, said = csx("guardian", "--scan-set", full)
+    assert not json.loads(said)["total"].startswith("at least "), said

@@ -704,6 +704,9 @@ def compute_impact(
             item = {
                 "key": dep,
                 "kind": node.get("kind", "unknown"),
+                "service": node.get("service", ""),
+                "resource_type": node.get("resource_type", ""),
+                "name": node.get("name") or node.get("aws_id", ""),
                 "edge_type": edge.get("type", ""),
                 "confidence": edge.get("confidence", "unknown"),
                 "path": next_path,
@@ -782,6 +785,10 @@ def format_what_this_touches(impact: dict[str, Any]) -> str:
         f"- Directly affected: {len(impact.get('direct') or [])}",
         f"- Indirectly affected: {len(impact.get('indirect') or [])}",
     ]
+    for item in [*(impact.get("direct") or []), *(impact.get("indirect") or [])]:
+        if item.get("service"):
+            kind = str(item.get("resource_type", "")).replace("_", " ")
+            lines.append(f"  - {item['service']} {kind} {item.get('name')}")
     if impact.get("unknown"):
         lines.append(f"- Unknown references: {len(impact['unknown'])}")
     if impact.get("incomplete_reasons"):
