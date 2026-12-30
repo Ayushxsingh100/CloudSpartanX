@@ -18,7 +18,7 @@ from typing import Any, Final
 import boto3
 from botocore.exceptions import ClientError
 
-from cloudspartanx.aws_session import install_read_only_guard
+from cloudspartanx.aws_session import error_code, install_read_only_guard
 from cloudspartanx.clock import utc_now
 from cloudspartanx.connections import DEFAULT_BOTO_CONFIG
 from cloudspartanx.identity import AccountRef, make_account_ref
@@ -49,10 +49,9 @@ def discover_regions(session: boto3.Session) -> tuple[list[str], list[str], str 
         ec2 = session.client("ec2", config=DEFAULT_BOTO_CONFIG)
         resp = ec2.describe_regions(AllRegions=True)
     except ClientError as exc:
-        code = exc.response.get("Error", {}).get("Code", "")
-        return [], [], f"ec2:DescribeRegions refused ({code or 'ClientError'})"
+        return [], [], f"ec2:DescribeRegions refused ({error_code(exc)})"
     except Exception as exc:
-        return [], [], f"ec2:DescribeRegions failed ({type(exc).__name__})"
+        return [], [], f"ec2:DescribeRegions failed ({error_code(exc)})"
 
     enabled: list[str] = []
     off: list[str] = []
@@ -177,7 +176,8 @@ def scan_account_regions(
                 _, res = fut.result()
                 region_results[reg] = res
             except Exception as exc:
-                region_errors[reg] = f"{type(exc).__name__}: {exc}"
+                # Only the kind of error: a message can hold names, numbers or secrets.
+                region_errors[reg] = error_code(exc)
 
     region_states: dict[str, str] = {}
     entries: list[dict[str, Any]] = []

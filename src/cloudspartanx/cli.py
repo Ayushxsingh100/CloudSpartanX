@@ -329,6 +329,17 @@ def _cmd_connect(args: argparse.Namespace) -> int:
         return 3
 
 
+def _safe_reason(exc: Exception) -> str:
+    """Our own messages as they are, everything else only as its kind."""
+    from cloudspartanx.aws_session import error_code
+    from cloudspartanx.connections import ConnectionError as ConnectionsError
+    from cloudspartanx.identity import mask_account_numbers
+
+    if isinstance(exc, ConnectionsError | OSError):
+        return mask_account_numbers(str(exc))
+    return error_code(exc)
+
+
 def _cmd_scan(args: argparse.Namespace) -> int:
     if bool(args.fake) == bool(args.aws):
         print("Error: give exactly one of --fake or --aws", file=sys.stderr)
@@ -402,7 +413,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             print(format_scan_set(index, idx_path))
             return scan_exit_code(index)
         except Exception as exc:
-            print(f"Error: {exc}", file=sys.stderr)
+            print(f"Error: {_safe_reason(exc)}", file=sys.stderr)
             return 3
     single_region = args.region[0] if args.region else None
     try:

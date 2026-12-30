@@ -124,3 +124,43 @@ def test_15_02_each_read_has_its_own_coverage(csx, tmp_path, monkeypatch) -> Non
     assert index["entries"][0]["state"] == "partial"
     assert "ecs:list_services could not be read (AccessDenied)" in said
     assert "elbv2:describe_load_balancers could not be read (AccessDenied)" in said
+
+
+def test_15_03_no_secret_leaves_the_account(csx, tmp_path, monkeypatch) -> None:
+    out = tmp_path / "set"
+    planted = ("hunter2-in-env", "hunter2-in-command", "hunter2-in-tag", "hunter2-in-error")
+    database_reads: list[int] = []
+
+    def handler(service: str, operation: str, params: Any, onward: Any) -> Any:
+        if (service, operation) == ("ecs", "ListServices"):
+            raise world.refused(operation, f"denied for {planted[3]}")
+        answer = onward()
+        if operation == "DescribeDBInstances":
+            database_reads.append(1)
+            if len(database_reads) == 1:
+                # An odd answer in one region breaks that whole region with a telling message.
+                odd = {"DBInstanceIdentifier": "x", "BackupRetentionPeriod": planted[3]}
+                return {**answer, "DBInstances": [odd]}
+        return answer
+
+    with mock_aws():
+        net = world.network(_A)
+        world.containers(
+            _A,
+            net,
+            environment=[{"name": "PASSWORD", "value": planted[0]}],
+            command=["login", planted[1]],
+            tags=[{"key": "Owner", "value": "team-a"}, {"key": "Notes", "value": planted[2]}],
+        )
+        world.containers(_B, world.network(_B), tags=[{"key": "Owner", "value": "team-a"}])
+        world.answer_with(monkeypatch, handler)
+        code, said = csx("scan", "--fake", "--region", _A, "--region", _B, "--out", out)
+
+    assert code == 2, said
+    index, _ = world.read_set(out)
+    assert [e["state"] for e in index["entries"]].count("failed") == 1, index
+    everything = said + world.all_text(tmp_path)
+    for secret in planted:
+        assert secret not in everything
+    assert "ValueError" in everything  # the kind of error is told, not its text
+    assert '"name": "apps"' in everything  # the cluster itself was read
