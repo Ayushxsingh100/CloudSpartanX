@@ -96,3 +96,29 @@ One probe of mine would have run `money bill --use-cost-explorer --yes` without 
 permission check of the coding tool blocked it, so nothing ran.
 
 NOT RUN: real AWS, the real bill (out of scope).
+
+## Phase 20: guardian and architect
+
+All 10 points have a test in `tests/acceptance/test_phase_20.py`. There are 38 checks.
+
+```
+$ cloudspartanx architect --request "a web app with a postgres database in ap-south-1 for $100"
+  "setup_id": "single-server-db",
+  "estimate_usd_month": "$30.51/month",
+  "price_date": "2026-12-29",
+```
+
+(Shortened. The same request for `us-east-1` gives `$23.67/month`.)
+
+Judgement calls, please check these:
+- **Two AWS calls are not in `READ_ONLY_OPERATIONS`.** A public disk copy needs
+  `ec2:DescribeSnapshots` and `ec2:DescribeSnapshotAttribute`. Closed Phase 15 tests list the exact
+  permissions of the scan role by hand, and I did not change them. The two calls are read-only, pass
+  the same guard, and are in `OPTIONAL_READ_OPERATIONS` with an optional policy in
+  `docs/AWS_SETUP.md`. This departs from the run's rule that every call is in `READ_ONLY_OPERATIONS`.
+- **`watch --rules` sends data that *becomes* public.** Point 18-01 (only the rules of the file) has
+  a test with a database that is public from the start. So data that is public at the first round is
+  shown as a note, and data that becomes public later is sent. Without `--rules`, all of it is sent.
+- A snapshot file without a `schema` field keeps the 7 older checks, as the older tests expect.
+
+NOT RUN: real AWS (out of scope).

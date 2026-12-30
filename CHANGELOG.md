@@ -10,7 +10,7 @@ All notable changes are recorded here. No `1.0` tag or release has been publishe
 
 - **More automatic fixes (Phase 17, 31 December 2026):** `src/cloudspartanx/safe_directions.py` safe-direction table with AWS provider doc links, `cloudspartanx plan-fix` deterministic idempotent edits vs `plan_only` for replacements/dynamic sources, operational warnings, and `acknowledged`/`in_repair` lifecycle helper.
 
-- **Guardian and architect (Phase 20, 31 December 2026):** `cloudspartanx guardian --snapshot|--scan-set [--weekly]` with 7 waste/settings checks (missing reads -> `not_checked`), weekend habit detection, immediate routing for public data stores, and `cloudspartanx architect` with 12 tested setups (no Terraform output).
+- **Phase 20 finished (31 December 2026):** 38 guardian checks with what, why and what to do; `guardian habits` and `guardian weekly` work from the data of `watch`; public databases, buckets and disk copies are sent by `watch`; `architect --request` reads a sentence and prices the setup with the region's price file. Repaired: the owner check read a field that no snapshot has; the architect used fixed prices and silently gave another setup.
 
 - **Phase 19 finished (31 December 2026):** price files for five regions, made by `tools/prices.py`; `money today`, `emergency`, `history`, `forecast`, `why` and `whatif` work from the data of `watch` or a scan set; budget messages; a second currency with rate and date; `money bill` behind its own guard. Repaired: a production server could get a stop command; `whatif` always answered 0; databases never had a price; unknown states counted as running; an `environment` tag in small letters was dropped from snapshots.
 

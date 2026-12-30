@@ -200,6 +200,29 @@ cloudspartanx money bill --use-cost-explorer --profile my-profile
 
 It asks you to type `yes`, makes one request, and refuses a second one on the same day. It needs the permission `ce:GetCostAndUsage`, which no other command uses. See `docs/AWS_SETUP.md`.
 
+## Guardian and architect
+
+```powershell
+# Checks over security, waste and settings
+cloudspartanx guardian --scan-set myscan
+
+# Habits in the data of watch: weekends, nights, forgotten and only growing
+cloudspartanx guardian habits --data watch-data --settings settings.json --out habit-rules.json
+
+# Three points for this week, and how many more there are
+cloudspartanx guardian weekly --data watch-data
+
+# Which setup fits, and what does it cost in that region?
+cloudspartanx architect --request "a web app with a postgres database in us-east-1 for $100"
+```
+
+- A check whose data was not read says "Not checked".
+- `settings.json` may hold `{"timezone": "Asia/Kolkata"}`. Without it, habits use UTC.
+- A point that the weekly list has shown three times goes down the list.
+- `watch` sends a database, bucket or disk copy that becomes public in the same round. With `--rules`, data that was public already at the first round is shown as a note only; `guardian` lists it.
+- The architect uses no AI and writes no Terraform. A part without a price is named and the total says "at least". A need that no setup meets is said.
+- Public disk copies need two optional permissions; see `docs/AWS_SETUP.md`.
+
 ## Change servers with a sentence
 
 ```powershell
