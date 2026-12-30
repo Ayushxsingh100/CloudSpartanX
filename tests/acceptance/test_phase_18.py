@@ -346,3 +346,31 @@ def test_18_08_snooze(csx, tmp_path, monkeypatch) -> None:
     assert len(_messages(during)) == 1 and "server-max-8h" in during
     assert len(_messages(after)) == 1 and "alert: server-max-6h" in after
     assert _messages(later) == []
+
+
+def test_18_09_one_watcher_for_each_folder(csx, tmp_path) -> None:
+    rules = _rules(csx, tmp_path, _HOURS)
+    data = tmp_path / "d"
+    program = "import sys; from cloudspartanx.cli import main; raise SystemExit(main(sys.argv[1:]))"
+    words = ["watch", "--every", "1h", "--fake", "--rules", str(rules), "--data", str(data)]
+    first = subprocess.Popen(
+        [sys.executable, "-u", "-c", program, *words], stdout=subprocess.PIPE, text=True
+    )
+    once = ["watch", "--once", "--fake", "--rules", rules, "--data", data]
+    try:
+        assert first.stdout is not None
+        line = first.stdout.readline()
+        with mock_aws():
+            code, second = csx(*once)
+    finally:
+        first.kill()  # ended hard: no time to tidy up
+        first.wait(timeout=30)
+        if first.stdout is not None:
+            first.stdout.close()
+    with mock_aws():
+        next_code, after = csx(*once)
+
+    assert "Watch round complete" in line
+    assert code == 3 and "already running" in second
+    assert next_code == 0, after
+    assert "Watch round complete" in after
