@@ -391,3 +391,47 @@ def test_15_07_the_set_keeps_the_findings_of_all_regions(csx, tmp_path, monkeypa
     assert asked_while_scanning.count("s3:ListBuckets") == 1
     assert asked_while_scanning.count("iam:ListRoles") == 2  # one pass: inline rules and checks
     assert asked_while_scanning.count("iam:ListPolicies") == 1
+
+
+_FOUR = ("us-east-1", "eu-west-1", "ap-south-1", "eu-central-1")
+
+
+def _trail_findings(out) -> list[str]:
+    index, _ = world.read_set(out)
+    return [f["finding_type"] for f in index["findings"] if "CLOUDTRAIL" in f["finding_type"]]
+
+
+def test_15_08_cloudtrail_is_judged_once_for_the_account(csx, tmp_path, monkeypatch) -> None:
+    regions = [part for region in _FOUR for part in ("--region", region)]
+    with mock_aws():
+        world.client("s3").create_bucket(Bucket="trail-logs")
+        trail = world.client("cloudtrail", _A)
+        trail.create_trail(Name="all", S3BucketName="trail-logs", IsMultiRegionTrail=True)
+        trail.start_logging(Name="all")
+        csx("scan", "--fake", *regions, "--out", tmp_path / "one")
+    with mock_aws():
+        csx("scan", "--fake", *regions, "--out", tmp_path / "none")
+    reads: list[int] = []
+
+    def handler(service: str, operation: str, params: Any, onward: Any) -> Any:
+        if operation == "DescribeTrails":
+            reads.append(1)
+            if len(reads) == 2:  # one of the four regions says no
+                raise world.refused(operation)
+        return onward()
+
+    with mock_aws():
+        world.answer_with(monkeypatch, handler)
+        code, said = csx("scan", "--fake", *regions, "--out", tmp_path / "gap")
+
+    assert _trail_findings(tmp_path / "one") == []
+    assert _trail_findings(tmp_path / "none") == ["CLOUDTRAIL_MISSING"]
+    assert _trail_findings(tmp_path / "gap") == [] and code == 2
+    assert "missing multi-region trail is not checked" in said
+    saved = [
+        f
+        for snap in world.read_set(tmp_path / "none")[1].values()
+        for f in snap["findings"]
+        if f["rule"] == "CLOUDTRAIL_MISSING"
+    ]
+    assert len(saved) == 1

@@ -22,7 +22,8 @@ from cloudspartanx.aws_session import error_code, install_read_only_guard
 from cloudspartanx.clock import utc_now
 from cloudspartanx.connections import DEFAULT_BOTO_CONFIG
 from cloudspartanx.identity import AccountRef, make_account_ref
-from cloudspartanx.scan import ScanResult, scan_aws
+from cloudspartanx.checks_ext import ExtendedFinding
+from cloudspartanx.scan import Finding, ScanResult, scan_aws
 from cloudspartanx.snapshot import (
     SNAPSHOT_TAGS,
     build_snapshot,
@@ -84,35 +85,100 @@ def _snapshot_state(coverage: dict[str, str]) -> str:
     return "complete"
 
 
-def _apply_cloudtrail_account_wide(
-    region_results: dict[str, ScanResult],
-    region_states: dict[str, str],
+def _judge_cloudtrail(
+    results: dict[str, ScanResult], failed: list[str], home: str
 ) -> tuple[bool, list[str]]:
-    """Judge CloudTrail once per account across all enabled regions.
+    """Judge CloudTrail once for the whole account, and put each finding into one region.
 
-    Returns ``(has_multi_region_active_trail, extra_not_checked)``.
-    If any enabled region failed to read CloudTrail, a missing trail is Not checked.
+    Every region reports the trails of all regions, so the findings of the single regions are
+    taken out. Returns (one trail covers all regions, what could not be checked).
     """
-    has_active_multi = False
-    incomplete_regions: list[str] = []
-    for region, res in sorted(region_results.items()):
-        ct_cov = res.coverage.get("cloudtrail:trails")
-        if ct_cov not in ("complete", None):
-            incomplete_regions.append(region)
-        for trail in getattr(res.inventory, "cloudtrails", ()):
-            if trail.get("IsMultiRegionTrail") is True and trail.get("IsLogging") is True:
-                has_active_multi = True
-    for region, state in sorted(region_states.items()):
-        if state == "failed" and region not in incomplete_regions:
-            incomplete_regions.append(region)
+    trails: dict[str, dict[str, Any]] = {}
+    empty: list[str] = []
+    unread = list(failed)
+    for region, res in sorted(results.items()):
+        state = res.coverage.get("cloudtrail:trails")
+        if state is None:  # CloudTrail was not asked in this scan
+            return False, []
+        if state != "complete":
+            unread.append(region)
+        elif not res.inventory.cloudtrails:
+            empty.append(region)
+        for trail in res.inventory.cloudtrails:
+            trails.setdefault(str(trail.get("TrailARN") or trail.get("Name")), trail)
+        res.findings = [f for f in res.findings if not f.finding_type.startswith("CLOUDTRAIL_")]
+        res.extended_findings = [
+            f for f in res.extended_findings if not f.finding_type.startswith("CLOUDTRAIL_")
+        ]
+    if not results:
+        return False, []
+    fallback = home if home in results else sorted(results)[0]
 
-    nc: list[str] = []
-    if not has_active_multi and incomplete_regions:
-        nc.append(
-            "cloudtrail: missing multi-region trail is not checked because regions "
-            f"were incomplete: {', '.join(sorted(set(incomplete_regions)))}"
+    def _report(region: str, found: ExtendedFinding) -> None:
+        res = results.get(region) or results[fallback]
+        res.extended_findings.append(found)
+        res.findings.append(
+            Finding(
+                finding_type=found.finding_type,
+                severity=found.severity,
+                rule_id=found.aws_id,
+                group_id=found.aws_id,
+                instances=(),
+                can_reach_db=False,
+                description=found.description,
+            )
         )
-    return has_active_multi, nc
+
+    covered = False
+    for arn, trail in sorted(trails.items()):
+        name = str(trail.get("Name"))
+        made_in = arn.split(":")[3] if arn.count(":") >= 5 else fallback
+        multi = trail.get("IsMultiRegionTrail") is True
+        covered = covered or (multi and trail.get("IsLogging") is True)
+        if trail.get("IsLogging") is False:
+            text = f"CloudTrail trail {name} is not logging"
+            _report(made_in, _trail_finding("CLOUDTRAIL_NOT_LOGGING", "High", name, text))
+        if not multi:
+            text = f"CloudTrail trail {name} is not multi-region"
+            _report(made_in, _trail_finding("CLOUDTRAIL_NOT_MULTI_REGION", "Medium", name, text))
+    if covered:
+        return True, []
+    # A trail whose logging could not be asked may or may not cover the account.
+    unread += [
+        "trail status"
+        for trail in trails.values()
+        if trail.get("IsMultiRegionTrail") and trail.get("IsLogging") is None
+    ]
+    if unread:
+        return False, [
+            "cloudtrail: missing multi-region trail is not checked because these were not "
+            f"read: {', '.join(sorted(set(unread)))}"
+        ]
+    if empty:
+        text = f"No CloudTrail trail records the regions {', '.join(empty)}"
+        _report(fallback, _trail_finding("CLOUDTRAIL_MISSING", "High", "account", text))
+    return False, []
+
+
+def _trail_finding(kind: str, severity: str, name: str, text: str) -> ExtendedFinding:
+    cause = {
+        "CLOUDTRAIL_MISSING": "cloudtrail=missing",
+        "CLOUDTRAIL_NOT_LOGGING": "is_logging=false",
+        "CLOUDTRAIL_NOT_MULTI_REGION": "is_multi_region_trail=false",
+    }[kind]
+    return ExtendedFinding(
+        finding_type=kind,
+        severity=severity,
+        service="cloudtrail",
+        resource_type="trail",
+        aws_id=name,
+        cause=cause,
+        description=text,
+        required_reads=("cloudtrail:trails",),
+        internet_reachable=False,
+        reaches_db=False,
+        sensitive_data=False,
+    )
 
 
 def missing_parts(index: dict[str, Any]) -> list[str]:
@@ -244,6 +310,8 @@ def scan_account_regions(
     problems: list[str] = []
     listed: list[dict[str, Any]] = []
 
+    covered, ct_nc = _judge_cloudtrail(region_results, sorted(region_errors), home)
+
     for reg in sorted_regions:
         if reg in region_errors:
             region_states[reg] = "failed"
@@ -307,13 +375,12 @@ def scan_account_regions(
             }
         )
 
-    has_multi_trail, ct_nc = _apply_cloudtrail_account_wide(region_results, region_states)
     entries.sort(key=lambda e: (e["account_hash"], e["region"]))
 
     index = {
         "schema": SCAN_SET_SCHEMA,
         "captured_at": ts.isoformat(),
-        "cloudtrail_multi_region_active": has_multi_trail,
+        "cloudtrail_multi_region_active": covered,
         "not_checked": sorted(set(problems + ct_nc)),
         "findings": sorted(listed, key=_finding_order),
         "entries": entries,
