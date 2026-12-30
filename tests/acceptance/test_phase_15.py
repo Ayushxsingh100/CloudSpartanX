@@ -164,3 +164,58 @@ def test_15_03_no_secret_leaves_the_account(csx, tmp_path, monkeypatch) -> None:
         assert secret not in everything
     assert "ValueError" in everything  # the kind of error is told, not its text
     assert '"name": "apps"' in everything  # the cluster itself was read
+
+
+def test_15_04_no_full_account_number_anywhere(csx, tmp_path, monkeypatch) -> None:
+    out = tmp_path / "set"
+    other = "999988887777"
+    near = "111188887777"  # same last 4 digits as the other one
+    failing: list[int] = []
+
+    def handler(service: str, operation: str, params: Any, onward: Any) -> Any:
+        answer = onward()
+        if operation == "ListAttachedRolePolicies":
+            answer["AttachedPolicies"] = [
+                {"PolicyName": "p", "PolicyArn": f"arn:aws:iam::{number}:policy/p"}
+                for number in (other, near)
+            ]
+        if operation == "DescribeDBInstances":
+            failing.append(1)
+            if len(failing) == 1:
+                odd = f"arn:aws:rds:eu-west-1:{other}:db:broken"
+                bad = {"DBInstanceIdentifier": "x", "BackupRetentionPeriod": odd}
+                return {**answer, "DBInstances": [bad]}
+        return answer
+
+    with mock_aws():
+        for region in (_A, _B):
+            _everything(region)
+        world.role("app-role")
+        world.client("s3").create_bucket(Bucket=f"logs-{world.OWN_ACCOUNT}")
+        world.answer_with(monkeypatch, handler)
+        code, said = csx("scan", "--fake", "--region", _A, "--region", _B, "--out", out)
+
+    assert code == 2, said
+    assert ": failed (ValueError)" in said
+    everything = said + world.all_text(tmp_path)
+    for number in (world.OWN_ACCOUNT, other, near):
+        assert number not in everything
+    failing.append(1)  # no broken answer for the second scan, which has no failed region
+    with mock_aws():
+        for region in (_A, _B):
+            _everything(region)
+        world.role("app-role")
+        world.client("s3").create_bucket(Bucket=f"logs-{world.OWN_ACCOUNT}")
+        csx("scan", "--fake", "--region", _A, "--region", _B, "--out", out)
+    everything = world.all_text(tmp_path)
+    assert world.OWN_ACCOUNT not in everything and other not in everything
+    _, snaps = world.read_set(out)
+    keys = [r["key"] for snap in snaps.values() for r in snap["resources"]]
+    assert keys and None not in keys
+    assert "arn:aws:ecs:" in everything and ":********9012:" in everything
+    for snap in snaps.values():
+        found = [r["key"] for r in snap["resources"]]
+        assert len(found) == len(set(found))
+    roles = [r for s in snaps.values() for r in world.records(s, "iam", "role")]
+    attached = next(r for r in roles if r["name"] == "app-role")["attributes"]["policy_arns"]
+    assert len(attached) == 2  # still two policies, although the visible digits are the same
