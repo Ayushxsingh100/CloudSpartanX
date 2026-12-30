@@ -458,6 +458,13 @@ def test_18_11_four_channels(csx, tmp_path, monkeypatch) -> None:
     for value in hidden:
         assert value not in everything, value
 
+    # A setting that is wrong is not quoted back.
+    monkeypatch.setenv("CSX_WEBHOOK_URL", "https://planted-host.invalid:planted-port/x")
+    monkeypatch.setenv("CSX_SMTP_PORT", "planted-mail-port")
+    code, answer = csx("watch", "test-message", "--text", "hello")
+    assert code == 2 and "send failed" in answer
+    assert "planted" not in answer
+
 
 def test_18_10_tries_are_few_and_far_apart(csx, tmp_path, monkeypatch) -> None:
     time = _Clock(monkeypatch)

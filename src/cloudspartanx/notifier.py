@@ -7,6 +7,7 @@ errors, or the SQLite state database.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import html
 import json
@@ -97,6 +98,21 @@ def _opener(url: str) -> Any:
     return urllib.request.build_opener(*handlers)
 
 
+def _no_secrets(send: Callable[..., None]) -> Callable[..., None]:
+    """Only our own sentences leave a channel. A library's text can quote a setting."""
+
+    @functools.wraps(send)
+    def safe(self: NotifierChannel, message: AlertMessage) -> None:
+        try:
+            send(self, message)
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            raise RuntimeError(f"{self.name} send failed ({type(exc).__name__})") from None
+
+    return safe
+
+
 class TelegramChannel(NotifierChannel):
     name = "telegram"
 
@@ -111,6 +127,7 @@ class TelegramChannel(NotifierChannel):
         self.chat_id_env = chat_id_env
         self._opener = opener
 
+    @_no_secrets
     def send(self, message: AlertMessage) -> None:
         token = os.environ.get(self.token_env, "").strip()
         chat_id = os.environ.get(self.chat_id_env, "").strip()
@@ -158,6 +175,7 @@ class SlackWebhookChannel(NotifierChannel):
         self._opener = opener
         self._validate_url = validate_url
 
+    @_no_secrets
     def send(self, message: AlertMessage) -> None:
         url = os.environ.get(self.url_env, "").strip()
         if not url:
@@ -197,6 +215,7 @@ class SignedWebhookChannel(NotifierChannel):
         self._opener = opener
         self._validate_url = validate_url
 
+    @_no_secrets
     def send(self, message: AlertMessage) -> None:
         url = os.environ.get(self.url_env, "").strip()
         secret = os.environ.get(self.secret_env, "").strip()
@@ -258,6 +277,7 @@ class SmtpChannel(NotifierChannel):
         self.from_env = from_env
         self._smtp_factory = smtp_factory
 
+    @_no_secrets
     def send(self, message: AlertMessage) -> None:
         host = os.environ.get(self.host_env, "").strip()
         to_addr = os.environ.get(self.to_env, "").strip()
