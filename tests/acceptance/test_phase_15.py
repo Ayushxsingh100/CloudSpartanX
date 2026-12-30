@@ -533,3 +533,42 @@ def _snapshot(folder, entry) -> dict[str, Any]:
 
 def _custom_vpc(record: dict[str, Any]) -> bool:
     return record["resource_type"] == "vpc" and record["attributes"]["cidr_block"] == "10.9.0.0/16"
+
+
+def test_15_11_wrong_account_and_double_account_are_refused(csx, tmp_path, monkeypatch) -> None:
+    calls: list[str] = []
+    divert: list[bool] = [True]
+
+    def handler(service: str, operation: str, params: Any, onward: Any) -> Any:
+        calls.append(operation)
+        if operation == "AssumeRole" and divert:
+            params["RoleArn"] = "arn:aws:iam::999999999999:role/reader"
+        return onward()
+
+    keys = tmp_path / "credentials"
+    keys.write_text("[direct]\naws_access_key_id = testing\naws_secret_access_key = testing\n")
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(keys))
+    path = _connections(tmp_path, monkeypatch, "111111111111", regions=(_A,))
+    logins = {"AssumeRole", "GetCallerIdentity"}
+    with mock_aws():
+        world.answer_with(monkeypatch, handler)
+        code, said = csx("scan", "--fake", "--connections", path, "--out", tmp_path / "wrong")
+        wrong_calls = set(calls)
+
+        # One account, once through a profile and once through a role.
+        divert.clear()
+        calls.clear()
+        path = _connections(tmp_path, monkeypatch, world.OWN_ACCOUNT, regions=(_A,))
+        direct = '[[connections]]\nname = "by-profile"\nprofile = "direct"\n'
+        path.write_text(path.read_text(encoding="utf-8") + direct, encoding="utf-8")
+        both_code, both_said = csx(
+            "scan", "--fake", "--connections", path, "--out", tmp_path / "both"
+        )
+
+    assert code == 2 and wrong_calls <= logins, (wrong_calls, said)
+    assert "wrong account" in said
+    assert both_code == 3 and "same AWS account" in both_said
+    assert set(calls) <= logins and not (tmp_path / "both").exists()
+    everything = said + both_said + world.all_text(tmp_path)
+    assert "secret-external-id-0001" not in everything
+    assert "999999999999" not in everything and world.OWN_ACCOUNT not in everything
