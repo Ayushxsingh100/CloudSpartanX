@@ -249,6 +249,8 @@ def recommend_setup(
     users: int | None = None,
 ) -> dict[str, Any]:
     """Recommend one of the 12 tested setups by clear facts (never invents Terraform)."""
+    if budget_usd is not None and not budget_usd >= 0:
+        raise ValueError("the budget cannot be below 0")
     questions: list[str] = []
     if not kind:
         questions.append(
@@ -350,7 +352,11 @@ def read_request(sentence: str) -> dict[str, Any]:
     """The facts that one sentence names. What it does not say stays unset."""
     text = " ".join(sentence.lower().split())
     facts: dict[str, Any] = {}
-    if re.search(rf"\b(?:no|without(?: a| any)?) {_DB_WORDS}", text):
+    refused = (
+        r"(?:no|without|don't need|do not need|doesn't need|does not need|no need for)"
+        r"(?: a| any)?(?: relational| sql)?"
+    )
+    if re.search(rf"\b{refused} {_DB_WORDS}", text):
         facts["needs_db"] = False
     elif re.search(_DB_WORDS, text):
         facts["needs_db"] = True
@@ -362,11 +368,10 @@ def read_request(sentence: str) -> dict[str, Any]:
         if re.search(words, wanted):
             facts["kind"] = kind
             break
-    money = re.search(r"\$ ?(\d+(?:\.\d+)?)", text) or re.search(
-        r"(\d+(?:\.\d+)?) ?(?:usd|dollars)", text
-    )
+    number = r"(\d+(?:,\d{3})*(?:\.\d+)?)"
+    money = re.search(rf"\$ ?{number}", text) or re.search(rf"{number} ?(?:usd|dollars)", text)
     if money:
-        facts["budget_usd"] = Decimal(money.group(1))
+        facts["budget_usd"] = Decimal(money.group(1).replace(",", ""))
     users = re.search(r"(\d[\d,]*) users", text)
     if users:
         facts["users"] = int(users.group(1).replace(",", ""))

@@ -565,6 +565,11 @@ def test_20_09_architect_reads_a_sentence(csx) -> None:
     assert vague["status"] == "needs_info" and 1 <= len(vague["questions"]) <= 3
     assert unmet["status"] == "cannot_meet" and "setup_id" not in unmet
     assert "must not go down" in unmet["message"]
+    said = "I don't need a database for my internal admin tool, us-east-1, $1,500"
+    large = _json(csx("architect", "--request", said))
+    assert (large["setup_id"], large["over_budget"]) == ("internal-tool", False)
+    code, said = csx("architect", "--kind", "web", "--db", "--budget", "-5")
+    assert code == 3 and "below 0" in said
 
 
 def test_20_10_prices_of_the_region(csx) -> None:
