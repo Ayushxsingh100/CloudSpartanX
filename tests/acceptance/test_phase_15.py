@@ -435,3 +435,23 @@ def test_15_08_cloudtrail_is_judged_once_for_the_account(csx, tmp_path, monkeypa
         if f["rule"] == "CLOUDTRAIL_MISSING"
     ]
     assert len(saved) == 1
+
+
+def test_15_09_all_regions_without_a_gap(csx, tmp_path, monkeypatch) -> None:
+    with mock_aws():
+        listed = world.client("ec2").describe_regions(AllRegions=True)["Regions"]
+        code, said = csx("scan", "--fake", "--all-regions", "--out", tmp_path / "all")
+    off = sorted(r["RegionName"] for r in listed if r["OptInStatus"] == "not-opted-in")
+    index, _ = world.read_set(tmp_path / "all")
+    states = {e["region"]: e["state"] for e in index["entries"]}
+    assert off and sorted(states) == sorted(r["RegionName"] for r in listed)
+    assert sorted(r for r, state in states.items() if state == "off") == off
+    assert f"{off[0]}: off" in said and code in (0, 2)
+
+    with mock_aws():
+        world.refuse(monkeypatch, "ec2:DescribeRegions")
+        refused_code, refused_said = csx(
+            "scan", "--fake", "--all-regions", "--out", tmp_path / "refused"
+        )
+    assert refused_code != 0 and "AccessDenied" in refused_said
+    assert not (tmp_path / "refused").exists()
