@@ -51,6 +51,7 @@ _FORBIDDEN_KEYS: Final[frozenset[str]] = frozenset(
 _LOOKS_LIKE_KEY_RE: Final = re.compile(r"(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}")
 
 DEFAULT_BOTO_CONFIG: Final = Config(retries={"max_attempts": 5, "mode": "standard"})
+REGION_RE: Final = re.compile(r"^[a-z]{2}(-gov|-iso[a-z]*)?-[a-z]+-\d$")
 
 
 class ConnectionError(Exception):
@@ -157,6 +158,9 @@ def load_connections(path: Path) -> list[Connection]:
         ):
             raise ConnectionError(f"{name}: regions must be a list of non-empty strings")
         regions = tuple(sorted({r.strip() for r in raw_regions}))
+        wrong = [r for r in regions if not REGION_RE.match(r)]
+        if wrong:
+            raise ConnectionError(f"{name}: {wrong[0][:40]!r} is not a region name")
 
         out.append(
             Connection(

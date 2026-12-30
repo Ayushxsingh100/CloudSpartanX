@@ -508,3 +508,12 @@ def test_a_set_with_nothing_read_is_never_zero() -> None:
     off = {**empty, "entries": [{"account_last4": "9012", "region": "sa-east-1", "state": "off"}]}
     for index in (empty, off):
         assert missing_parts(index) == ["no account or region of this set was read"]
+
+
+def test_a_region_that_is_not_one_is_refused_in_the_connections_file(tmp_path: Path) -> None:
+    path = tmp_path / "connections.toml"
+    path.write_text(
+        '[[connections]]\nname = "a"\nprofile = "p"\nregions = ["../x"]\n', encoding="utf-8"
+    )
+    with pytest.raises(ConnectionError, match="not a region name"):
+        load_connections(path)

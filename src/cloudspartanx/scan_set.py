@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
@@ -24,6 +23,7 @@ from cloudspartanx.checks_ext import ExtendedFinding
 from cloudspartanx.clock import utc_now
 from cloudspartanx.connections import (
     DEFAULT_BOTO_CONFIG,
+    REGION_RE,
     Connection,
     ConnectionError,
     connection_reason,
@@ -215,7 +215,8 @@ def format_scan_set(index: dict[str, Any], path: Path) -> str:
         line = f"  account ...{e['account_last4']}{name}, {e['region']}: {e['state']}"
         lines.append(f"{line} ({e['error']})" if e.get("error") else line)
     found = index.get("findings") or []
-    lines.append(f"Findings ({len(found)}):")
+    count = f"at least {len(found)}" if missing_parts(index) else str(len(found))
+    lines.append(f"Findings ({count}):")
     lines += [finding_line(f) for f in found]
     if index.get("not_checked"):
         lines.append("Not checked:")
@@ -407,11 +408,8 @@ def write_scan_set(index: dict[str, Any], out_dir: Path) -> Path:
     return path
 
 
-_REGION_RE = re.compile(r"^[a-z]{2}(-gov|-iso[a-z]*)?-[a-z]+-\d$")
-
-
 def _require_region(region: str) -> None:
-    if not _REGION_RE.match(region):
+    if not REGION_RE.match(region):
         raise ValueError(f"scan set: {region[:40]!r} is not a region name")
 
 
