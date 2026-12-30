@@ -254,3 +254,25 @@ def test_18_05_a_problem_that_is_gone_is_solved_once(csx, tmp_path, monkeypatch)
     assert _messages(blind) == []
     assert len(_messages(back)) == 1
     assert " solved: " in back and f"(...{unseen[-4:]})" in back
+
+
+def test_18_06_three_blind_rounds_give_one_message(csx, tmp_path, monkeypatch) -> None:
+    time = _Clock(monkeypatch)
+    rules = _rules(csx, tmp_path, _HOURS)
+    watch = ["watch", "--once", "--fake", "--region", "us-east-1", "--region", "eu-west-1"]
+    watch += ["--rules", rules, "--data", tmp_path / "d"]
+    said: list[list[str]] = []
+    with mock_aws():
+        with pytest.MonkeyPatch.context() as refused:
+            world.in_region(refused, "eu-west-1", "ec2:DescribeInstances")
+            for _ in range(5):
+                time.forward(minutes=15)
+                said.append(_messages(csx(*watch)[1]))
+        for _ in range(2):
+            time.forward(minutes=15)
+            said.append(_messages(csx(*watch)[1]))
+
+    assert [len(lines) for lines in said] == [0, 0, 1, 0, 0, 1, 0]
+    assert "cannot see" in said[2][0] and "eu-west-1" in said[2][0]
+    assert "sees again" in said[5][0] and "eu-west-1" in said[5][0]
+    assert not any("us-east-1" in line for lines in said for line in lines)
