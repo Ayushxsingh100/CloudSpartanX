@@ -13,7 +13,14 @@ from typing import Any, Final
 
 from cloudspartanx.ai_ask import ask_model, json_object
 from cloudspartanx.guard_templates import TEMPLATE_PARAMS, build_from_template
-from cloudspartanx.guard_words import MAX_RULE_CHARS, RuleReading, _normal, read_rule
+from cloudspartanx.guard_words import (
+    _PORT_NAMES,
+    MAX_RULE_CHARS,
+    RuleReading,
+    _has,
+    _normal,
+    read_rule,
+)
 
 _SCHEMA: Final[dict[str, Any]] = {
     "type": "object",
@@ -60,7 +67,7 @@ def check_ai_reading(raw: str, text: str) -> tuple[RuleReading | None, str]:
         return None, f"template {str(template)[:40]!r} does not take these params"
     low = _normal(text)
     numbers = {float(n) for n in re.findall(r"\d+(?:\.\d+)?", low)}
-    named = {22.0} if "ssh" in low else {3389.0} if "rdp" in low else set()
+    named = {float(port) for word, port in _PORT_NAMES.items() if _has(word, low)}
     try:
         for key, value in params.items():
             if key == "hours":
@@ -69,7 +76,9 @@ def check_ai_reading(raw: str, text: str) -> tuple[RuleReading | None, str]:
                     return None, "hours is not in the rule"
             elif key in ("port", "min_days"):
                 known = (
-                    numbers | named if key == "port" else {n * f for n in numbers for f in (1, 7)}
+                    numbers | named
+                    if key == "port"
+                    else {n * f for n in numbers for f in (1, 7, 1 / 24)}
                 )
                 if isinstance(value, bool) or float(value) not in known:
                     return None, f"{key} is not in the rule"

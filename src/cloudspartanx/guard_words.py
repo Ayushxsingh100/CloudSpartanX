@@ -446,7 +446,7 @@ def _open_port(low: str) -> RuleReading | None:
 def _name_rule(text: str, low: str) -> tuple[RuleReading | None, str]:
     """'Server names must start with prod-'. The name part keeps its own upper and lower case."""
     match = re.search(
-        r"""\b(?:must|should)\s+(start|begin|end)s?\s+with\s+["']?([\w.-]{1,60})["']?\s*[.!]?\s*$""",
+        r"""\b(?:must|should)\s+(start|begin|end)s?\s+with\s+["']?([\w.-]{0,59}[\w-])["']?\s*[.!]?\s*$""",
         text,
         re.IGNORECASE,
     )
