@@ -78,3 +78,58 @@ def test_18_01_watch_runs_exactly_the_rules_in_the_file(csx, tmp_path) -> None:
     assert "SSH" not in said and "port 22" not in said
     assert silent_code == 0, silent
     assert _messages(silent) == []
+
+
+def test_18_02_connections_are_watched_apart(csx, tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("CSX_EXTERNAL_ID", "secret-external-id-0001")
+    regions = '["us-east-1", "eu-west-1"]'
+    connections = tmp_path / "connections.toml"
+    connections.write_text(
+        "".join(
+            f'[[connections]]\nname = "acct-{n}"\n'
+            f'role_arn = "arn:aws:iam::{n * 12}:role/reader"\n'
+            f'external_id_env = "CSX_EXTERNAL_ID"\nregions = {regions}\n'
+            for n in ("1", "2")
+        ),
+        encoding="utf-8",
+    )
+    time = _Clock(monkeypatch)
+    rules = _rules(csx, tmp_path, _HOURS)
+    watch = ["watch", "--once", "--fake", "--connections", connections]
+    watch += ["--rules", rules, "--data", tmp_path / "d"]
+
+    def ec2(number: str, region: str) -> Any:
+        keys = world.client("sts").assume_role(
+            RoleArn=f"arn:aws:iam::{number}:role/reader", RoleSessionName="setup"
+        )["Credentials"]
+        import boto3
+
+        return boto3.client(
+            "ec2",
+            region_name=region,
+            aws_access_key_id=keys["AccessKeyId"],
+            aws_secret_access_key=keys["SecretAccessKey"],
+            aws_session_token=keys["SessionToken"],
+        )
+
+    with mock_aws():
+        boxes = {}
+        for number in ("1" * 12, "2" * 12):
+            for region in ("us-east-1", "eu-west-1"):
+                client = ec2(number, region)
+                image = client.describe_images(Owners=["amazon"])["Images"][0]["ImageId"]
+                made = client.run_instances(ImageId=image, MinCount=1, MaxCount=1)
+                boxes[number, region] = made["Instances"][0]["InstanceId"]
+        time.forward(hours=10)
+        code, first = csx(*watch)
+        ec2("2" * 12, "eu-west-1").stop_instances(InstanceIds=[boxes["2" * 12, "eu-west-1"]])
+        time.forward(minutes=15)
+        _, second = csx(*watch)
+
+    assert code == 0, first
+    assert len(_messages(first)) == 4
+    for last4 in ("1111", "2222"):
+        for region in ("us-east-1", "eu-west-1"):
+            assert f"account ...{last4}, {region}" in first
+    assert len(_messages(second)) == 1
+    assert "solved" in second and "account ...2222, eu-west-1" in second
