@@ -217,3 +217,40 @@ def test_18_04_a_whole_day_gives_the_hand_written_messages(csx, tmp_path, monkey
         (60, "A", "solved"),
         (64, "B", "alert"),
     ]
+
+
+def test_18_05_a_problem_that_is_gone_is_solved_once(csx, tmp_path, monkeypatch) -> None:
+    time = _Clock(monkeypatch)
+    rules = _rules(csx, tmp_path, _HOURS)
+    watch = ["watch", "--once", "--fake", "--rules", rules, "--data", tmp_path / "d"]
+    with mock_aws():
+        ec2 = world.client("ec2")
+        net = world.network("us-east-1")
+        stopped, deleted, unseen = (
+            world.server("us-east-1", net["a"], net["sg"]) for _ in range(3)
+        )
+        time.forward(hours=10)
+        _, first = csx(*watch)
+        ec2.stop_instances(InstanceIds=[stopped])
+        ec2.terminate_instances(InstanceIds=[deleted])
+        time.forward(minutes=15)
+        _, second = csx(*watch)
+        time.forward(minutes=15)
+        _, third = csx(*watch)
+        ec2.stop_instances(InstanceIds=[unseen])
+        with pytest.MonkeyPatch.context() as refused:
+            world.refuse(refused, "ec2:DescribeInstances")
+            time.forward(minutes=15)
+            code, blind = csx(*watch)
+        time.forward(minutes=15)
+        _, back = csx(*watch)
+
+    assert len(_messages(first)) == 3
+    assert len(_messages(second)) == 2
+    assert all(" solved: " in line for line in _messages(second))
+    assert f"(...{stopped[-4:]})" in second and f"(...{deleted[-4:]})" in second
+    assert _messages(third) == []
+    assert code == 2, blind
+    assert _messages(blind) == []
+    assert len(_messages(back)) == 1
+    assert " solved: " in back and f"(...{unseen[-4:]})" in back
