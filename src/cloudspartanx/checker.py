@@ -51,6 +51,7 @@ from core.terraform_model.security_rules import _FIELDS as SG_RULE_FIELDS
 from core.terraform_model.security_rules import CanonicalSecurityRule, index_rules
 
 from cloudspartanx.capacity import CapacityReport, judge_capacity, still_open
+from cloudspartanx.direction_rules import DirectionReport, judge_directions
 from cloudspartanx.expand import ExpandedFolder, expand_folder
 from cloudspartanx.rules import (
     allowed_attrs_for_product_type,
@@ -1126,6 +1127,11 @@ def _check_effective_folders(old_path: Path, new_path: Path, report: CheckReport
     unjudged, touched_network, capacity = _judge_capacity_changes(
         old_path, new_path, unjudged, touched_network
     )
+    old_source, new_source = _snapshot_folder(old_path), _snapshot_folder(new_path)
+    directions = DirectionReport()
+    if not old_source[4] and not new_source[4]:
+        directions = judge_directions(old_source[0], new_source[0], old_path, new_path)
+    unjudged = [item for item in unjudged if item not in directions.judged]
     report.not_checked.extend(unjudged)
     report.warnings.extend(capacity.warnings)
 
@@ -1134,9 +1140,11 @@ def _check_effective_folders(old_path: Path, new_path: Path, report: CheckReport
     report.existing_problems.extend(product_report.existing_problems)
     report.not_checked.extend(product_report.not_checked)
     has_product_block = False
-    for addr, outcome, reason in capacity.results:
+    judged = [("CAPACITY-RULE", item) for item in capacity.results]
+    judged += [("DIRECTION-RULE", item) for item in directions.results]
+    for rule_id, (addr, outcome, reason) in judged:
         report.rules.append(
-            RuleOutcome("CAPACITY-RULE", "", outcome, "", f"{addr}: {reason}", resource=addr)
+            RuleOutcome(rule_id, "", outcome, "", f"{addr}: {reason}", resource=addr)
         )
         if outcome == BLOCK:
             has_product_block = True

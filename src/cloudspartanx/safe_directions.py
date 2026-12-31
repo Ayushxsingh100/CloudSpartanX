@@ -21,6 +21,7 @@ class SafeDirection:
     restarts: bool
     warning: str
     doc_url: str
+    default: bool | int | None = None  # provider default; None: not certain
 
 
 SAFE_DIRECTIONS: Final[dict[tuple[str, str], SafeDirection]] = {
@@ -32,6 +33,7 @@ SAFE_DIRECTIONS: Final[dict[tuple[str, str], SafeDirection]] = {
         restarts=False,
         warning="Making a database non-public can cut off users connecting from outside the VPC.",
         doc_url="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/db_instance#publicly_accessible",
+        default=False,
     ),
     ("aws_db_instance", "backup_retention_period"): SafeDirection(
         resource_type="aws_db_instance",
@@ -41,6 +43,7 @@ SAFE_DIRECTIONS: Final[dict[tuple[str, str], SafeDirection]] = {
         restarts=True,
         warning="Turning on automated backups (from 0 to 7 days) can restart the database.",
         doc_url="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/db_instance#backup_retention_period",
+        default=0,
     ),
     ("aws_db_instance", "deletion_protection"): SafeDirection(
         resource_type="aws_db_instance",
@@ -50,6 +53,7 @@ SAFE_DIRECTIONS: Final[dict[tuple[str, str], SafeDirection]] = {
         restarts=False,
         warning="",
         doc_url="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/db_instance#deletion_protection",
+        default=False,
     ),
     ("aws_kms_key", "enable_key_rotation"): SafeDirection(
         resource_type="aws_kms_key",
@@ -59,6 +63,7 @@ SAFE_DIRECTIONS: Final[dict[tuple[str, str], SafeDirection]] = {
         restarts=False,
         warning="",
         doc_url="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/kms_key#enable_key_rotation",
+        default=False,
     ),
     ("aws_cloudtrail", "enable_logging"): SafeDirection(
         resource_type="aws_cloudtrail",
@@ -68,6 +73,7 @@ SAFE_DIRECTIONS: Final[dict[tuple[str, str], SafeDirection]] = {
         restarts=False,
         warning="",
         doc_url="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudtrail#enable_logging",
+        default=True,
     ),
     ("aws_db_instance", "storage_encrypted"): SafeDirection(
         resource_type="aws_db_instance",
@@ -77,6 +83,7 @@ SAFE_DIRECTIONS: Final[dict[tuple[str, str], SafeDirection]] = {
         restarts=True,
         warning="Forces replacement of the existing database; plan only, never an auto PR.",
         doc_url="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/db_instance#storage_encrypted",
+        default=False,
     ),
     ("aws_ebs_volume", "encrypted"): SafeDirection(
         resource_type="aws_ebs_volume",
