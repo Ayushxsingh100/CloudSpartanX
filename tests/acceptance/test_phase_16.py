@@ -61,9 +61,13 @@ def _module_sg(cidr):
 
 
 def test_16_01_a_reference_to_a_whole_set_of_rules_is_checked(csx, tmp_path):
-    safe = _answer(csx(*_pair(tmp_path / "a", _module_sg('"10.0.0.0/8"'), _module_sg('"10.0.0.0/8"'))))
+    safe = _answer(
+        csx(*_pair(tmp_path / "a", _module_sg('"10.0.0.0/8"'), _module_sg('"10.0.0.0/8"')))
+    )
     assert (safe[0], safe[2]) == (0, "Result: PASS")
-    bad = _answer(csx(*_pair(tmp_path / "b", _module_sg('"10.0.0.0/8"'), _module_sg('"0.0.0.0/0"'))))
+    bad = _answer(
+        csx(*_pair(tmp_path / "b", _module_sg('"10.0.0.0/8"'), _module_sg('"0.0.0.0/0"')))
+    )
     assert (bad[0], bad[2]) == (1, "Result: BLOCK")
     assert 'this["ssh"]' in bad[1] and "22" in bad[1]
 
@@ -81,10 +85,14 @@ def _exclusive(cidr):
     }
 
 
-def test_16_02_an_unchanged_exclusive_rule_list_no_longer_stops_the_answer(csx(*_pair(tmp_path))):
-    safe = _answer(csx(*_pair(tmp_path / "a", _exclusive('"10.0.0.0/8"'), _exclusive('"10.0.0.0/8"'))))
+def test_16_02_an_unchanged_exclusive_rule_list_no_longer_stops_the_check(csx, tmp_path):
+    safe = _answer(
+        csx(*_pair(tmp_path / "a", _exclusive('"10.0.0.0/8"'), _exclusive('"10.0.0.0/8"')))
+    )
     assert (safe[0], safe[2]) == (0, "Result: PASS")
-    bad = _answer(csx(*_pair(tmp_path / "b", _exclusive('"10.0.0.0/8"'), _exclusive('"0.0.0.0/0"'))))
+    bad = _answer(
+        csx(*_pair(tmp_path / "b", _exclusive('"10.0.0.0/8"'), _exclusive('"0.0.0.0/0"')))
+    )
     assert (bad[0], bad[2]) == (1, "Result: BLOCK")
     assert "0.0.0.0/0" in bad[1]
     # A change of the list itself is not judged by any rule, so it is not a Pass.
@@ -129,9 +137,13 @@ def test_16_04_a_value_that_is_really_unknown_stays_not_checked(csx, tmp_path):
     listed = _exclusive("var.where")
     listed["main.tf"] = unknown + listed["main.tf"]
     two = _answer(csx(*_pair(tmp_path / "b", _exclusive('"10.0.0.0/8"'), listed)))
-    three = _answer(csx(*_pair(tmp_path / "c",
-        _default_group('"10.0.0.0/8"'),
-        _default_group("var.where", unknown))))
+    three = _answer(
+        csx(
+            *_pair(
+                tmp_path / "c", _default_group('"10.0.0.0/8"'), _default_group("var.where", unknown)
+            )
+        )
+    )
     assert [r[0] for r in (one, two, three)] == [2, 2, 2]
     assert {r[2] for r in (one, two, three)} == {"Result: NOT_CHECKED"}
     # The number of inbound rules is unknown: they must not quietly become no rules.
