@@ -223,6 +223,53 @@ cloudspartanx architect --request "a web app with a postgres database in us-east
 - The architect uses no AI and writes no Terraform. A part without a price is named and the total says "at least". A need that no setup meets is said.
 - Public disk copies need two optional permissions; see `docs/AWS_SETUP.md`.
 
+## Repair findings
+
+`fix-findings` writes the repair into a copy of your Terraform, checks it, and opens a pull
+request only when the check says Pass. Nothing is applied to AWS.
+
+```
+cloudspartanx scan --fake --code infra --findings-out findings.json --data .csx-data
+cloudspartanx fix-findings --findings findings.json --code infra --data .csx-data --repo-root .
+```
+
+Add `--dry-run --out out` to only write the change (`out/<finding>/patch.diff`) and the pull
+request text. A run makes at most 3 fixes; `--limit` takes 1 to 10.
+
+It repairs: a public database, database backups (7 days), database delete protection, KMS key
+rotation, default encryption of a bucket, a switched-off trail, and an open port
+(`--allowed-range 10.1.0.0/16` says who may still use it). SSH and public buckets work as before.
+
+It writes a plan for a person, and no pull request, for: encryption of an existing database or
+disk, IAM and Lambda access rules, flow logs, values from variables, modules, `count` or
+`for_each`, and a port when you give no range.
+
+The pull request text names the risk, for example a restart or people who lose access.
+
+A limit: while the same folder still has a public database or SSH open to the internet, the check
+blocks every other change there. Repair that one first.
+
+### The states of a finding
+
+```
+cloudspartanx findings --data .csx-data
+cloudspartanx findings --data .csx-data --acknowledge 3f9a1c22b0de
+cloudspartanx findings --data .csx-data --approve-fix 3f9a1c22b0de --by ann
+cloudspartanx findings --data .csx-data --refuse-fix 3f9a1c22b0de
+cloudspartanx findings --data .csx-data --scan-set .cloudspartanx/scan-set
+```
+
+- `open`: found, nothing done yet.
+- `acknowledged`: you have seen it. It stays in the list.
+- `in_repair`: `fix-findings --data` made a fix. A newer fix replaces it and ends its approval.
+  A refused fix, or one older than 14 days, makes the finding `open` again.
+- `fixed`: only after a later scan that read everything the finding needs. A refused read changes
+  nothing. A finding that comes back is `reopened`.
+
+`check` itself now passes each of these safe changes when nothing else changed, and blocks the
+opposite one. When a value was not written before, it uses the default in the AWS provider
+documentation.
+
 ## Change servers with a sentence
 
 ```powershell

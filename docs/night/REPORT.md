@@ -122,3 +122,35 @@ Judgement calls, please check these:
 - A snapshot file without a `schema` field keeps the 7 older checks, as the older tests expect.
 
 NOT RUN: real AWS (out of scope).
+
+## Phase 17: more automatic fixes
+
+All 11 points have a test in `tests/acceptance/test_phase_17.py`.
+
+```
+$ cloudspartanx fix-findings --findings findings.json --code code --dry-run --out out
+Attempted: 1
+Pull requests opened: 1
+  - PR: dry-run:cloudspartanx/auto-fix-a4183776cdb4
+Plan for a person (no pull request): RDS_STORAGE_UNENCRYPTED on aws_db_instance.db: encrypting an existing database replaces it. 1. Take a snapshot or backup of the existing resource. 2. Create a new encrypted one from that copy. 3. Switch over, check the data, and only then remove the old one.
+
+$ cat out/*/patch.diff
+-  publicly_accessible = true
++  publicly_accessible = false
+```
+
+(`CSX_REPO_PRIVATE=true`; without it only counts are printed.)
+
+Found by attacking my own work, and repaired: a port open to `0.0.0.0/1` and `128.0.0.0/1` was
+called "already safe"; a change with `count = 0` on the only resource crashed `check`; a backup
+change on a MySQL database was Not checked.
+
+Please check these:
+- While a folder has a public database or SSH open to the internet, the engine blocks every other
+  repair in that folder. I left that as it is.
+- On a database that is not PostgreSQL, turning public access off is still Not checked, because
+  the engine cannot judge the connection. So it gets no pull request.
+- `propose` now gives the pull request text to `gh` with `--body-file`.
+- Turning on encryption of an existing disk is Not checked, not Pass, because AWS replaces the disk.
+
+NOT RUN: `tests/api` on this computer (no PostgreSQL); the `api` job on GitHub runs them.
