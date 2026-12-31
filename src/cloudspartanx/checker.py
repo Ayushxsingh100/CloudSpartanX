@@ -1119,6 +1119,10 @@ def check_folders(old_dir: Path, new_dir: Path) -> CheckReport:
 
         _check_effective_folders(old_path, new_path, report)
         report.cost = _cost_of_change(old_path, new_path)
+        if report.cost and "label" in report.cost:
+            # Names inside the expanded copy mean nothing to a person.
+            for exp in (new_exp, old_exp):
+                report.cost["label"] = exp.replace_addresses_in_text(report.cost["label"])
         _translate_report(report, old_exp, new_exp)
 
     return report

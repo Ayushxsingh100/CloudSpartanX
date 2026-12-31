@@ -208,7 +208,8 @@ def estimate_code(code_dir: Path, *, price_file: Path = PRICE_FILE) -> CostEstim
         folder = expand_folder(Path(code_dir), out_dir=Path(tmp) / "flat")
         estimate = _estimate(dict(_bill(folder.effective_dir)), folder.effective_dir, price_file)
         if estimate is not None:
-            estimate = replace(estimate, label=estimate.label.replace("+$", "$"))
+            label = folder.replace_addresses_in_text(estimate.label.replace("+$", "$"))
+            estimate = replace(estimate, label=label)
         if folder.opaque and estimate is not None:
             more = "code that could not be read"
             return replace(estimate, at_least=True, label=f"{estimate.label}. Missing: {more}")

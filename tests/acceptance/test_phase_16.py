@@ -204,6 +204,7 @@ def test_16_05_change_works_for_a_server_inside_a_module(csx, tmp_path):
     code, out = csx("change", *words)
     patch, kept = _after(a, _call())
     assert code == 0 and "change count of module.web.aws_instance.app from 2 to 3" in out
+    assert "web__app" not in out  # a name of the program's own copy of the code
     assert "+++ b/main.tf" in patch and "+  n      = 3" in patch and kept
     words = ("--request", "change the type to t3.small", "--output", b / "out")
     code, out = csx("change", "--code", _code(b, _call()), *words)

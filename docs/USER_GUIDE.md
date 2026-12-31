@@ -250,7 +250,9 @@ request text. A run makes at most 3 fixes; `--limit` takes 1 to 10.
 
 It repairs: a public database, database backups (7 days), database delete protection, KMS key
 rotation, default encryption of a bucket, a switched-off trail, and an open port
-(`--allowed-range 10.1.0.0/16` says who may still use it). SSH and public buckets work as before.
+(`--allowed-range 10.1.0.0/16` says who may still use it). SSH and public buckets work as before:
+they also need the pinned Terraform program on your computer, and without it the run shows
+`Failed: RunnerError`.
 
 It writes a plan for a person, and no pull request, for: encryption of an existing database or
 disk, IAM and Lambda access rules, flow logs, values from variables, modules, `count` or

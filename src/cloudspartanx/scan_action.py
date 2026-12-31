@@ -316,7 +316,8 @@ class FixFindingsOutcome:
 
 def _plan_text(result: Any) -> str:
     steps = " ".join(f"{n}. {step}" for n, step in enumerate(result.plan, 1))
-    return f"{result.finding_type} on {result.address}: {'; '.join(result.reasons)}. {steps}"
+    where = result.address or "a resource with no known address in the code"
+    return f"{result.finding_type} on {where}: {'; '.join(result.reasons)}. {steps}"
 
 
 def _repair_text(code_path: Path, result: Any) -> tuple[str, str]:
