@@ -267,3 +267,97 @@ RESULT: BETTER
 ```
 
 NOT RUN: `tests/api` on this computer (no PostgreSQL); the `api` job on GitHub runs them.
+
+## After the last phase
+
+### The new parts of the user guide, followed in an empty folder
+
+Run with simulated AWS only: fake keys, no AWS config file, and a proxy that goes nowhere.
+`--fake` was added to `connect check`. NOT RUN: `watch --aws`, `money bill`, `connect check` and
+`scan --connections` against real AWS, and `upload` (no API with PostgreSQL on this computer).
+
+Found and repaired: the cost text showed `aws_instance.web__app`, a name of the program's own copy
+of the code, for `module.web.aws_instance.app`; a plan for a person said "on :" when no address was
+known; the guide did not say that the SSH repair needs the Terraform program. Without it,
+`fix-findings` shows `Failed: RunnerError` (Terraform is not installed here).
+
+### Each line of "What is wrong now", and the command that shows it is no longer true
+
+```
+15 | "scan never reads the new services" | pytest tests/acceptance/test_phase_15.py -k "test_15_01" | exit 0 .
+15 | "the four new checks are used by no command" | pytest tests/acceptance/test_phase_15.py -k "test_15_06" | exit 0 .
+15 | "a scan of several regions throws away findings" | pytest tests/acceptance/test_phase_15.py -k "test_15_07" | exit 0 .
+15 | "connections.toml cannot be scanned" | pytest tests/acceptance/test_phase_15.py -k "test_15_10" | exit 0 .
+15 | "no other command accepts a scan set" | pytest tests/acceptance/test_phase_15.py -k "test_15_13" | exit 0 .
+15 | "ready comes from 6 test calls only" | pytest tests/acceptance/test_phase_15.py -k "test_15_12" | exit 0 .
+15 | "error texts and ARNs hold full account numbers" | pytest tests/acceptance/test_phase_15.py -k "test_15_04" | exit 0 .
+15 | "the tag filter is never used" | pytest tests/acceptance/test_phase_15.py -k "test_15_05" | exit 0 .
+15 | "regions outside home never look fresh" | pytest tests/acceptance/test_phase_15.py -k "test_15_15" | exit 0 .
+15 | "the map says load balancers are never read" | pytest tests/acceptance/test_phase_15.py -k "test_15_14" | exit 0 .
+18 | "--rules is not used" | pytest tests/acceptance/test_phase_18.py -k "test_18_01" | exit 0 .
+18 | "--connections is not used" | pytest tests/acceptance/test_phase_18.py -k "test_18_02" | exit 0 .
+18 | "--every is not used" | pytest tests/acceptance/test_phase_18.py -k "test_18_03" | exit 0 .
+18 | "every finding is an alert; a gone problem is never resolved" | pytest tests/acceptance/test_phase_18.py -k "test_18_04 or test_18_05" | exit 0 ..
+18 | "snapshots are not saved" | pytest tests/acceptance/test_phase_18.py -k "test_18_14" | exit 0 .
+18 | "75% warning, night/weekend/tag rules, starter rules not connected" | pytest tests/acceptance/test_phase_18.py -k "test_18_07 or test_18_12 or test_18_13" | exit 0 ...
+18 | "messages stay for ever, no pause between tries" | pytest tests/acceptance/test_phase_18.py -k "test_18_10" | exit 0 .
+18 | "the lock can send Ctrl+C on Windows" | pytest tests/acceptance/test_phase_18.py -k "test_18_09" | exit 0 .
+19 | "money whatif always answers 0" | pytest tests/acceptance/test_phase_19.py -k "test_19_10" | exit 0 .
+19 | "money why does not exist" | pytest tests/acceptance/test_phase_19.py -k "test_19_08" | exit 0 .
+19 | "forecast wants numbers typed in" | pytest tests/acceptance/test_phase_19.py -k "test_19_06" | exit 0 .
+19 | "databases and their disks have no price" | pytest tests/acceptance/test_phase_19.py -k "test_19_03" | exit 0 .
+19 | "unknown or ended servers count as running" | pytest tests/acceptance/test_phase_19.py -k "test_19_04" | exit 0 .
+19 | "a production server gets a stop command" | pytest tests/acceptance/test_phase_19.py -k "test_19_11" | exit 0 .
+19 | "the real bill is always refused" | pytest tests/acceptance/test_phase_19.py -k "test_19_12" | exit 0 .
+19 | "one price region; no NAT, balancer, address price" | pytest tests/acceptance/test_phase_19.py -k "test_19_01 or test_19_03" | exit 0 ..
+20 | "only 7 checks" | pytest tests/acceptance/test_phase_20.py -k "test_20_01" | exit 0 .
+20 | "the owner check reports every server" | pytest tests/acceptance/test_phase_20.py -k "test_20_02" | exit 0 .
+20 | "habits used by no command, weekends only" | pytest tests/acceptance/test_phase_20.py -k "test_20_04" | exit 0 .
+20 | "the weekly list forgets" | pytest tests/acceptance/test_phase_20.py -k "test_20_07" | exit 0 .
+20 | "fixed prices; another setup given quietly" | pytest tests/acceptance/test_phase_20.py -k "test_20_09 or test_20_10" | exit 0 ..
+17 | "plan-fix changes another resource" | pytest tests/acceptance/test_phase_17.py -k "test_17_02" | exit 0 .
+17 | "safe directions not used by the checker" | pytest tests/acceptance/test_phase_17.py -k "test_17_03" | exit 0 .
+17 | "a missing value counts as Pass" | pytest tests/acceptance/test_phase_17.py -k "test_17_05" | exit 0 .
+17 | "no pull request is made" | pytest tests/acceptance/test_phase_17.py -k "test_17_11" | exit 0 .
+17 | "finding states only in memory" | pytest tests/acceptance/test_phase_17.py -k "test_17_09" | exit 0 .
+16 | "the links to the code are used by no command" | pytest tests/acceptance/test_phase_16.py -k "test_16_07" | exit 0 .
+16 | "servers in modules cannot be changed" | pytest tests/acceptance/test_phase_16.py -k "test_16_05" | exit 0 .
+16 | "the trial did not run" | python tools/trial_compare.py before after | exit 0 RESULT: BETTER
+failed: 0
+```
+
+## Final summary
+
+`python tools/night_gate.py status`:
+
+```
+ALL PHASES CLOSED
+```
+
+| Phase | Close commit (DONE file) | Points | Acceptance tests |
+| --- | --- | ---: | ---: |
+| 15 | `f5a9d30` | 16 | 16 |
+| 18 | `416721d` | 14 | 14 |
+| 19 | `3ddf883` | 13 | 13 |
+| 20 | `4d5cbc2` | 10 | 10 |
+| 17 | `67da45c` | 11 | 11 |
+| 16 | `84ae001`, closed again after the guide repairs | 8 | 8 |
+
+Each phase section above shows a real command with its output.
+
+Draft pull request: https://github.com/Ayushxsingh100/CloudSpartanX/pull/28. On commit `84ae001`
+all checks passed: `action`, `api`, `containers`, `product`, `secrets`, `web`, `Vercel`,
+`Vercel Preview Comments`.
+
+The three things I am least sure about:
+
+1. **Phase 16 can make a wrong Pass in a way my tests do not show.** For the engine, the default
+   security group is renamed and an unchanged exclusive rule list is left out, and an unknown
+   number of outbound rules no longer stops a Pass. The trial found no wrong pass, but it only
+   tries five simple dangerous changes.
+2. **Two AWS read calls are not in `READ_ONLY_OPERATIONS`** (Phase 20). This departs from the rule
+   of the run.
+3. **The money numbers rest on assumptions** (Phase 19): time without data costs like complete
+   days, `whatif` assumes a server is stopped at the first alert, and prices are for Linux.
+
+Blocked: nothing.
