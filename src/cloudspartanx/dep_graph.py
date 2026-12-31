@@ -20,16 +20,7 @@ GRAPH_SCHEMA: Final = "cloudspartanx-graph-1"
 MAX_IMPACT_DEPTH: Final = 6
 MAX_IMPACT_NODES: Final = 2000
 
-_NETWORK_USERS: Final = (
-    "ec2:instances",
-    "rds:db_instances",
-    "lambda:functions",
-    "elbv2:load_balancers",
-    "elb:load_balancers",
-    "ecs:services",
-    "autoscaling:groups",
-    "ec2:nat_gateways",
-)
+_NETWORK_USERS: Final = ("ec2:instances", "rds:db_instances", "lambda:functions")
 # Reads that must be complete before we can say who uses a resource of this type.
 _READS_NEEDED: Final[dict[tuple[str, str], tuple[str, ...]]] = {
     ("ec2", "vpc"): (
@@ -47,34 +38,24 @@ _READS_NEEDED: Final[dict[tuple[str, str], tuple[str, ...]]] = {
     ("ec2", "internet_gateway"): ("ec2:route_tables", "ec2:subnets", *_NETWORK_USERS),
     ("ec2", "volume"): ("ec2:instances", "ec2:volumes"),
     ("rds", "db_subnet_group"): ("rds:db_instances",),
-    ("iam", "role"): (
-        "ec2:instances",
-        "lambda:functions",
-        "iam:instance_profiles",
-        "ecs:task_definitions",
-    ),
+    ("iam", "role"): ("ec2:instances", "lambda:functions"),
     ("iam", "instance_profile"): ("ec2:instances", "iam:instance_profiles"),
     ("elbv2", "target_group"): ("elbv2:target_groups", "ecs:services"),
-    ("ec2", "instance"): (
-        "elbv2:target_groups",
-        "elb:load_balancers",
-        "autoscaling:groups",
-        "ec2:addresses",
-    ),
+    ("ec2", "instance"): ("ec2:instances",),
 }
 # Users of a resource that no scan reads yet. They are always named in the answer.
 _NEVER_READ: Final[dict[tuple[str, str], str]] = {
-    ("ec2", "vpc"): "VPC endpoints and other network interfaces",
-    ("ec2", "subnet"): "VPC endpoints and other network interfaces",
-    ("ec2", "security_group"): "VPC endpoints and other network interfaces",
-    ("ec2", "security_group_rule"): "VPC endpoints and other network interfaces",
+    ("ec2", "vpc"): "load balancers, endpoints and other network interfaces",
+    ("ec2", "subnet"): "load balancers, endpoints and other network interfaces",
+    ("ec2", "security_group"): "load balancers, endpoints and other network interfaces",
+    ("ec2", "security_group_rule"): "load balancers, endpoints and other network interfaces",
     ("ec2", "route_table"): "subnets that use the main route table without saying so",
-    ("iam", "role"): "other AWS services outside EC2, Lambda and ECS",
-    ("iam", "policy"): "users and groups that have this policy",
+    ("iam", "role"): "roles used by servers (through an instance profile) and other services",
+    ("iam", "policy"): "users, groups and roles that have this policy",
     ("kms", "key"): "what is encrypted with this key",
     ("s3", "bucket"): "programs and services that use this bucket",
     ("rds", "db_instance"): "programs that connect to this database",
-    ("ec2", "instance"): "programs that run on or call this server",
+    ("ec2", "instance"): "load balancers, IP addresses and programs that use this server",
 }
 _NEVER_READ_DEFAULT: Final = "other services that may use this resource"
 

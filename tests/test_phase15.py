@@ -455,7 +455,9 @@ def test_snapshot_shape_and_dep_graph_phase15() -> None:
         snapshot=old_snap,
         now=_NOW,
     )
-    assert impact["impact_level"] == "unknown"
+    # Because load balancers/IPs are not read by scan_aws yet, impact is still not complete.
+    assert impact["complete"] is False
+    assert "load balancers" in impact["not_covered"]
 
 
 def test_cli_connect_and_scan_all_regions(
