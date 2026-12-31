@@ -1,0 +1,14 @@
+{
+  "phase": "20",
+  "commit": "f55cc743f40503c4ccafe3c8a0ff8c8ad8bf18bd",
+  "acceptance": {
+    "tests": 53,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "all": {
+    "tests": 414,
+    "skipped": 29
+  }
+}
