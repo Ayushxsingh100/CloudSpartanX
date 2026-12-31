@@ -47,6 +47,7 @@ def _cmd_plan_fix(args: argparse.Namespace) -> int:
             args.attribute,
             tf_text,
             source_is_dynamic=bool(args.dynamic),
+            name=args.name or "",
         )
         print(json.dumps(out, indent=2))
         return 0
@@ -382,6 +383,9 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         print("Error: give exactly one of --fake or --aws", file=sys.stderr)
         return 3
     if args.connections:
+        if args.data:
+            print("Error: with --connections use findings --data --scan-set", file=sys.stderr)
+            return 3
         return _scan_connections(args)
     from cloudspartanx.connections import REGION_RE
 
@@ -457,6 +461,14 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                     tag_names=_tag_names(args),
                 )
             idx_path = write_scan_set(index, out_dir)
+            if args.data:
+                from cloudspartanx.finding_states import Store
+                from cloudspartanx.scan_set import load_scan_set
+
+                store = Store(Path(args.data))
+                for snap in load_scan_set(idx_path)[1]:
+                    store.apply_scan(snap)
+                store.save()
             print(format_scan_set(index, idx_path))
             return scan_exit_code(index)
         except Exception as exc:
@@ -490,7 +502,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         else:
             is_private = os.environ.get("CSX_REPO_PRIVATE", "").lower() == "true"
 
-        extended = bool(args.snapshot_out or args.guard_rules)
+        extended = bool(args.snapshot_out or args.guard_rules or args.data)
         guard_rules: list[dict[str, Any]] = []
         if args.guard_rules:
             from cloudspartanx.guard_rules import load_rules_file
@@ -538,7 +550,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 smap = load_state_map(Path(args.state))
             matched, warnings = match_findings(scan, smap, code_dir)
 
-        if args.guard_rules and not args.snapshot_out:
+        if args.guard_rules and not args.snapshot_out and not args.data:
             # Guard rules need the wider reads. They do not switch on its other findings.
             wider = {f.finding_type for f in scan.extended_findings}
             matched = [m for m in matched if m.finding.finding_type not in wider]
@@ -575,6 +587,19 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             snap["findings"] = observed_findings(scan, account_ref=acct_ref, region=region_for_snap)
             if args.snapshot_out:
                 write_snapshot(snap, Path(args.snapshot_out))
+            if args.data:
+                from cloudspartanx.finding_states import Store
+
+                store = Store(Path(args.data))
+                store.apply_scan(
+                    snap,
+                    {
+                        (m.finding.finding_type, m.finding.rule_id): m.address
+                        for m in matched
+                        if m.address
+                    },
+                )
+                store.save()
 
         fdoc = build_findings_file(matched, scan.not_checked, is_private=is_private)
         fdoc["findings"] += guard_items
@@ -731,6 +756,10 @@ def _cmd_fix_findings(args: argparse.Namespace) -> int:
             base_branch=args.base_branch,
             repo_root=Path(args.repo_root) if args.repo_root else Path.cwd(),
             open_github_pr=not args.dry_run,
+            limit=args.limit,
+            allowed_range=args.allowed_range,
+            out_dir=Path(args.out) if args.out else None,
+            data_dir=Path(args.data) if args.data else None,
         )
         import os
 
@@ -1014,8 +1043,48 @@ def _cmd_snapshot_diff(args: argparse.Namespace) -> int:
         return 3
 
 
+def _finding_states(args: argparse.Namespace) -> int:
+    """``findings --data``: the states of findings, and what a person does with them."""
+    from cloudspartanx.finding_states import Store
+
+    if args.file:
+        raise ValueError("--data takes --scan-set or --snapshot, not --file")
+    store = Store(Path(args.data))
+    if args.scan_set:
+        from cloudspartanx.scan_set import load_scan_set
+
+        _, snapshots = load_scan_set(Path(args.scan_set))
+        for snap in snapshots:
+            store.apply_scan(snap)
+    if args.snapshot:
+        from cloudspartanx.snapshot import load_snapshot
+
+        store.apply_scan(load_snapshot(Path(args.snapshot)))
+    if args.acknowledge:
+        store.acknowledge(args.acknowledge)
+    if args.approve_fix:
+        store.approve_fix(args.approve_fix, args.by)
+    if args.refuse_fix:
+        store.refuse_fix(args.refuse_fix)
+    store.save()
+    lines = store.lines()
+    if args.json:
+        print(json.dumps({"findings": store.findings, "count": len(lines)}, indent=2))
+        return 0
+    print(f"Findings ({len(lines)}):")
+    for line in lines:
+        print(line)
+    return 0
+
+
 def _cmd_findings(args: argparse.Namespace) -> int:
     try:
+        if args.data:
+            return _finding_states(args)
+        if args.acknowledge or args.approve_fix or args.refuse_fix or args.snapshot:
+            raise ValueError("this needs --data")
+        if not args.file and not args.scan_set:
+            raise ValueError("give --file, --scan-set or --data")
         missing = False
         if args.scan_set:
             from cloudspartanx.scan_set import load_scan_set, missing_parts
@@ -1390,6 +1459,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--tags", help="Tag names a snapshot keeps, instead of Owner,Environment,Project,ExpiresOn"
     )
     p_scan.add_argument("--json", help="Optional path to write the JSON findings")
+    p_scan.add_argument("--data", help="Folder that keeps the states of findings")
     p_scan.set_defaults(func=_cmd_scan)
 
     p_conn = sub.add_parser("connect", help="Manage multi-account read-only AWS connections")
@@ -1432,7 +1502,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_fix.set_defaults(func=_cmd_fix)
 
     p_ff = sub.add_parser(
-        "fix-findings", help="Fix up to 3 findings from a cloudspartanx-findings-1 file"
+        "fix-findings", help="Fix findings from a cloudspartanx-findings-1 file (3 by default)"
     )
     p_ff.add_argument("--findings", required=True, help="Validated findings JSON file")
     p_ff.add_argument("--code", required=True, help="Path to the Terraform code folder")
@@ -1443,6 +1513,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_ff.add_argument("--base-branch", default="main", help="Target branch for pull requests")
     p_ff.add_argument("--repo-root", help="Repository root for pull requests")
     p_ff.add_argument("--dry-run", action="store_true", help="Do not open GitHub pull requests")
+    p_ff.add_argument(
+        "--limit", type=int, default=3, choices=range(1, 11), help="Most fixes of one run"
+    )
+    p_ff.add_argument("--allowed-range", help="Addresses that may still use an open port")
+    p_ff.add_argument("--out", help="Also write each change and pull request text here")
+    p_ff.add_argument("--data", help="Folder that keeps the states of findings")
     p_ff.set_defaults(func=_cmd_fix_findings)
 
     p_prop = sub.add_parser("propose", help="Re-verify a fix and prepare a pull request")
@@ -1514,9 +1590,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_snap_diff.set_defaults(func=_cmd_snapshot_diff)
 
     p_find = sub.add_parser("findings", help="List and filter findings from a local JSON file")
-    source = p_find.add_mutually_exclusive_group(required=True)
+    source = p_find.add_mutually_exclusive_group()
     source.add_argument("--file", help="Path to a findings JSON file")
     source.add_argument("--scan-set", help="Scan set folder or scan-set.json")
+    source.add_argument("--snapshot", help="With --data: take in one snapshot file")
+    p_find.add_argument("--data", help="Folder that keeps the states of findings")
+    p_find.add_argument("--acknowledge", metavar="ID", help="With --data: you have seen it")
+    p_find.add_argument("--approve-fix", metavar="ID", help="With --data: approve its fix")
+    p_find.add_argument("--refuse-fix", metavar="ID", help="With --data: refuse its fix")
+    p_find.add_argument("--by", default="", help="Who approves")
     p_find.add_argument("--severity", help="Filter by severity (High, Medium, Low)")
     p_find.add_argument("--type", dest="finding_type", help="Filter by finding type")
     p_find.add_argument("--json", action="store_true", help="Output JSON")
@@ -1622,6 +1704,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pf.add_argument("--resource-type", required=True, help="e.g. aws_db_instance")
     p_pf.add_argument("--attribute", required=True, help="e.g. publicly_accessible")
     p_pf.add_argument("--file", help="Terraform file path")
+    p_pf.add_argument("--name", help="Name of the resource, when the file has more than one")
     p_pf.add_argument(
         "--dynamic", action="store_true", help="Value comes from variable/module/loop"
     )

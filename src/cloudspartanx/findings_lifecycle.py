@@ -2,7 +2,8 @@
 
 Rules:
 - Fingerprint = SHA-256(resource_key, rule, cause).
-- States: open, fixed, reopened, suppressed, and closed (its guard rule was switched off).
+- States: open, fixed, reopened, suppressed, closed (its guard rule was switched off),
+  acknowledged (seen by a person, still a problem) and in_repair (a fix is registered).
 - Suppressions require a non-empty reason and expire in <= 180 days; expired
   suppressions automatically reopen.
 - A finding is marked ``fixed`` ONLY on a newer scan where ALL required reads
@@ -20,7 +21,7 @@ from typing import Any, Final
 
 MAX_SUPPRESSION_DAYS: Final = 180
 VALID_STATES: Final[frozenset[str]] = frozenset(
-    {"open", "fixed", "reopened", "suppressed", "closed"}
+    {"open", "fixed", "reopened", "suppressed", "closed", "acknowledged", "in_repair"}
 )
 
 
@@ -258,7 +259,7 @@ def apply_scan_to_findings(
             prev = updated[fp]
         if scan_utc <= prev.last_scan_at.astimezone(UTC):
             continue
-        if prev.state not in ("open", "reopened"):
+        if prev.state not in ("open", "reopened", "acknowledged", "in_repair"):
             continue
         if own_prefixes is not None and not prev.resource_key.startswith(own_prefixes):
             continue

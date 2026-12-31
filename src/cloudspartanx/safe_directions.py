@@ -7,7 +7,6 @@ or ``encrypted`` on an existing EBS volume) ONLY produce a human plan, never a P
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -132,6 +131,7 @@ def plan_or_fix_attribute(
     tf_text: str,
     *,
     source_is_dynamic: bool = False,
+    name: str = "",
 ) -> dict[str, Any]:
     """Return either a deterministic ``auto_fix`` patch or a ``plan_only`` response."""
     spec = SAFE_DIRECTIONS.get((resource_type, attribute))
@@ -163,13 +163,19 @@ def plan_or_fix_attribute(
     rendered = (
         str(spec.safe_value).lower() if isinstance(spec.safe_value, bool) else str(spec.safe_value)
     )
-    pattern = re.compile(rf"^(\s*{re.escape(attribute)}\s*=\s*)(\S+)(\s*)$", re.MULTILINE)
-    if pattern.search(tf_text):
-        new_text = pattern.sub(rf"\g<1>{rendered}\g<3>", tf_text, count=1)
-        changed = new_text != tf_text
-    else:
-        new_text = tf_text
-        changed = False
+    from cloudspartanx.attr_fix import NeedsPersonError, set_in_text
+
+    try:
+        new_text = set_in_text(tf_text, resource_type, name, attribute, rendered)
+    except NeedsPersonError as exc:
+        return {
+            "mode": "plan_only",
+            "reason": str(exc),
+            "warning": spec.warning,
+            "doc_url": spec.doc_url,
+            "allow_pr": False,
+        }
+    changed = new_text != tf_text
     return {
         "mode": "auto_fix",
         "changed": changed,
