@@ -38,6 +38,7 @@ services:
       CSX_DB_API_PASSWORD: ${CSX_DB_API_PASSWORD:?Run py -3.12 tools/dev_env.py first}
       CSX_DB_WORKER_PASSWORD: ${CSX_DB_WORKER_PASSWORD:?Run py -3.12 tools/dev_env.py first}
       CSX_DB_SENDER_PASSWORD: ${CSX_DB_SENDER_PASSWORD:-}
+      CSX_DB_AI_PASSWORD: ${CSX_DB_AI_PASSWORD:-}
     command:
       - sh
       - -ec
@@ -50,6 +51,8 @@ services:
           cur.execute(sql.SQL('ALTER ROLE csx_worker WITH LOGIN PASSWORD {}').format(sql.Literal(os.environ['CSX_DB_WORKER_PASSWORD']))); \
           pw = os.environ.get('CSX_DB_SENDER_PASSWORD', ''); \
           pw and cur.execute(sql.SQL('ALTER ROLE csx_sender WITH LOGIN PASSWORD {}').format(sql.Literal(pw))); \
+          pw = os.environ.get('CSX_DB_AI_PASSWORD', ''); \
+          pw and cur.execute(sql.SQL('ALTER ROLE csx_ai WITH LOGIN PASSWORD {}').format(sql.Literal(pw))); \
           conn.close()"
     depends_on:
       db:

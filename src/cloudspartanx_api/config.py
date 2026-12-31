@@ -27,6 +27,9 @@ MAX_PAGE_LIMIT: Final = 100
 RATE_LIMIT_WINDOW_SECONDS: Final = 60
 RATE_LIMIT_PER_TOKEN: Final = 120
 RATE_LIMIT_PER_IP: Final = 60
+# Requests with no token at all guess nothing. They have their own count, so that they cannot use up
+# the count of wrong tokens, and a page with many routes can be asked without a token.
+RATE_LIMIT_NO_TOKEN_PER_IP: Final = 600
 
 
 def approval_days() -> int:

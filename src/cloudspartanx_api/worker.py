@@ -113,6 +113,8 @@ def cleanup_expired_inputs(database_url: str) -> int:
         cur.execute("DELETE FROM idempotency_keys WHERE expires_at <= now()")
         cur.execute("DELETE FROM outbox_events WHERE created_at < now() - interval '7 days'")
         cur.execute("DELETE FROM rate_limits WHERE window_start < now() - interval '1 hour'")
+        cur.execute("DELETE FROM chat_talks WHERE expires_at <= now()")
+        cur.execute("DELETE FROM ai_runs WHERE created_at < now() - interval '30 days'")
         return deleted
 
 

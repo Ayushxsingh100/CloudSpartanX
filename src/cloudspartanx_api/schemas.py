@@ -259,3 +259,24 @@ class DecideFixRequest(StrictModel):
     version_hash: str = Field(pattern=_HASH)
     decision: Literal["approved", "rejected"]
     reason: str = Field(min_length=1, max_length=500)
+
+
+class AiSwitchRequest(StrictModel):
+    task: str = Field(min_length=1, max_length=40)  # "*" means every task
+    on: bool
+
+
+class AiTaskRequest(StrictModel):
+    finding_id: str | None = Field(default=None, max_length=40)
+    resource: str | None = Field(default=None, max_length=256)
+    rule_id: str | None = Field(default=None, max_length=40)
+    day: str | None = Field(default=None, max_length=10)
+    month: str | None = Field(default=None, max_length=7)
+    compare: str | None = Field(default=None, max_length=7)
+    timezone: str = Field(default="UTC", max_length=64)
+
+
+class ChatRequest(StrictModel):
+    question: str = Field(min_length=1, max_length=500)
+    talk_id: str | None = Field(default=None, max_length=40)
+    timezone: str = Field(default="UTC", max_length=64)

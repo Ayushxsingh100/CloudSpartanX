@@ -232,6 +232,19 @@ def _cases_for_named(
     return out
 
 
+def example_cases(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """One made-up case that a rule finds, and one it does not find, from its own test cases."""
+    out: dict[str, dict[str, Any]] = {}
+    for label, resource, expected in _cases_for_spec(spec, datetime(2026, 12, 28, 12, tzinfo=UTC)):
+        key = {"breach": "found", "clean": "clean"}.get(expected)
+        if key and key not in out:
+            shown = {k: v for k, v in resource.items() if k != "_now"}
+            if "_now" in resource:
+                shown["at"] = resource["_now"].isoformat()
+            out[key] = {"case": label, "resource": shown}
+    return out
+
+
 def verify_policy(
     policy: dict[str, Any],
     spec: dict[str, Any] | None,

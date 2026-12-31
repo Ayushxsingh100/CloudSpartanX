@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 from typing import IO, Any, Final
 
-ROLES: Final = ("csx_api", "csx_worker", "csx_sender")
+ROLES: Final = ("csx_api", "csx_worker", "csx_sender", "csx_ai")
 
 
 def in_database(project: str, script: str, stdin: Any = None, stdout: Any = None) -> bytes:

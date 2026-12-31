@@ -22,6 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from cloudspartanx_api.ai_routes import add_ai_routes
 from cloudspartanx_api.auth import (
     Principal,
     can_perform,
@@ -37,6 +38,7 @@ from cloudspartanx_api.config import (
     MAX_PAGE_LIMIT,
     MAX_REQUEST_BYTES,
     MAX_SNAPSHOT_BYTES,
+    RATE_LIMIT_NO_TOKEN_PER_IP,
     RATE_LIMIT_PER_IP,
     RATE_LIMIT_PER_TOKEN,
     RATE_LIMIT_WINDOW_SECONDS,
@@ -505,11 +507,11 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         db_url = _require_db()
         client_ip = request.client.host if request.client else "unknown"
         if not authorization or not authorization.startswith("Bearer "):
-            _check_rate_limit(db_url, f"ip:{client_ip}", limit=RATE_LIMIT_PER_IP)
+            _check_rate_limit(db_url, f"none:{client_ip}", limit=RATE_LIMIT_NO_TOKEN_PER_IP)
             raise ApiError(401, "unauthorized", "Authentication required")
         raw_token = authorization[len("Bearer ") :].strip()
         if not raw_token:
-            _check_rate_limit(db_url, f"ip:{client_ip}", limit=RATE_LIMIT_PER_IP)
+            _check_rate_limit(db_url, f"none:{client_ip}", limit=RATE_LIMIT_NO_TOKEN_PER_IP)
             raise ApiError(401, "unauthorized", "Authentication required")
 
         if raw_token.startswith("csx_"):
@@ -2370,6 +2372,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
 
     add_guard_routes(app, get_principal, _require_db)
     add_fix_routes(app, get_principal, _require_db)
+    add_ai_routes(app, get_principal, _require_db)
 
     # --- /v1/projects/{id}/graph & /impact (Phase 8D) ---
     @app.get("/v1/projects/{project_id}/graph")

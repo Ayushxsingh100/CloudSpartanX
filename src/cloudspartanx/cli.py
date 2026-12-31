@@ -971,7 +971,55 @@ def _cmd_export(args: argparse.Namespace) -> int:
         return 3
 
 
+def _cmd_eval_compare(args: argparse.Namespace) -> int:
+    from cloudspartanx.eval_compare import compare_results
+
+    try:
+        if args.what[0] != "compare" or len(args.what) != 3:
+            raise ValueError("use: eval compare A.json B.json")
+        print(compare_results(Path(args.what[1]), Path(args.what[2])))
+        return 0
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
+def _cmd_ai(args: argparse.Namespace) -> int:
+    from cloudspartanx.ai_tasks import TASKS
+    from cloudspartanx.find_notes import find, measure
+
+    if args.ai_command == "tasks":
+        rows = [task.to_dict() for task in TASKS.values()]
+        if args.json:
+            print(json.dumps(rows, indent=2))
+            return 0
+        for task in TASKS.values():
+            print(f"{task.task_id}  {task.name}  (version {task.version})")
+            print(f"  may see: {', '.join(task.facts)}")
+            print(f"  answer: {task.answer}")
+            print(f"  limits: {task.max_output_tokens} tokens of answer per request")
+        return 0
+    try:
+        if args.measure:
+            questions = json.loads(Path(args.measure).read_text(encoding="utf-8"))
+            print(json.dumps(measure(questions), indent=2))
+            return 0
+        if not args.query:
+            raise ValueError("give a question, or --measure FILE")
+        for doc in find(args.query):
+            print(f"{doc.note_id}  [{doc.date}]  {doc.title}\n  {doc.source}")
+        return 0
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
 def _cmd_eval(args: argparse.Namespace) -> int:
+    if args.what:
+        return _cmd_eval_compare(args)
+    if not args.model:
+        print("Error: eval needs --model ollama:<model> or gemini:<model>", file=sys.stderr)
+        return 2
     try:
         from cloudspartanx.evaluate import load_cases, run_eval
         from cloudspartanx.fixer import default_terraform_validate, make_provider
@@ -1629,7 +1677,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.set_defaults(func=_cmd_export)
 
     p_eval = sub.add_parser("eval", help="Test the fixer with a real model, with and without notes")
-    p_eval.add_argument("--model", required=True, help="ollama:<model> or gemini:<model>")
+    p_eval.add_argument("what", nargs="*", help="compare A B: show two result files side by side")
+    p_eval.add_argument("--model", help="ollama:<model> or gemini:<model>")
     p_eval.add_argument("--cases", default="evals/cases.json", help="Path to the cases file")
     p_eval.add_argument("--only", help="Run only these case ids, separated by commas")
     p_eval.add_argument("--repo-root", default=".", help="Folder that holds demo/")
@@ -1776,6 +1825,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_ask.add_argument("--code", help="Folder with the Terraform code")
     p_ask.add_argument("--model", help="AI model that may choose which question this is")
     p_ask.set_defaults(func=_cmd_ask)
+
+    p_ai = sub.add_parser("ai", help="The AI tasks, and the search over notes and prices")
+    ai_sub = p_ai.add_subparsers(dest="ai_command", required=True)
+    p_ai_tasks = ai_sub.add_parser("tasks", help="List every AI task. No other task can run")
+    p_ai_tasks.add_argument("--json", action="store_true", help="Output JSON")
+    p_ai_tasks.set_defaults(func=_cmd_ai)
+    p_ai_search = ai_sub.add_parser("search", help="Find notes, price tables and bill lines")
+    p_ai_search.add_argument("query", nargs="?")
+    p_ai_search.add_argument("--measure", help="Questions file, such as evals/search.json")
+    p_ai_search.set_defaults(func=_cmd_ai)
 
     p_mcp = sub.add_parser("mcp", help="Read-only MCP server on standard input and output")
     p_mcp.add_argument(

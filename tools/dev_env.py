@@ -27,6 +27,7 @@ def main() -> int:
             f"CSX_DB_API_PASSWORD={api_pw}",
             f"CSX_DB_WORKER_PASSWORD={worker_pw}",
             f"CSX_DB_SENDER_PASSWORD={secrets.token_urlsafe(24)}",
+            f"CSX_DB_AI_PASSWORD={secrets.token_urlsafe(24)}",
             "CSX_DB_NAME=cloudspartanx",
             "CSX_CORS_ORIGINS=",
             "CSX_APPROVAL_DAYS=7",
