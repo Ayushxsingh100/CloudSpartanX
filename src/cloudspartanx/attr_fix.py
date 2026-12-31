@@ -19,6 +19,7 @@ from core.terraform_model.hcl.errors import HclLimitError, HclSyntaxError
 from core.terraform_model.hcl.parser import parse_file
 
 from cloudspartanx.checker import PASS, CheckReport, check_folders
+from cloudspartanx.rules import _is_wide_public_cidr
 from cloudspartanx.safe_directions import SAFE_DIRECTIONS
 
 NEEDS_PERSON: Final = "NEEDS_PERSON"
@@ -283,7 +284,7 @@ def _public_sources(file: _File, block: Block, name: str) -> bool:
     pattern = r'\[\s*("[^"$]*"\s*,?\s*)*\]' if listed else r'"[^"$]*"'
     if not re.fullmatch(pattern, text):
         raise NeedsPersonError(f"{name} comes from a variable or an expression")
-    return any(c in ("0.0.0.0/0", "::/0") for c in re.findall(r'"([^"]*)"', text))
+    return any(_is_wide_public_cidr(c) for c in re.findall(r'"([^"]*)"', text))
 
 
 def _narrow_ports(files: list[_File], address: str, finding_type: str, allowed: str) -> bool:
@@ -380,7 +381,7 @@ def repair(
         else:
             risk = f"Everyone outside {allowed_range} loses access on these ports."
             changed = _narrow_ports(files, address, finding_type, str(allowed_range))
-    except NeedsPersonError as exc:
+    except (NeedsPersonError, ValueError) as exc:
         return person(str(exc))
     if not changed:
         return RepairResult(NOTHING, address, finding_type, ("the code is already safe",))

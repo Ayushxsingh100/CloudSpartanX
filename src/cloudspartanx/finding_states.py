@@ -90,6 +90,12 @@ class Store:
         addresses: Mapping[tuple[str, str], str] | None = None,
     ) -> None:
         """Take in one scan: new findings, and fixed ones when the scan read all they need."""
+        needed = ("resource_key", "rule", "cause", "severity")
+        if not snapshot.get("captured_at") or not all(
+            isinstance(f, Mapping) and all(k in f for k in needed)
+            for f in snapshot.get("findings") or []
+        ):
+            raise ValueError("this is not a complete snapshot: its time or a finding is missing")
         records = {
             fp: FindingRecord(
                 fingerprint=fp,

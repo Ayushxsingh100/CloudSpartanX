@@ -34,6 +34,7 @@ _PLAIN_ENCRYPTION: Final = re.compile(
 )
 _UNKNOWN: Final = object()
 _WEB_PORTS: Final = (80, 443)
+_NO_CONNECTION: Final = frozenset({"backup_retention_period", "deletion_protection"})
 
 Source = Mapping[str, tuple[str, dict[str, str], str, int]]
 
@@ -42,6 +43,7 @@ Source = Mapping[str, tuple[str, dict[str, str], str, int]]
 class DirectionReport:
     results: list[tuple[str, str, str]] = field(default_factory=list)  # address, outcome, reason
     judged: set[str] = field(default_factory=set)  # open items of the checker that are answered
+    quiet: set[str] = field(default_factory=set)  # changed in a way no connection can notice
 
 
 def _value(text: str | None, default: Any) -> Any:
@@ -92,6 +94,8 @@ def _settings(old: Source, new: Source, report: DirectionReport) -> None:
             for k in set(old_attrs) | set(new_attrs)
             if k != "tags" and old_attrs.get(k) != new_attrs.get(k)
         }
+        if changed and changed <= answered and changed <= _NO_CONNECTION:
+            report.quiet.add(addr)
         if changed and changed <= answered:
             report.judged.add(f"unsupported resource changed: {addr} ({rtype})")
 
