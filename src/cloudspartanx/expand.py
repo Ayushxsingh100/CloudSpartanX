@@ -239,6 +239,7 @@ class _Flattener:
         self.known_opaque: dict[str, str] = dict(known_opaque or {})
         self.probe: dict[str, tuple[str, Any, str]] = {}
         self.probe_src: dict[str, str] = {}
+        self.unjudged: set[str] = set()  # outbound rule sets of unknown size
         self.opaque: dict[str, str] = {}
         self.notes: dict[str, str] = {}
         self.extra_files: dict[str, bytes] = {}
@@ -347,6 +348,14 @@ class _Flattener:
             (b.labels[0].value, b.labels[1].value)
             for _, b in blocks
             if b.type == "resource" and len(b.labels) == 2
+        }
+        # Newer rule types with several instances, and whether they are numbered or named.
+        many_rules = {
+            (b.labels[0].value, b.labels[1].value): a.name
+            for _, b in blocks
+            if b.type == "resource" and len(b.labels) == 2 and b.labels[0].value in NEW_RULE_TYPES
+            for a in b.body.items
+            if isinstance(a, Attribute) and a.name in ("count", "for_each")
         }
         data_set = {
             (b.labels[0].value, b.labels[1].value)
@@ -480,7 +489,11 @@ class _Flattener:
                 elif path and t.root == "data" and len(nm) > 1 and (nm[0], nm[1]) in data_set:
                     es.append((a, upto(1), f"data.{nm[0]}.{pre}{nm[1]}".encode(), 0))
                 elif nm and (t.root, nm[0]) in res_set:
-                    if t.root in NEW_RULE_TYPES:
+                    kind = many_rules.get((t.root, nm[0]))
+                    if kind:
+                        # The whole set of rules: name the instances that there really are.
+                        es.append((a, upto(0), rule_collection(t.root, nm[0], kind).encode(), 0))
+                    elif t.root in NEW_RULE_TYPES:
                         di = NEW_RULE_TYPES[t.root]
                         es.append(
                             (
@@ -493,6 +506,17 @@ class _Flattener:
                     elif path:
                         es.append((a, upto(0), f"{t.root}.{pre}{nm[0]}".encode(), 0))
             return es
+
+        def rule_collection(rtype: str, rname: str, kind: str) -> str:
+            di = NEW_RULE_TYPES[rtype]
+            keys = self.keys.get(f"rule_{di}_{pre}{rname}")
+            if keys is None:  # not worked out yet, or not to be known
+                return self._unknown_ref(f"{pre}rules")
+            names = [f"aws_security_group_rule.{pre}{rname}{_key_tag(k)}__new{di}" for k in keys]
+            if kind == "count":
+                return "[" + ", ".join(names) + "]"
+            pairs = zip(keys, names, strict=True)
+            return "{" + ", ".join(f"{json.dumps(str(k))} = {n}" for k, n in pairs) + "}"
 
         def render_src(
             node: Any,
@@ -551,13 +575,19 @@ class _Flattener:
                     real_base = f"{mp}{rtype}.{rname}"
                     if "count" in rattrs or "for_each" in rattrs:
                         kind = "count" if "count" in rattrs else "for_each"
-                        pkey = f"rule_{pre}{rname}"
+                        # Ingress and egress rules often share a name: keep their keys apart.
+                        pkey = f"rule_{di}_{pre}{rname}"
                         self.probe[pkey] = (kind, rattrs[kind].expr, n)
                         self.probe_src[pkey] = render_src(rattrs[kind].expr, n)
                         if pkey not in self.keys:
                             continue
                         resolved_keys = self.keys[pkey]
                         if resolved_keys is None:
+                            if di == "egress":
+                                # No rule judges outbound traffic, also not for one plain rule,
+                                # so their unknown number cannot hide a failure.
+                                self.unjudged.add(pkey)
+                                continue
                             self.opaque[real_base] = (
                                 "newer security group rule has unknown count/for_each"
                             )
@@ -932,15 +962,16 @@ def expand_folder(root_dir: Path, *, out_dir: Path | None = None) -> ExpandedFol
                 if any(r.support_status.value == "UNKNOWN" for r in rs):
                     keys[q] = None
                 elif not rs:
-                    # count = 0 or empty for_each: no instances expanded
-                    keys[q] = []
+                    # count = 0 or empty for_each: no instances. A folder that cannot be
+                    # evaluated says nothing about the number, and nothing is not zero.
+                    keys[q] = None if norm.status.value == "INVALID" else []
                 else:
                     keys[q] = [json.loads(r.address.split("[", 1)[1][:-1]) for r in rs]
 
     assert flat is not None
     # Part C: any module probe still unresolved after the last pass must be Not checked
     for q in flat.probe:
-        if q not in keys or keys[q] is None:
+        if q not in flat.unjudged and (q not in keys or keys[q] is None):
             key = f"module.{q}"
             if key not in flat.opaque and q not in flat.opaque:
                 flat.opaque[key] = "module count/for_each could not be resolved after max passes"
