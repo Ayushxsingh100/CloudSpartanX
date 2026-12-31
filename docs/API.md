@@ -114,6 +114,60 @@ cloudspartanx upload --project <project> --snapshot snap.json
 
 The endpoints are `POST` and `GET .../fixes`, `GET .../fixes/{id}`, `POST .../fixes/{id}/decision`, `POST .../fixes/{id}/verify` and `POST .../fixes/{id}/merged`.
 
+## Organisations, teams and invitations
+
+| Request | Who |
+| --- | --- |
+| `POST`, `GET /v1/organisations`, `PATCH /v1/organisations/{id}` | a signed-in person; renaming: who made it |
+| `POST`, `GET`, `DELETE /v1/organisations/{id}/teams[/{team}]` | who made the organisation |
+| `PUT`, `DELETE .../teams/{team}/members/{user}`, `PUT .../teams/{team}/groups` | the same |
+| `POST .../blocked` `{"user_id": ...}`, `DELETE .../blocked/{user}` | the same: switch a person off and on |
+| `GET /v1/projects/{id}/teams`, `PUT .../teams/{team}` `{"role": "engineer"}` | reading: members; changing: Administrator |
+| `POST /v1/projects/{id}/invitations` `{"role": "viewer"}`, `GET`, `DELETE .../{invitation}` | Administrator |
+| `POST /v1/invitations/accept` `{"code": "inv_..."}` | the invited person |
+| `POST /v1/me/sign-out-everywhere` | yourself; ends every token you have |
+
+## Environments, approval rules and decisions
+
+- `PUT .../environments/{account_hash}` `{"environment": "development"}` (Administrator).
+  `POST .../fixes` takes `account_hash`, `finding_id` and `environment`. Without a finding, only a
+  person who may approve can name an account with weaker rules. Everything else is production.
+- `GET .../approval-rules`, `PUT .../approval-rules/{environment}`
+  `{"approvals": 2, "roles": ["owner"], "fresh_scan": true, "frozen": [{"days": ["sat", "sun"],
+  "from": "00:00", "to": "00:00", "timezone": "Asia/Kolkata"}]}`. The same start and end mean the
+  whole day.
+- `POST .../fixes/{id}/changes` `{"version_hash", "comment"}`, `.../pass`
+  `{"version_hash", "comment", "user_id"}`, `.../emergency` `{"version_hash", "reason"}`,
+  `.../review`.
+- `PUT .../auto-approval/{environment}` `{"enabled": true, "kinds": ["tags"], "daily_limit": 5}`
+  and `PUT .../emergency` `{"enabled": true}` (Administrator). Both are off at first.
+- A fix shows `environment`, `approvals`, `automatic`, `emergency` and `emergency_review`
+  (`waiting`, `done`, `overdue`). `verify` answers no while approvals are missing by the rule of now.
+- An emergency puts a `fix.emergency` message for the webhook, with the IDs of all Administrators.
+
+## Tokens for programs
+
+`POST /v1/projects/{id}/automation-tokens` `{"name": "ci", "days": 30}` (Administrator) shows the
+token once. It belongs to that project, has the role `automation`, and cannot make tokens, change
+members or approve.
+
+## Sign in with OpenID Connect
+
+Set `CSX_OIDC_PROVIDERS` to a JSON file and start the API again:
+
+```json
+[{"name": "company", "issuer": "https://id.example.test/realms/acme",
+  "audience": "cloudspartanx-api",
+  "jwks_url": "https://id.example.test/realms/acme/protocol/openid-connect/certs",
+  "groups_claim": "groups"}]
+```
+
+Tokens must be signed with RS256 or ES256 and hold `iss`, `aud`, `sub`, `iat` and `exp`. A person
+is known by the provider and `sub`, never by email. A group gives a team only when the team names
+it (`PUT .../teams/{team}/groups`). A removed key can stay accepted for up to 5 minutes. A new key
+is fetched at once, at most every 2 seconds. `deploy/keycloak/cloudspartanx-realm.json` is a
+Keycloak realm with made-up people; GitHub signs in with it in every pull request.
+
 ## Website with your own data
 
 The project pages of the website read the API that runs on your computer.

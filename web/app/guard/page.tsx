@@ -106,7 +106,7 @@ function Rule({ c, rule, notes, changed }: {
           <button
             type="button"
             className="btn"
-            disabled={!c.writes || action.busy}
+            disabled={!c.triage || action.busy}
             onClick={() => void action.run(() => call(url, nothing, { method: "DELETE" }))}
           >
             Delete
@@ -168,7 +168,7 @@ function NewRule({ c, changed }: { c: PlatformContext; changed: () => void }) {
           }}
         />
         <div className="button-row">
-          <button type="submit" className="btn" disabled={!c.writes || read.busy}>
+          <button type="submit" className="btn" disabled={!c.triage || read.busy}>
             Show what it checks
           </button>
         </div>

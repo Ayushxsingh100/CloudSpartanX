@@ -54,3 +54,36 @@ To say honestly:
   failed. Older check changed: `tools/compose_smoke.py` sorted the list of triggers by the internal
   table number, which a restore changes. It now sorts by table name and compares the same list.
   Reproduced and confirmed with `pg_dump` and `pg_restore` of the local PostgreSQL.
+
+## Phase 22: organisations, teams, rights and sign-in
+
+What works: organisations, teams, four environments, seven roles, invitations, approval rules per
+environment, asking for changes and passing on, automatic approval and the emergency path (off at
+first), tokens for programs, OpenID Connect sign-in with several providers, sign out everywhere
+(migration `0008`). The local tests use a local provider. A real Keycloak runs on GitHub only.
+
+```
+POST .../automation-tokens                      201 {"name": "ci", "role": "automation"}
+PUT  .../emergency, sent with that token        403 forbidden
+PUT  .../approval-rules/production              200 {"approvals": 2, "roles": ["approver", "owner"], ...}
+PUT  .../auto-approval/production               409 never_production
+```
+
+To say honestly:
+
+- The code was written before its tests, and the points are in one commit.
+- The program cannot know where a change is applied. An environment with weaker rules comes from
+  the account of a finding, or from a person who may approve. Who registers with a finding of
+  another account than the one they apply to is not caught.
+- Who manages an organisation manages its teams, and can put themself into a team that has a role.
+- The website has the new roles. It has no pages yet for organisations, teams, invitations or
+  rules; these are in the API.
+- A provider's new key is fetched at most every 2 seconds. A removed key stays accepted for up to
+  5 minutes.
+- The attack on my own work found and led to fixes for: an engineer could name a development
+  account to get weaker rules for production; the only Administrator of a project could be
+  switched off; a fix stayed stuck when the person asked to decide lost the right; with direct
+  SQL a person could review their own emergency.
+- Older code changed for this: `tools/keycloak_check.py` is new and the job `containers` has three
+  more steps. No older test changed.
+

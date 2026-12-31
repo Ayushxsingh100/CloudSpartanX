@@ -113,7 +113,7 @@ class RenameProjectRequest(StrictModel):
 
 class SetMemberRequest(StrictModel):
     user_id: str
-    role: Literal["owner", "approver", "viewer"]
+    role: Literal["owner", "approver", "viewer", "analyst", "engineer", "auditor"]
 
 
 class RunFindingModel(StrictModel):
@@ -253,6 +253,88 @@ class RegisterFixRequest(VerifyFixRequest):
         pattern=r"^(https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+)?$",
     )
     finding_id: str | None = None
+    account_hash: str | None = Field(default=None, max_length=128)
+    environment: str | None = Field(
+        default=None, pattern=r"^(development|test|staging|production)$"
+    )
+
+
+_Role = Literal["owner", "approver", "viewer", "analyst", "engineer", "auditor"]
+_Environment = Literal["development", "test", "staging", "production"]
+
+
+class NameRequest(StrictModel):
+    name: str = Field(min_length=1, max_length=120)
+
+
+class UserRequest(StrictModel):
+    user_id: str = Field(min_length=1, max_length=40)
+
+
+class TeamRoleRequest(StrictModel):
+    role: _Role
+
+
+class TeamGroupsRequest(StrictModel):
+    provider: str = Field(pattern=r"^[a-z][a-z0-9-]{1,30}$")
+    groups: list[str] = Field(max_length=20)
+
+    @field_validator("groups")
+    @classmethod
+    def _names(cls, v: list[str]) -> list[str]:
+        if not all(0 < len(name) <= 200 for name in v):
+            raise ValueError("a group name has 1 to 200 characters")
+        return v
+
+
+class InviteRequest(StrictModel):
+    role: _Role
+
+
+class AcceptInvitationRequest(StrictModel):
+    code: str = Field(min_length=1, max_length=120)
+
+
+class AutomationTokenRequest(StrictModel):
+    name: str = Field(min_length=1, max_length=120)
+    days: int = Field(default=30, ge=1, le=TOKEN_MAX_DAYS)
+
+
+class EnvironmentRequest(StrictModel):
+    environment: _Environment
+
+
+class ApprovalRuleRequest(StrictModel):
+    approvals: int = Field(default=1, ge=1, le=3)
+    roles: list[Literal["owner", "approver"]] = Field(
+        default_factory=lambda: ["owner", "approver"], min_length=1, max_length=2
+    )
+    frozen: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
+    fresh_scan: bool = False
+
+
+class AutoApprovalRequest(StrictModel):
+    enabled: bool
+    kinds: list[Literal["tags", "description"]] = Field(min_length=1, max_length=2)
+    daily_limit: int = Field(ge=1, le=100)
+
+
+class EmergencySettingRequest(StrictModel):
+    enabled: bool
+
+
+class CommentFixRequest(StrictModel):
+    version_hash: str = Field(pattern=_HASH)
+    comment: str = Field(min_length=1, max_length=500)
+
+
+class PassFixRequest(CommentFixRequest):
+    user_id: str = Field(min_length=1, max_length=40)
+
+
+class EmergencyFixRequest(StrictModel):
+    version_hash: str = Field(pattern=_HASH)
+    reason: str = Field(min_length=1, max_length=500)
 
 
 class DecideFixRequest(StrictModel):

@@ -30,6 +30,18 @@ may pass is in `src/cloudspartanx/pass_table.py`, and a test changes each known 
   `csx_ai`, which reads and finishes AI requests and nothing else.
 - A talk belongs to one person. Deleting it removes its texts; the counts of use stay.
 
+## People and rights
+
+- The rights are checked in Python and again by row level security. A test compares both lists.
+- A project of somebody else answers 404. A person removed or switched off has no access at the
+  next request, also with a token that is still valid.
+- Invitation codes and tokens are kept only as hashes.
+- Who manages an organisation manages its teams, and so decides who has the rights of a team.
+- The program cannot know where a change is applied. The environment of a fix comes from the
+  account of a finding, or from the word of a person who may approve.
+- An automatic approval trusts the server's own reading of the change, not the name the request
+  gives it.
+
 ## Packages
 
 Checked on 30 December 2026: `pip-audit` for `requirements-api.lock` and `npm audit` for `web/` found no known problem. All versions of the API image are fixed with hashes. See [PACKAGES.md](PACKAGES.md).

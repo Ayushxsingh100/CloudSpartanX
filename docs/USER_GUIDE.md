@@ -408,6 +408,39 @@ with `PUT /v1/projects/{id}/ai/switch` `{"task": "*", "on": false}`.
 
 A real model was NOT RUN for this: the tests use a local server that acts like Ollama.
 
+## People, roles and approvals
+
+This part is for the API and the website. The commands on your own computer need no sign-in.
+
+| Role | Read | Audit log | Upload, check, register a fix | Suppress, write guard rules | Switch rules, approve | Members and settings |
+| --- | --- | --- | --- | --- | --- | --- |
+| Administrator (`owner`) | yes | yes | yes | yes | yes | yes |
+| `approver` | yes | yes | yes | yes | yes | no |
+| `engineer` | yes | no | yes | no | no | no |
+| `analyst` | yes | no | no | yes | no | no |
+| `auditor` | yes | yes | no | no | no | no |
+| `viewer` | yes | no | no | no | no | no |
+| `automation` (programs only) | yes | no | yes | no | no | no |
+
+- A project belongs to an organisation. A team of the organisation can get a role in projects. A
+  person has the rights of their own role and of all their teams together.
+- A new person joins with an invitation code. It is shown once, works once and ends after 7 days.
+  The program sends no message: you give the code to the person yourself.
+- A project always keeps one Administrator.
+- Every fix belongs to an environment: development, test, staging or production. What nobody
+  said counts as production.
+- For each environment an Administrator sets how many approvals a fix needs (1 to 3, by
+  different people), who may approve, times when nothing may be approved, and whether a scan of
+  the last 24 hours is needed. A new rule also counts for fixes that wait.
+- An approver can ask for changes or pass the decision to another person. Nobody approves their
+  own change, unless the project has one member only.
+- Automatic approval is off. It can be switched on for changes of tags or descriptions only,
+  with a limit per day, never for production, databases, or anything that opens or deletes.
+- The emergency path is off. It can replace missing approvals, never a Block or a Not checked. It
+  needs a reason, is marked everywhere, and another person must look within 24 hours.
+
+The requests are in `docs/API.md`.
+
 ## Use it from an AI tool (MCP)
 
 ```powershell

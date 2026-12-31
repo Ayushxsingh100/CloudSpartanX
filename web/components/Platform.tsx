@@ -15,6 +15,8 @@ import {
 } from "@/lib/api";
 import {
   buildCsv,
+  canTriage,
+  canUpload,
   canWrite,
   readMe,
   readProject,
@@ -143,6 +145,10 @@ export interface PlatformContext {
   base: string;
   /** May this person change something here? The server decides in any case. */
   writes: boolean;
+  /** May this person suppress findings and write guard rules? */
+  triage: boolean;
+  /** May this person say that a fix is merged? */
+  uploads: boolean;
   param: (name: string) => string;
   setParams: (changes: Record<string, string>) => void;
   /** An address in this project. Only IDs and filters go into an address. */
@@ -241,6 +247,8 @@ function Inside({ title, children }: { title: string; children: (c: PlatformCont
       now: value.data.now,
       base: `/v1/projects/${project.id}`,
       writes: canWrite(project.role) && !isExample,
+      triage: canTriage(project.role) && !isExample,
+      uploads: canUpload(project.role) && !isExample,
       param: (name) => params.get(name) ?? "",
       setParams,
       to,

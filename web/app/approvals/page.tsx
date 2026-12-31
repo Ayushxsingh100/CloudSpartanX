@@ -17,7 +17,7 @@ import {
 import { call, callAll, callItems, isExample } from "@/lib/api";
 import {
   approveBlock,
-  canWrite,
+  canUpload,
   fixLabel,
   FIX_STATES,
   latestScans,
@@ -183,12 +183,12 @@ function Decide({ c, fix, members, changed }: {
           </div>
         </>
       ) : null}
-      {mayMark && canWrite(c.project.role) ? (
+      {mayMark && canUpload(c.project.role) ? (
         <div className="button-row">
           <button
             type="button"
             className="btn"
-            disabled={!c.writes || action.busy}
+            disabled={!c.uploads || action.busy}
             onClick={() =>
               void action.run(() => call(`${url}/merged`, readFix, { method: "POST" }))
             }

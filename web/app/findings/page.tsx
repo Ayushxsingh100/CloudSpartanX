@@ -86,7 +86,7 @@ function Detail({ c, id, changed }: { c: PlatformContext; id: string; changed: (
                   <button
                     type="button"
                     className="btn"
-                    disabled={!c.writes || action.busy}
+                    disabled={!c.triage || action.busy}
                     onClick={() =>
                       void action.run(() => call(`${url}/suppress`, nothing, { method: "DELETE" }))
                     }
@@ -107,7 +107,7 @@ function Detail({ c, id, changed }: { c: PlatformContext; id: string; changed: (
                 <h4>Accept it for some time</h4>
                 <p className="muted">
                   It stays in the list and opens again by itself after the last day.
-                  {c.writes ? "" : " Only an owner or approver can do this in a real project."}
+                  {c.triage ? "" : " Only an owner, approver or analyst can do this in a real project."}
                 </p>
                 <div className="filters">
                   <label className="choice">
@@ -128,7 +128,7 @@ function Detail({ c, id, changed }: { c: PlatformContext; id: string; changed: (
                       onChange={(e) => setUntil(e.target.value)}
                     />
                   </label>
-                  <button type="submit" className="btn" disabled={!c.writes || action.busy}>
+                  <button type="submit" className="btn" disabled={!c.triage || action.busy}>
                     Accept
                   </button>
                 </div>

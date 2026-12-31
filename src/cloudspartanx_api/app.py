@@ -24,11 +24,14 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from cloudspartanx_api.ai_routes import add_ai_routes
 from cloudspartanx_api.auth import (
+    RIGHTS,
     Principal,
     can_perform,
     clamp_token_expiry,
     generate_api_token,
     hash_token,
+    top_role,
+    verify_oidc,
     verify_supabase_jwt,
 )
 from cloudspartanx_api.config import (
@@ -57,6 +60,7 @@ from cloudspartanx_api.schemas import (
     UploadSnapshotRequest,
     redact_and_scrub,
 )
+from cloudspartanx_api.team_routes import add_team_routes
 
 _SNAPSHOT_PATH_RE: Final = re.compile(r"/v1/projects/[^/]+/snapshots")
 _REQUEST_ID_RE: Final = re.compile(r"[A-Za-z0-9._-]{1,64}")
@@ -237,7 +241,18 @@ def _check_rate_limit(
             )
 
 
+def _get_roles(cur: psycopg.Cursor[Any], project_id: str, user_id: str) -> frozenset[str]:
+    """The roles of a person in a project: their own and those of their teams."""
+    cur.execute("SELECT csx_roles_of(%s, %s) AS roles", (project_id, user_id))
+    row = cur.fetchone()
+    return frozenset(row["roles"] or ()) if row else frozenset()
+
+
 def _get_member_role(cur: psycopg.Cursor[Any], project_id: str, user_id: str) -> str | None:
+    return top_role(_get_roles(cur, project_id, user_id))
+
+
+def _get_direct_role(cur: psycopg.Cursor[Any], project_id: str, user_id: str) -> str | None:
     cur.execute(
         "SELECT role FROM members WHERE project_id = %s AND user_id = %s",
         (project_id, user_id),
@@ -254,14 +269,14 @@ def _require_project_access(
     action: str,
 ) -> str:
     """Return member role, raising 404 for non-members and 403 for insufficient role."""
-    role = _get_member_role(cur, project_id, principal.user_id)
-    if role is None:
+    roles = _get_roles(cur, project_id, principal.user_id)
+    if not roles:
         raise ApiError(404, "not_found", "Not found")
     if principal.scoped_project_id is not None and principal.scoped_project_id != project_id:
         raise ApiError(404, "not_found", "Not found")
-    if not can_perform(principal, role, action=action, project_id=project_id):
+    if not can_perform(principal, roles, action=action, project_id=project_id):
         raise ApiError(403, "forbidden", "Forbidden")
-    return role
+    return str(top_role(roles))
 
 
 def _read_idempotency(
@@ -535,8 +550,12 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 auth_kind="token",
             )
 
-        # Otherwise attempt Supabase JWKS JWT verification
+        # A token of a sign-in provider.
         _check_rate_limit(db_url, f"ip:{client_ip}", limit=RATE_LIMIT_PER_IP)
+        if cfg.oidc:
+            found = _oidc_principal(db_url, raw_token)
+            if found is not None:
+                return found
         try:
             claims = verify_supabase_jwt(raw_token, cfg, jwks_key=jwt_test_key)
         except jwt.PyJWTError as exc:
@@ -554,6 +573,42 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             row = cur.fetchone()
             assert row is not None
             user_id = str(row["id"])
+            _refuse_signed_out(cur, user_id, claims)
+        return Principal(user_id=user_id, auth_kind="jwt")
+
+    def _refuse_signed_out(cur: psycopg.Cursor[Any], user_id: str, claims: dict[str, Any]) -> None:
+        cur.execute("SELECT csx_signed_out_at(%s) AS at", (user_id,))
+        at = cur.fetchone()["at"]
+        issued = claims.get("iat")
+        if at is not None and (not isinstance(issued, int | float) or issued <= at.timestamp()):
+            raise ApiError(401, "invalid_token", "Invalid or expired token")
+
+    def _oidc_principal(db_url: str, raw_token: str) -> Principal | None:
+        try:
+            found = verify_oidc(raw_token, cfg.oidc)
+        except (jwt.PyJWTError, ValueError) as exc:
+            raise ApiError(401, "invalid_token", "Invalid or expired token") from exc
+        if found is None:
+            return None
+        provider, claims = found
+        sub = str(claims.get("sub", "")).replace("\0", "").strip()
+        if not sub:
+            raise ApiError(401, "invalid_token", "Invalid token subject")
+        name = str(claims.get("name") or "").replace("\0", "").strip()[:120]
+        if not name or "@" in name:  # never keep an email address
+            name = f"{provider.name} user"
+        groups = claims.get(provider.groups_claim)
+        groups = (
+            sorted({str(g)[:200] for g in groups if isinstance(g, str) and "\0" not in g})
+            if isinstance(groups, list)
+            else []
+        )
+        with connect(db_url) as conn, conn.transaction(), conn.cursor() as cur:
+            cur.execute("SELECT csx_sign_in_with(%s, %s, %s) AS id", (provider.name, sub, name))
+            user_id = str(cur.fetchone()["id"])
+            _refuse_signed_out(cur, user_id, claims)
+            cur.execute("SELECT set_config('app.user_id', %s, true)", (user_id,))
+            cur.execute("SELECT csx_sync_groups(%s, %s)", (provider.name, groups))
         return Principal(user_id=user_id, auth_kind="jwt")
 
     # --- Health endpoints (no auth, no details) ---
@@ -585,6 +640,8 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             row = cur.fetchone()
         if row is None:
             raise ApiError(404, "not_found", "Not found")
+        if row["provider"] == "automation":
+            raise ApiError(403, "forbidden", "A token of a program cannot sign in")
         return {
             "id": str(row["id"]),
             "provider": row["provider"],
@@ -612,7 +669,11 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             solo_projects: list[str] = []
             for m in memberships:
                 pid = str(m["project_id"])
-                cur.execute("SELECT count(*) AS n FROM members WHERE project_id = %s", (pid,))
+                cur.execute(
+                    "SELECT count(*) AS n FROM members "
+                    "WHERE project_id = %s AND role <> 'automation'",
+                    (pid,),
+                )
                 total_members = int(cur.fetchone()["n"])
                 if total_members == 1:
                     solo_projects.append(pid)
@@ -632,6 +693,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                         )
             for pid in solo_projects:
                 cur.execute("DELETE FROM projects WHERE id = %s", (pid,))
+            cur.execute("SELECT csx_hand_over_organisations()")
             cur.execute("DELETE FROM users WHERE id = %s", (principal.user_id,))
         return Response(status_code=204)
 
@@ -787,7 +849,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         decoded = _decode_cursor(cursor)
         db_url = _require_db()
         params: list[Any] = [principal.user_id]
-        where = ["m.user_id = %s"]
+        where = ["cardinality(csx_roles_of(p.id, %s)) > 0"]
         if principal.scoped_project_id is not None:
             where.append("p.id = %s")
             params.append(principal.scoped_project_id)
@@ -796,15 +858,15 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             params.extend([decoded[0], decoded[1]])
         params.append(limit + 1)
         sql = f"""
-            SELECT p.id, p.name, m.role, p.created_at
+            SELECT p.id, p.name, csx_roles_of(p.id, %s) AS roles, p.created_at,
+              p.organisation_id
             FROM projects p
-            JOIN members m ON m.project_id = p.id
             WHERE {' AND '.join(where)}
             ORDER BY p.created_at DESC, p.id DESC
             LIMIT %s
         """
         with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
-            cur.execute(sql, params)
+            cur.execute(sql, [principal.user_id, *params])
             rows = cur.fetchall()
         has_more = len(rows) > limit
         page = rows[:limit]
@@ -818,7 +880,8 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 {
                     "id": str(r["id"]),
                     "name": r["name"],
-                    "role": r["role"],
+                    "role": top_role(r["roles"]),
+                    "organisation_id": str(r["organisation_id"]),
                     "created_at": r["created_at"].isoformat(),
                 }
                 for r in page
@@ -944,7 +1007,9 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
             tx_lock(cur, "members", pid)
             _require_project_access(cur, principal, pid, action="admin")
-            current = _get_member_role(cur, pid, uid)
+            current = _get_direct_role(cur, pid, uid)
+            if current == "automation":
+                raise ApiError(409, "a_program", "Conflict", "This is the token of a program.")
             if current == "owner" and body.role != "owner":
                 cur.execute(
                     "SELECT count(*) AS n FROM members WHERE project_id = %s AND role = 'owner'",
@@ -975,7 +1040,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             )
             row = cur.fetchone()
             assert row is not None
-            if body.role == "viewer":
+            if not _get_roles(cur, pid, uid) & RIGHTS["decide"]:
                 end_approvals_of(cur, pid, uid)
             append_audit_event(
                 cur,
@@ -1003,9 +1068,11 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
             tx_lock(cur, "members", pid)
             _require_project_access(cur, principal, pid, action="admin")
-            current = _get_member_role(cur, pid, uid)
+            current = _get_direct_role(cur, pid, uid)
             if current is None:
                 raise ApiError(404, "not_found", "Not found")
+            if current == "automation":
+                raise ApiError(409, "a_program", "Conflict", "Revoke the token of the program.")
             if current == "owner":
                 cur.execute(
                     "SELECT count(*) AS n FROM members WHERE project_id = %s AND role = 'owner'",
@@ -2213,7 +2280,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
 
         db_url = _require_db()
         with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
-            _require_project_access(cur, principal, pid, action="write_ops")
+            _require_project_access(cur, principal, pid, action="triage")
             tx_lock(cur, "snapshots", pid)
             cur.execute(
                 "SELECT state FROM findings WHERE project_id = %s AND id = %s",
@@ -2282,7 +2349,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         fid = _parse_uuid(finding_id)
         db_url = _require_db()
         with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
-            _require_project_access(cur, principal, pid, action="write_ops")
+            _require_project_access(cur, principal, pid, action="triage")
             tx_lock(cur, "snapshots", pid)
             cur.execute(
                 f"SELECT {_FINDING_STATE_SQL} AS state FROM findings f "
@@ -2328,7 +2395,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         fid = _parse_uuid(finding_id)
         db_url = _require_db()
         with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
-            _require_project_access(cur, principal, pid, action="write_ops")
+            _require_project_access(cur, principal, pid, action="triage")
             tx_lock(cur, "snapshots", pid)
             cur.execute(
                 "SELECT state FROM findings WHERE project_id = %s AND id = %s",
@@ -2373,6 +2440,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
     add_guard_routes(app, get_principal, _require_db)
     add_fix_routes(app, get_principal, _require_db)
     add_ai_routes(app, get_principal, _require_db)
+    add_team_routes(app, get_principal, _require_db)
 
     # --- /v1/projects/{id}/graph & /impact (Phase 8D) ---
     @app.get("/v1/projects/{project_id}/graph")

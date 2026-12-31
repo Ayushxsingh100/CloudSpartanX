@@ -32,7 +32,7 @@ _STRIPPED_ENV_KEYS = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "PYTHONIOENCODING")
 _CHECK_RUNNER_CODE = """
 import json, sys
 from pathlib import Path
-from cloudspartanx.checker import check_folders
+from cloudspartanx.checker import change_kinds, check_folders
 
 old_dir = Path(sys.argv[1])
 new_dir = Path(sys.argv[2])
@@ -43,6 +43,7 @@ out = {
     "not_checked": list(report.not_checked),
     "existing_problems": list(report.existing_problems),
     "cost": report.cost,
+    "change_kinds": change_kinds(old_dir, new_dir),
     "rules": [
         {
             "rule": r.invariant_id,

@@ -4,6 +4,8 @@ All notable changes are recorded here. No `1.0` tag or release has been publishe
 
 ## Unreleased
 
+- **Day run, Phase 22:** organisations, teams, environments, seven roles, invitations, rules for approvals per environment (1 to 3, roles, frozen times), asking for changes and passing on, automatic approval and an emergency path (both off at first), tokens for programs, sign-in with any OpenID Connect provider, sign out everywhere. Migration `0008`. The old roles keep their rights. A Keycloak sign-in runs on GitHub.
+
 - **Day run, Phase 21:** eight AI tasks and a chat that only reads, answers from facts with their sources, an AI worker with its own database role, limits and switches, a second model that can only refuse, search over notes, price tables and bill lines, `eval compare`. Tested with a fake model; no real model was run.
 
 - **Day run, Phase 0:** `check` no longer passes a change that no rule judges (database engine, port, identifier, subnet group; server address, subnet, public address; security groups that let in somebody new; adding encryption to a database that is there). Repaired: the checker on the website did not start since modules were added that its build did not pack.
