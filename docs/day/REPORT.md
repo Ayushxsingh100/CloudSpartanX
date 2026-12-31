@@ -50,3 +50,7 @@ To say honestly:
 - The attack on my own work found and led to fixes for: deleting a talk reset the daily limits; a
   read-only token could delete talks and use the AI budget; a rule wish repeated a typed secret;
   model text advising to delete or open something got through.
+- The first GitHub run of this phase was red: `containers` said "restored database is the same"
+  failed. Older check changed: `tools/compose_smoke.py` sorted the list of triggers by the internal
+  table number, which a restore changes. It now sorts by table name and compares the same list.
+  Reproduced and confirmed with `pg_dump` and `pg_restore` of the local PostgreSQL.
