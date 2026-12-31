@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import json
-import os
+import shutil
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -360,7 +359,6 @@ def _fake_github(tmp_path: Path, monkeypatch: Any, files: dict[str, str]) -> Pat
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "no-git-config"))
-    monkeypatch.setenv("CSX_TEST_PRS", str(tmp_path / "prs.json"))
     monkeypatch.setenv("CSX_REPO_PRIVATE", "true")
 
     def git(*args: str, cwd: Path) -> None:
@@ -376,33 +374,31 @@ def _fake_github(tmp_path: Path, monkeypatch: Any, files: dict[str, str]) -> Pat
     git("remote", "add", "origin", str(tmp_path / "remote.git"), cwd=repo)
     git("push", "-q", "origin", "main", cwd=repo)
 
-    tools = tmp_path / "tools"
-    tools.mkdir()
-    script = tools / "gh.py"
-    script.write_text(
-        "import json, os, pathlib, sys\n"
-        "store = pathlib.Path(os.environ['CSX_TEST_PRS'])\n"
-        "prs = json.loads(store.read_text()) if store.exists() else []\n"
-        "args = sys.argv[1:]\n"
-        "if args[:2] == ['pr', 'list']:\n"
-        "    print(json.dumps(prs))\n"
-        "elif args[:2] == ['pr', 'create']:\n"
-        "    value = lambda flag: args[args.index(flag) + 1]\n"
-        "    prs.append({'headRefName': value('--head'), 'isCrossRepository': False,\n"
-        "                'title': value('--title'),\n"
-        "                'body': pathlib.Path(value('--body-file')).read_text('utf-8')})\n"
-        "    store.write_text(json.dumps(prs))\n"
-        "    print(f'https://github.test/pull/{len(prs)}')\n",
-        encoding="utf-8",
-    )
-    if sys.platform == "win32":
-        launcher = tools / "gh.bat"
-        launcher.write_text(f'@"{sys.executable}" "{script}" %*\n', encoding="utf-8")
-    else:
-        launcher = tools / "gh"
-        launcher.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
-        launcher.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    # The fake GitHub of the older tests: the gh command answers here, git runs for real.
+    real_run = subprocess.run
+
+    def run(args: list[str], **kwargs: Any) -> Any:
+        if args[0] != "fake-gh":
+            return real_run(args, **kwargs)
+        store = tmp_path / "prs.json"
+        prs = json.loads(store.read_text("utf-8")) if store.exists() else []
+        if args[1:3] == ["pr", "list"]:
+            return subprocess.CompletedProcess(args, 0, json.dumps(prs), "")
+        value = {flag: args[args.index(flag) + 1] for flag in ("--head", "--title", "--body")}
+        prs.append(
+            {
+                "headRefName": value["--head"],
+                "isCrossRepository": False,
+                "title": value["--title"],
+                "body": value["--body"],
+            }
+        )
+        store.write_text(json.dumps(prs), encoding="utf-8")
+        return subprocess.CompletedProcess(args, 0, f"https://github.test/pull/{len(prs)}\n", "")
+
+    real_which = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda n: "fake-gh" if n == "gh" else real_which(n))
+    monkeypatch.setattr(subprocess, "run", run)
     monkeypatch.chdir(repo)
     return repo
 

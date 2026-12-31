@@ -150,7 +150,6 @@ Please check these:
   repair in that folder. I left that as it is.
 - On a database that is not PostgreSQL, turning public access off is still Not checked, because
   the engine cannot judge the connection. So it gets no pull request.
-- `propose` now gives the pull request text to `gh` with `--body-file`.
 - Turning on encryption of an existing disk is Not checked, not Pass, because AWS replaces the disk.
 
 NOT RUN: `tests/api` on this computer (no PostgreSQL); the `api` job on GitHub runs them.

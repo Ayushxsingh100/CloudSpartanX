@@ -344,9 +344,6 @@ def propose_fix(
                 subprocess.run(
                     ["git", "push", "-u", "origin", created_branch], cwd=wt_dir, check=True
                 )
-                # A file: a text of several lines does not get through every gh shim.
-                body_file = Path(wt_tmp) / "pr_body.md"
-                body_file.write_text(body, encoding="utf-8", newline="\n")
                 proc = subprocess.run(
                     [
                         gh,
@@ -358,8 +355,8 @@ def propose_fix(
                         created_branch,
                         "--title",
                         title,
-                        "--body-file",
-                        str(body_file),
+                        "--body",
+                        body,
                     ],
                     cwd=wt_dir,
                     check=True,
