@@ -14,7 +14,7 @@ import re
 import tempfile
 import uuid
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
@@ -53,6 +53,7 @@ from core.terraform_model.security_rules import CanonicalSecurityRule, index_rul
 
 from cloudspartanx.capacity import CapacityReport, judge_capacity, still_open
 from cloudspartanx.direction_rules import DirectionReport, judge_directions
+from cloudspartanx.engine_view import engine_view, real_names
 from cloudspartanx.expand import ExpandedFolder, expand_folder
 from cloudspartanx.rules import (
     allowed_attrs_for_product_type,
@@ -1277,14 +1278,21 @@ def _check_effective_folders(old_path: Path, new_path: Path, report: CheckReport
             has_not_checked = True
     else:
         # A4: always run security checks even if other items are unjudged.
-        pair_outcome, pair_rules, pair_nc, _ = _run_one_pair(
-            old_path,
-            new_path,
-            "aws_instance._none",
-            "aws_db_instance._none",
-            include_func=False,
-            seed=300,
-        )
+        with tempfile.TemporaryDirectory(prefix="cloudspartanx-view-") as view:
+            old_view, new_view = engine_view(old_path, new_path, Path(view))
+            pair_outcome, pair_rules, pair_nc, _ = _run_one_pair(
+                old_view,
+                new_view,
+                "aws_instance._none",
+                "aws_db_instance._none",
+                include_func=False,
+                seed=300,
+            )
+        pair_rules = [
+            replace(r, reason=real_names(r.reason), resource=real_names(r.resource))
+            for r in pair_rules
+        ]
+        pair_nc = [real_names(item) for item in pair_nc]
         report.rules.extend(_attach_locations(pair_rules, locations))
         report.not_checked.extend(pair_nc)
         if pair_outcome == BLOCK:
