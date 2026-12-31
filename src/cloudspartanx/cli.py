@@ -36,6 +36,103 @@ def _cmd_check(args: argparse.Namespace) -> int:
         return 3
 
 
+def _cmd_watch(args: argparse.Namespace) -> int:
+    try:
+        from datetime import UTC, datetime
+
+        from cloudspartanx.notifier import AlertMessage, default_channels_from_env
+        from cloudspartanx.watcher import WatchLock, WatchObservation, WatchStore
+
+        now = datetime.now(UTC)
+        subcmd = getattr(args, "watch_command", None)
+        if subcmd == "test-message":
+            channels = default_channels_from_env()
+            if not channels:
+                print("No notification channels configured in environment.")
+                return 0
+            msg = AlertMessage(
+                message_id=f"test-{int(now.timestamp())}",
+                subject="CloudSpartanX test message",
+                body=args.text,
+                channel_payload={"event": "test", "timestamp": now.isoformat()},
+            )
+            ok = 0
+            for ch in channels:
+                ch.send(msg)
+                ok += 1
+            print(f"Sent test message via {ok} channel(s).")
+            return 0
+
+        if not args.data:
+            raise ValueError("--data is required")
+        data_dir = Path(args.data)
+
+        if subcmd == "snooze":
+            until = datetime.fromisoformat(args.until.replace("Z", "+00:00"))
+            store = WatchStore(data_dir)
+            try:
+                store.set_snooze(
+                    rule_id=args.rule,
+                    resource_key=args.resource,
+                    until=until,
+                    reason=args.reason,
+                    now=now,
+                )
+            finally:
+                store.close()
+            print(f"Snoozed {args.rule} on {args.resource} until {until.isoformat()}.")
+            return 0
+
+        channels = default_channels_from_env()
+        with WatchLock(data_dir):
+            store = WatchStore(data_dir)
+            try:
+                observations: list[WatchObservation] = []
+                round_complete = True
+                if args.fake:
+                    from moto import mock_aws
+
+                    from cloudspartanx.aws_session import create_read_only_session
+                    from cloudspartanx.scan import scan_aws
+
+                    with mock_aws():
+                        sess = create_read_only_session(region="us-east-1")
+                        res = scan_aws(sess, include_extended=False)
+                    round_complete = all(v == "complete" for v in res.coverage.values())
+                    for f in res.findings:
+                        observations.append(
+                            WatchObservation(
+                                rule_id=f.finding_type,
+                                resource_key=f.rule_id,
+                                resource_type="finding",
+                                status="alert",
+                                read_complete=round_complete,
+                                detail=f.description,
+                            )
+                        )
+                queued = store.process_round(
+                    observations,
+                    round_complete=round_complete,
+                    now=now,
+                    channels=channels,
+                    include_names=bool(args.include_names),
+                )
+                sent_ok, failed = store.flush_outbox(channels)
+                print(
+                    f"Watch round complete: {len(observations)} observation(s), "
+                    f"{len(queued)} queued, {sent_ok} sent, {failed} failed."
+                )
+                return 0 if round_complete and failed == 0 else 2
+            finally:
+                store.close()
+    except KeyboardInterrupt:
+        print("Watcher stopped cleanly.")
+        return 0
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
 def _cmd_connect(args: argparse.Namespace) -> int:
     try:
         from cloudspartanx.connections import (
@@ -772,6 +869,21 @@ def _cmd_guard(args: argparse.Namespace) -> int:
         now = datetime.now(UTC)
         if args.guard_command == "explain":
             return _guard_explain(args, now)
+        if args.guard_command == "starter":
+            from cloudspartanx.guard_extra import STARTER_RULES
+
+            print(json.dumps(list(STARTER_RULES), indent=2))
+            return 0
+        if args.guard_command == "score":
+            from cloudspartanx.watcher import WatchStore
+
+            store = WatchStore(Path(args.data))
+            try:
+                scores = store.score_rules(now=now)
+            finally:
+                store.close()
+            print(json.dumps(scores, indent=2))
+            return 0
         if args.guard_command == "check":
             from cloudspartanx.guard_inputs import check_policy_on_snapshot
 
@@ -1130,6 +1242,34 @@ def build_parser() -> argparse.ArgumentParser:
         p_gx.add_argument("--rules", required=True, help="Rules file made with guard explain --out")
         p_gx.add_argument("--snapshot", required=True, nargs="+", help="Snapshot JSON files")
         p_gx.set_defaults(func=_cmd_guard)
+
+    p_gs = guard_sub.add_parser("starter", help="Show 6 ready starter rules (all off by default)")
+    p_gs.set_defaults(func=_cmd_guard)
+    p_gsc = guard_sub.add_parser("score", help="Score rule usefulness from saved watcher history")
+    p_gsc.add_argument("--data", required=True, help="Watcher data folder with watcher.db")
+    p_gsc.add_argument("--rules", help="Optional rules file path")
+    p_gsc.set_defaults(func=_cmd_guard)
+
+    p_watch = sub.add_parser("watch", help="Run the continuous guard watcher")
+    p_watch.add_argument("--data", help="Watcher data folder (SQLite state)")
+    p_watch.add_argument("--connections", help="Path to connections.toml")
+    p_watch.add_argument("--rules", help="Optional rules JSON file")
+    p_watch.add_argument("--every", default="15m", help="Check interval (e.g. 15m)")
+    p_watch.add_argument("--once", action="store_true", help="Run one round and exit")
+    p_watch.add_argument("--fake", action="store_true", help="Use simulated AWS (moto)")
+    p_watch.add_argument("--include-names", action="store_true", help="Include resource names")
+    watch_sub = p_watch.add_subparsers(dest="watch_command")
+    p_ws = watch_sub.add_parser("snooze", help="Snooze one rule+resource (max 30 days)")
+    p_ws.add_argument("--data", required=True, help="Watcher data folder")
+    p_ws.add_argument("--rule", required=True, help="Rule ID")
+    p_ws.add_argument("--resource", required=True, help="Resource key")
+    p_ws.add_argument("--until", required=True, help="ISO UTC end timestamp")
+    p_ws.add_argument("--reason", required=True, help="Short reason")
+    p_ws.set_defaults(func=_cmd_watch)
+    p_wt = watch_sub.add_parser("test-message", help="Send one test message to configured channels")
+    p_wt.add_argument("--text", default="CloudSpartanX test message", help="Message body")
+    p_wt.set_defaults(func=_cmd_watch)
+    p_watch.set_defaults(func=_cmd_watch)
 
     p_chg = sub.add_parser("change", help="Turn a wish in plain words into a checked change")
     p_chg.add_argument("--code", required=True, help="Folder with the Terraform code")
