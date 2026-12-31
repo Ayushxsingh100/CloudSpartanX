@@ -42,6 +42,18 @@ may pass is in `src/cloudspartanx/pass_table.py`, and a test changes each known 
 - An automatic approval trusts the server's own reading of the change, not the name the request
   gives it.
 
+## Connections
+
+- Secrets of connections are only in the environment of the sender. They are not stored, logged or
+  returned. A test searches the whole database and all output for them.
+- The sender sends only with https to public addresses, connects to the address it checked and
+  follows no redirect. `CSX_SENDER_ALLOW_LOCAL=1` also allows `http` to this computer, for tests.
+  Never set it on a server.
+- The API cannot check a signature of GitHub, because it has no secret. It keeps what came, at
+  most 100 waiting per connection, and the sender checks the raw bytes before reading them.
+- What comes from outside can only mark a known fix as merged, wish for a scan, or add findings
+  that are shown apart and count for nothing.
+
 ## Packages
 
 Checked on 30 December 2026: `pip-audit` for `requirements-api.lock` and `npm audit` for `web/` found no known problem. All versions of the API image are fixed with hashes. See [PACKAGES.md](PACKAGES.md).

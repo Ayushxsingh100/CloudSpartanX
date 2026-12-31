@@ -63,3 +63,9 @@ The lock file holds 72 more packages: MIT, Apache-2.0, ISC, BSD-3-Clause and 0BS
 ## Only for development and training
 
 `pytest`, `black` and `ruff` (MIT). The packages in `tools/dataset/requirements-train.txt` are only for a later model training and are not part of the product.
+
+## Extra `export` (not in the API image)
+
+| Package | Version | Licence |
+| --- | --- | --- |
+| pyarrow | 27.0.0 | Apache-2.0 |

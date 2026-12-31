@@ -337,6 +337,48 @@ class EmergencyFixRequest(StrictModel):
     reason: str = Field(min_length=1, max_length=500)
 
 
+_News = Literal[
+    "problem.new",
+    "problem.solved",
+    "problem.returned",
+    "finding.serious",
+    "guard_rule.broken",
+    "drift.found",
+    "fix.waiting",
+    "fix.approved",
+    "fix.rejected",
+    "fix.emergency",
+    "audit",
+]
+_Severity = Literal["Critical", "High", "Medium", "Low"]
+
+
+class ConnectionRequest(StrictModel):
+    kind: Literal[
+        "slack", "jira", "github_issues", "webhook", "siem", "github_events", "findings_import"
+    ]
+    name: str = Field(min_length=1, max_length=120)
+    settings: dict[str, Any] = Field(default_factory=dict)
+    news: list[_News] = Field(default_factory=list, max_length=20)  # empty: all of them
+    min_severity: _Severity | None = None
+    environments: list[_Environment] = Field(default_factory=list, max_length=4)
+    send_names: bool = False
+
+
+class ConnectionChange(StrictModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    settings: dict[str, Any] | None = None
+    news: list[_News] | None = Field(default=None, max_length=20)
+    min_severity: _Severity | None = None
+    environments: list[_Environment] | None = Field(default=None, max_length=4)
+    send_names: bool | None = None
+
+
+class ImportRequest(StrictModel):
+    document: dict[str, Any]
+    complete: bool = False  # True: what this file no longer holds is solved
+
+
 class DecideFixRequest(StrictModel):
     version_hash: str = Field(pattern=_HASH)
     decision: Literal["approved", "rejected"]

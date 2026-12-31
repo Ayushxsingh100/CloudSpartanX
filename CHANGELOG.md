@@ -4,6 +4,8 @@ All notable changes are recorded here. No `1.0` tag or release has been publishe
 
 ## Unreleased
 
+- **Day run, Phase 24:** connections of a project to Slack, Jira, GitHub Issues, a webhook and a SIEM, events of GitHub, findings of other tools (`findings import`, SARIF and Security Hub), `export-data` (CSV and Parquet, extra package `export`), `watch --project`. Secrets stay in the sender's environment. Migration `0009`. The old webhook settings still work.
+
 - **Day run, Phase 22:** organisations, teams, environments, seven roles, invitations, rules for approvals per environment (1 to 3, roles, frozen times), asking for changes and passing on, automatic approval and an emergency path (both off at first), tokens for programs, sign-in with any OpenID Connect provider, sign out everywhere. Migration `0008`. The old roles keep their rights. A Keycloak sign-in runs on GitHub.
 
 - **Day run, Phase 21:** eight AI tasks and a chat that only reads, answers from facts with their sources, an AI worker with its own database role, limits and switches, a second model that can only refuse, search over notes, price tables and bill lines, `eval compare`. Tested with a fake model; no real model was run.

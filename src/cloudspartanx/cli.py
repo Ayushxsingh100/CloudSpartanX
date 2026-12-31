@@ -128,9 +128,11 @@ def _watch_rounds(args: argparse.Namespace) -> int:
     every = _every(args.every)
     data_dir = Path(args.data)
     scan = _watch_scan(args, with_rules=bool(args.rules))
+    wished = _scan_wish(args.project) if args.project else None
     with WatchLock(data_dir):
         while True:
             started = clock.utc_now()
+            seen = wished() if wished else None  # a later wish differs from this one
             code = 2
             try:
                 done = run_round(
@@ -170,7 +172,48 @@ def _watch_rounds(args: argparse.Namespace) -> int:
             # A late round starts at once, and only once.
             wait = every - (clock.utc_now() - started).total_seconds()
             if wait > 0:
-                clock.pause(wait)
+                _wait_for_round(wait, seen, wished)
+
+
+WISH_EVERY_SECONDS = 20.0
+
+
+def _scan_wish(project: str) -> Any:
+    """A function that asks the API when a scan was last wished for. None: not known."""
+    from datetime import datetime
+
+    from cloudspartanx.api_client import ApiClient, ApiClientError
+
+    client = ApiClient(project)
+
+    def wanted() -> Any:
+        try:
+            at = client.call("GET", "/scan-wishes").get("wanted_at")
+            return datetime.fromisoformat(at) if at else None
+        except (ApiClientError, ValueError, TypeError) as exc:
+            print(f"Cannot ask for scan wishes: {_safe_reason(exc)}", file=sys.stderr)
+            return None
+
+    return wanted
+
+
+def _wait_for_round(seconds: float, seen: Any, wished: Any) -> None:
+    """Wait for the next round. A wish that is newer than the last scan ends the wait.
+
+    Only the server's own times are compared, so the clock of this computer does not matter.
+    """
+    if wished is None:
+        clock.pause(seconds)
+        return
+    left = seconds
+    while left > 0:
+        at = wished()
+        if at is not None and at != seen:
+            print("A new scan was wished for. Scanning now.")
+            return
+        step = min(left, WISH_EVERY_SECONDS)
+        clock.pause(step)
+        left -= step
 
 
 def _cmd_watch(args: argparse.Namespace) -> int:
@@ -1122,11 +1165,87 @@ def _finding_states(args: argparse.Namespace) -> int:
     print(f"Findings ({len(lines)}):")
     for line in lines:
         print(line)
+    for line in _external_lines(Path(args.data)):
+        print(line)
     return 0
+
+
+_EXTERNAL_FILE = "external-findings.json"
+
+
+def _external_lines(data_dir: Path) -> list[str]:
+    path = data_dir / _EXTERNAL_FILE
+    if not path.is_file():
+        return []
+    tools = json.loads(path.read_text(encoding="utf-8"))
+    out = ["", "Findings of other tools. CloudSpartanX did not check these."]
+    for tool, items in sorted(tools.items()):
+        for item in sorted(items.values(), key=lambda i: (i["state"], i["rule"], i["location"])):
+            out.append(
+                f"  - {tool}: [{item['severity']}] {item['state']} {item['rule']}: "
+                f"{item['title']} ({item['location']})"
+            )
+    return out
+
+
+def _import_findings(args: argparse.Namespace) -> int:
+    """``findings import FILE --data DIR``."""
+    from cloudspartanx.findings_import import merge, read_file
+
+    if len(args.words) != 2 or not args.data:
+        raise ValueError("use: findings import FILE --data DIR [--complete]")
+    reports = read_file(Path(args.words[1]))  # a broken file changes nothing
+    data_dir = Path(args.data)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    path = data_dir / _EXTERNAL_FILE
+    tools = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    for report in reports:
+        tools[report.tool], counts = merge(
+            tools.get(report.tool, {}), report, complete=args.complete
+        )
+        print(
+            f"{report.tool}: {counts['new']} new, {counts['seen']} seen again, "
+            f"{counts['solved']} solved."
+        )
+    part = path.with_name(path.name + ".part")
+    part.write_text(json.dumps(tools, sort_keys=True, indent=1), encoding="utf-8", newline="\n")
+    part.replace(path)
+    print("These are findings of another tool. They never make a Pass.")
+    return 0
+
+
+def _cmd_export_data(args: argparse.Namespace) -> int:
+    """``export-data``: findings, resources and costs as CSV and Parquet."""
+    try:
+        from cloudspartanx.data_export import export
+
+        if args.scan_set:
+            from cloudspartanx.scan_set import load_scan_set, missing_parts
+
+            data, snapshots = load_scan_set(Path(args.scan_set))
+            gaps = missing_parts(data)
+        else:
+            from cloudspartanx.snapshot import load_snapshot
+
+            snapshots, gaps = [load_snapshot(Path(args.snapshot))], []
+        formats = ["csv", "parquet"] if args.format == "both" else [args.format]
+        for name, count in export(Path(args.out), snapshots, formats).items():
+            print(f"{name}: {count} rows")
+        for gap in gaps:
+            print(f"Not read: {gap}")
+        print(f"Written to {args.out}")
+        return 0
+    except (ValueError, OSError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
 
 
 def _cmd_findings(args: argparse.Namespace) -> int:
     try:
+        if args.words:
+            if args.words[0] != "import":
+                raise ValueError("the only word after findings is import")
+            return _import_findings(args)
         if args.data:
             return _finding_states(args)
         if args.acknowledge or args.approve_fix or args.refuse_fix or args.snapshot:
@@ -1708,7 +1827,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_find.add_argument("--severity", help="Filter by severity (High, Medium, Low)")
     p_find.add_argument("--type", dest="finding_type", help="Filter by finding type")
     p_find.add_argument("--json", action="store_true", help="Output JSON")
+    p_find.add_argument(
+        "words", nargs="*", help="import FILE: take in a SARIF or Security Hub file of another tool"
+    )
+    p_find.add_argument(
+        "--complete", action="store_true", help="With import: the file holds all of that tool"
+    )
     p_find.set_defaults(func=_cmd_findings)
+
+    p_data = sub.add_parser("export-data", help="Write findings, resources and costs as tables")
+    data_source = p_data.add_mutually_exclusive_group(required=True)
+    data_source.add_argument("--snapshot", help="Path to a snapshot file")
+    data_source.add_argument("--scan-set", help="Scan set folder or scan-set.json")
+    p_data.add_argument("--out", required=True, help="Folder for the files")
+    p_data.add_argument("--format", choices=["csv", "parquet", "both"], default="both")
+    p_data.set_defaults(func=_cmd_export_data)
 
     p_imp = sub.add_parser("impact", help="Show what depends on a resource in a snapshot")
     source = p_imp.add_mutually_exclusive_group()
@@ -1762,6 +1895,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_watch.add_argument("--every", default="15m", help="Check interval (e.g. 15m)")
     p_watch.add_argument("--once", action="store_true", help="Run one round and exit")
     p_watch.add_argument("--fake", action="store_true", help="Use simulated AWS (moto)")
+    p_watch.add_argument(
+        "--project", help="Scan at once when the API has a wish (CSX_API_URL, CSX_API_TOKEN)"
+    )
     p_watch.add_argument("--aws", action="store_true", help="Read a real AWS account")
     p_watch.add_argument("--profile", help="AWS profile name, with --aws")
     p_watch.add_argument("--region", action="append", help="Region to watch (can be repeated)")

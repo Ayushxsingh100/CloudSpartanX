@@ -137,6 +137,10 @@ services:
       CSX_WEBHOOK_URL: ${CSX_WEBHOOK_URL:-}
       CSX_WEBHOOK_SECRET: ${CSX_WEBHOOK_SECRET:-}
       CSX_WEBHOOK_NAMES: ${CSX_WEBHOOK_NAMES:-false}
+    # The secrets of the connections, one CSX_CONNECTION_... line each. Never commit this file.
+    env_file:
+      - path: connections.env
+        required: false
     depends_on:
       migrate:
         condition: service_completed_successfully

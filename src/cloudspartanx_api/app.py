@@ -47,6 +47,7 @@ from cloudspartanx_api.config import (
     RATE_LIMIT_WINDOW_SECONDS,
     Settings,
 )
+from cloudspartanx_api.connection_routes import add_connection_routes
 from cloudspartanx_api.db import append_audit_event, connect, tx_lock, user_tx
 from cloudspartanx_api.fix_routes import add_fix_routes, end_approvals_of
 from cloudspartanx_api.schemas import (
@@ -62,7 +63,8 @@ from cloudspartanx_api.schemas import (
 )
 from cloudspartanx_api.team_routes import add_team_routes
 
-_SNAPSHOT_PATH_RE: Final = re.compile(r"/v1/projects/[^/]+/snapshots")
+# The requests that may be larger: a snapshot, and a file of findings of another tool.
+_SNAPSHOT_PATH_RE: Final = re.compile(r"/v1/projects/[^/]+/(snapshots|connections/[^/]+/findings)")
 _REQUEST_ID_RE: Final = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 logger = logging.getLogger("cloudspartanx_api")
@@ -2441,6 +2443,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
     add_fix_routes(app, get_principal, _require_db)
     add_ai_routes(app, get_principal, _require_db)
     add_team_routes(app, get_principal, _require_db)
+    add_connection_routes(app, get_principal, _require_db)
 
     # --- /v1/projects/{id}/graph & /impact (Phase 8D) ---
     @app.get("/v1/projects/{project_id}/graph")

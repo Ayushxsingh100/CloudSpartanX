@@ -87,3 +87,37 @@ To say honestly:
 - Older code changed for this: `tools/keycloak_check.py` is new and the job `containers` has three
   more steps. No older test changed.
 
+## Phase 24: connections to other tools
+
+What works: connections of seven kinds with their states, test, pause, resume, send again, filters,
+Slack, Jira and GitHub Issues with one ticket for one problem, a signed webhook and SIEM lines,
+events of GitHub, `watch --project`, findings of other tools and `export-data` (migration `0009`).
+All other tools were local fake servers. Real Slack, Jira, GitHub or SIEM: NOT RUN.
+
+```
+POST .../connections {"kind": "slack", "name": "ops"}
+  201 {"state": "needs_secret", "secret_variable": "CSX_CONNECTION_E3D5CE4..."}
+POST .../test, with nothing listening at that address, then GET .../connections
+  {"state": "broken", "reason": "cannot reach it (ConnectionRefusedError)", "test_passed": false}
+```
+
+To say honestly:
+
+- The code was written before its tests, and the points are in one commit.
+- "Only the sender reads the secret" means the API cannot check a GitHub signature. It keeps what
+  came (100 per connection at most) and the sender checks it. A person who knows a connection ID
+  can fill those places until the sender looks, at most a few seconds while it runs.
+- A request to the hook without any signature is answered 401, not 202: the older test that asks
+  every route without a token wants that.
+- A ticket is found again by its label. Jira's search can be some seconds behind, so a crash and a
+  new try within those seconds could make a second ticket. The first wait is 5 seconds.
+- `CSX_SENDER_ALLOW_LOCAL=1` is new, for test servers on this computer. It must not be set on a
+  server.
+- The address of a connection cannot be changed, so that a secret is never sent to a new place.
+- The website has no page for connections.
+- The attack on my own work found and led to fixes for: an owner could change the address and get
+  the token; two senders could break the order or make two tickets; two runs of one tool in a SARIF
+  file could solve each other; `watch` compared the server's time with the local clock.
+- New packages: `pyarrow==27.0.0` in the extra `export`, not in the API image. The job `api`
+  installs it. Older tests changed: none. `tests/api/test_day_22.py` got one row for each new route.
+

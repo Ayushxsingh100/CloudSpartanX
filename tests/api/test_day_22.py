@@ -384,6 +384,19 @@ TABLE = [
         {"enabled": False, "kinds": ["tags"], "daily_limit": 1},
     ),
     ("PUT", _P + "/emergency", "admin", {"enabled": False}),
+    ("POST", _P + "/connections", "admin", {"kind": "slack", "name": "s"}),
+    ("GET", _P + "/connections", "admin", None),
+    ("PATCH", _P + "/connections/{connection_id}", "admin", {"name": "s"}),
+    ("DELETE", _P + "/connections/{connection_id}", "admin", None),
+    ("POST", _P + "/connections/{connection_id}/test", "admin", None),
+    ("POST", _P + "/connections/{connection_id}/pause", "admin", None),
+    ("POST", _P + "/connections/{connection_id}/resume", "admin", None),
+    ("GET", _P + "/connections/{connection_id}/deliveries", "admin", None),
+    ("POST", _P + "/connections/{connection_id}/deliveries/{delivery_id}/resend", "admin", None),
+    ("POST", _P + "/connections/{connection_id}/findings", "write_ops", {"document": {}}),
+    ("GET", _P + "/external-findings", "read", None),
+    ("GET", _P + "/scan-wishes", "read", None),
+    ("POST", "/v1/hooks/github/{connection_id}", "open", None),
     ("DELETE", _P, "admin", None),  # last: it takes the project away
 ]
 # The rights of the roles, written by hand from the table of the phase.

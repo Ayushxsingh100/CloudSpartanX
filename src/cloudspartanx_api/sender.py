@@ -1,5 +1,6 @@
-"""Send waiting messages to one webhook (Phase 12F). A separate process, off by default.
+"""Send waiting messages (Phase 12F and 24). A separate process, off by default.
 
+It serves the connections of the projects, and one webhook for the whole server if it is set.
 Settings, only from the environment: ``CSX_WEBHOOK_URL`` (https), ``CSX_WEBHOOK_SECRET`` (at least
 32 letters), ``CSX_WEBHOOK_NAMES=true`` to put resource names into the messages.
 """
@@ -27,6 +28,7 @@ from cloudspartanx.webhook import (
     validate_webhook_url,
 )
 from cloudspartanx_api.db import connect
+from cloudspartanx_api.delivery import run_connections
 
 TIMEOUT_SECONDS: Final = 10
 POLL_SECONDS: Final = 5
@@ -162,14 +164,19 @@ def send_next(settings: SenderSettings, *, post: Callable[..., int] = post_messa
 
 
 def main() -> int:
+    database_url = os.environ.get("CSX_DATABASE_URL", "").strip()
     try:
         settings = SenderSettings.from_env()
     except ValueError as exc:
+        # Without the old settings the connections of the projects are still served.
         print(f"Webhook sender is off: {exc}", file=sys.stderr)
-        return 2
+        if not database_url:
+            return 2
+        settings = None
     while True:
         try:
-            if send_next(settings) is None:
+            sent = send_next(settings) if settings else None
+            if not run_connections(database_url) and sent is None:
                 time.sleep(POLL_SECONDS)
         except KeyboardInterrupt:
             return 0

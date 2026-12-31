@@ -168,6 +168,51 @@ it (`PUT .../teams/{team}/groups`). A removed key can stay accepted for up to 5 
 is fetched at once, at most every 2 seconds. `deploy/keycloak/cloudspartanx-realm.json` is a
 Keycloak realm with made-up people; GitHub signs in with it in every pull request.
 
+## Connections to other tools
+
+`POST /v1/projects/{id}/connections` (Administrator):
+
+```json
+{"kind": "jira", "name": "Operations",
+ "settings": {"base_url": "https://acme.atlassian.net", "project_key": "OPS"},
+ "min_severity": "High", "environments": ["production"], "news": [], "send_names": false}
+```
+
+| Kind | Settings | Value of the secret variable |
+| --- | --- | --- |
+| `slack` | none | the address of the Slack incoming webhook |
+| `webhook`, `siem` | `url` | a signing key of 32 letters or more |
+| `jira` | `base_url`, `project_key`, `issue_type` | `email:api-token` |
+| `github_issues` | `repository`, `api_url` | a token that may write issues |
+| `github_events` | `repository` | the webhook secret typed in GitHub |
+| `findings_import` | none | none |
+
+The answer names the variable, `CSX_CONNECTION_<ID>`. Put it into the environment of the sender
+only, for example a line in `connections.env` (never commit that file), and start the sender:
+`docker compose --profile webhook up -d`. Its state is `needs_secret`, `not_tested`, `works`,
+`broken` or `paused`. An address cannot change later: make a new connection.
+
+`GET`, `PATCH`, `DELETE .../connections/{cid}`, `POST .../test`, `.../pause`, `.../resume`,
+`GET .../deliveries`, `POST .../deliveries/{did}/resend` (only a failed one).
+
+`news` is a list of `problem.new`, `problem.solved`, `problem.returned`, `finding.serious`,
+`guard_rule.broken`, `drift.found`, `fix.waiting`, `fix.approved`, `fix.rejected`,
+`fix.emergency`, `audit`. An empty list means all. Jira and GitHub Issues get only the three
+`problem.` kinds; `audit` goes only to a SIEM.
+
+A webhook and a SIEM check `X-CSX-Signature` as in "Messages to a webhook". A SIEM gets JSON lines;
+`id` stays the same when a line comes twice, and `mark` grows.
+
+**Events of GitHub:** in the repository set the webhook address
+`https://<your server>/v1/hooks/github/{connection_id}`, content type JSON, events "Pushes" and
+"Pull requests". A merged pull request whose address is the `pr_url` of a fix marks the fix as
+merged. A push to the main branch leaves a wish at `GET /v1/projects/{id}/scan-wishes`. A request
+without a signature is answered `401`. Every signed one is answered `202`, also a wrong one.
+
+**Findings of other tools:** `POST .../connections/{cid}/findings`
+`{"document": <SARIF 2.1.0 or Security Hub JSON>, "complete": false}` (8 MB, 10000 findings), and
+`GET /v1/projects/{id}/external-findings`.
+
 ## Website with your own data
 
 The project pages of the website read the API that runs on your computer.

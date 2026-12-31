@@ -441,6 +441,36 @@ This part is for the API and the website. The commands on your own computer need
 
 The requests are in `docs/API.md`.
 
+## Findings of other tools, and tables
+
+`findings import` takes a SARIF 2.1.0 file or a file in the AWS Security Hub format. These findings
+keep the name of the other tool, are not mixed with our checks and never make a Pass.
+
+```powershell
+cloudspartanx findings import report.sarif --data .\data
+cloudspartanx findings --data .\data
+
+# The file holds everything that tool found: what is no longer in it is solved
+cloudspartanx findings import report.sarif --data .\data --complete
+```
+
+`export-data` writes findings, resources and costs of a scan as CSV and Parquet. An unknown cost is
+empty, never 0. Parquet needs `pip install -e ".[export]"`.
+
+```powershell
+cloudspartanx export-data --snapshot snap.json --out .\tables
+cloudspartanx export-data --snapshot snap.json --out .\tables --format csv
+```
+
+## Connections to other tools
+
+With the API, an Administrator connects a project to Slack, Jira, GitHub Issues, a webhook, a SIEM
+or the events of GitHub. The requests are in `docs/API.md`. The program stores no secret: it names
+an environment variable, and the person who runs the server sets it for the sender.
+
+`watch --project <ID>` asks the API while it waits. After a push to the main branch of the
+connected repository it scans at once. It needs `CSX_API_URL` and `CSX_API_TOKEN`.
+
 ## Use it from an AI tool (MCP)
 
 ```powershell
