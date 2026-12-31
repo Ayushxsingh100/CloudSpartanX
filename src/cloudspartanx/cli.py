@@ -36,10 +36,134 @@ def _cmd_check(args: argparse.Namespace) -> int:
         return 3
 
 
+def _cmd_connect(args: argparse.Namespace) -> int:
+    try:
+        from cloudspartanx.connections import (
+            check_connection,
+            generate_external_id,
+            load_connections,
+            render_role_cloudformation,
+        )
+
+        subcmd = args.connect_cmd
+        if subcmd == "new-id":
+            print(generate_external_id())
+            return 0
+        if subcmd == "template":
+            text = render_role_cloudformation(args.trusted_account)
+            if args.out:
+                out_path = Path(args.out)
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                out_path.write_text(text, encoding="utf-8")
+                print(f"Wrote CloudFormation template to {out_path}")
+            else:
+                print(text, end="")
+            return 0
+        if subcmd == "check":
+            conns = load_connections(Path(args.file))
+            results = [
+                check_connection(
+                    c,
+                    region=args.region,
+                    allow_real_aws=not bool(args.fake),
+                )
+                for c in conns
+            ]
+            if args.json:
+                print(json.dumps(results, indent=2, sort_keys=True))
+            else:
+                for r in results:
+                    acct = f"...{r['account_last4']}" if r["account_last4"] else "unknown"
+                    print(f"{r['name']}: {r['state']} (account {acct})")
+                    if r["refused"]:
+                        print(f"  refused: {', '.join(r['refused'])}")
+                    if r["not_tested"]:
+                        print(f"  not tested: {', '.join(r['not_tested'])}")
+                    if r["error"]:
+                        print(f"  error: {r['error']}")
+            return 0 if all(r["state"] in ("ready", "off") for r in results) else 2
+        raise ValueError(f"unknown connect subcommand: {subcmd}")
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
 def _cmd_scan(args: argparse.Namespace) -> int:
     if bool(args.fake) == bool(args.aws):
         print("Error: give exactly one of --fake or --aws", file=sys.stderr)
         return 3
+    if args.all_regions or args.out or (args.region and len(args.region) > 1):
+        try:
+            from cloudspartanx.aws_session import create_read_only_session
+            from cloudspartanx.scan_set import (
+                discover_regions,
+                scan_account_regions,
+                summarize_scan_set,
+                write_scan_set,
+            )
+
+            out_dir = Path(args.out) if args.out else Path(".cloudspartanx") / "scan-set"
+            requested = list(args.region or [])
+            if args.fake:
+                from moto import mock_aws
+
+                def _fake_factory(reg: str) -> Any:
+                    return create_read_only_session(region=reg)
+
+                with mock_aws():
+                    probe = _fake_factory(requested[0] if requested else "us-east-1")
+                    if args.all_regions:
+                        enabled, off, err = discover_regions(probe)
+                        if err:
+                            print(f"Error: list of regions is unknown: {err}", file=sys.stderr)
+                            return 2
+                        regions = enabled
+                    else:
+                        regions = requested or ["us-east-1"]
+                        off = []
+                    acct_id = str(probe.client("sts").get_caller_identity().get("Account", ""))
+                    index, _ = scan_account_regions(
+                        session_factory=_fake_factory,
+                        account_id=acct_id,
+                        regions=regions,
+                        off_regions=off,
+                        out_dir=out_dir,
+                        allow_real_aws=False,
+                        include_extended=True,
+                    )
+            else:
+
+                def _aws_factory(reg: str) -> Any:
+                    return create_read_only_session(profile=args.profile, region=reg)
+
+                probe = _aws_factory(requested[0] if requested else "us-east-1")
+                if args.all_regions:
+                    enabled, off, err = discover_regions(probe)
+                    if err:
+                        print(f"Error: list of regions is unknown: {err}", file=sys.stderr)
+                        return 2
+                    regions = enabled
+                else:
+                    regions = requested or [probe.region_name or "us-east-1"]
+                    off = []
+                acct_id = str(probe.client("sts").get_caller_identity().get("Account", ""))
+                index, _ = scan_account_regions(
+                    session_factory=_aws_factory,
+                    account_id=acct_id,
+                    regions=regions,
+                    off_regions=off,
+                    out_dir=out_dir,
+                    allow_real_aws=True,
+                    include_extended=True,
+                )
+            idx_path = write_scan_set(index, out_dir)
+            summary = summarize_scan_set(index, [])
+            print(f"Wrote scan set index to {idx_path} ({summary['entries']} entries).")
+            return 2 if summary["failed_regions"] or index.get("not_checked") else 0
+        except Exception as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 3
+    single_region = args.region[0] if args.region else None
     try:
         import os
         import tempfile
@@ -57,6 +181,8 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         )
         from cloudspartanx.state_map import load_state_map
 
+        if not args.code:
+            raise ValueError("--code is required")
         code_dir = Path(args.code)
         gh_token = os.environ.get("GH_TOKEN", "") or os.environ.get("GITHUB_TOKEN", "")
         gh_repo = os.environ.get("GITHUB_REPOSITORY", "")
@@ -97,7 +223,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 create_read_only_session,
             )
 
-            session = create_read_only_session(profile=args.profile, region=args.region)
+            session = create_read_only_session(profile=args.profile, region=single_region)
             last4, region = account_last4_and_region(session)
             banner = f"Scanning AWS account ...{last4} (region: {region}, read-only)."
             scan = scan_aws(session, allow_real_aws=True, include_extended=extended)
@@ -193,6 +319,8 @@ def _cmd_fix(args: argparse.Namespace) -> int:
         from cloudspartanx.fixer import PASS, run_fix_loop, save_fix_artifact
         from cloudspartanx.rag import RAG_DEFAULT
 
+        if not args.code:
+            raise ValueError("--code is required")
         code_dir = Path(args.code)
         mirror = Path(args.mirror) if args.mirror else None
         if args.findings:
@@ -417,6 +545,8 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         from cloudspartanx.s3_fix import verify_s3_bucket_protected
         from cloudspartanx.verify import verify_fix
 
+        if not args.code:
+            raise ValueError("--code is required")
         code_dir = Path(args.code)
         is_s3 = args.sg.startswith("aws_s3_bucket.") or ".aws_s3_bucket." in args.sg
         if args.fake:
@@ -830,11 +960,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_check.set_defaults(func=_cmd_check)
 
     p_scan = sub.add_parser("scan", help="Scan AWS and match findings to Terraform code")
-    p_scan.add_argument("--code", required=True, help="Path to the Terraform code folder")
+    p_scan.add_argument("--code", help="Path to the Terraform code folder")
     p_scan.add_argument("--fake", action="store_true", help="Use in-process simulated AWS (moto)")
     p_scan.add_argument("--aws", action="store_true", help="Read-only scan of an AWS account")
     p_scan.add_argument("--profile", help="AWS profile name for --aws")
-    p_scan.add_argument("--region", help="AWS region for --aws")
+    p_scan.add_argument("--region", action="append", help="AWS region (may be repeated)")
+    p_scan.add_argument("--all-regions", action="store_true", help="Scan all opted-in AWS regions")
+    p_scan.add_argument("--out", help="Output folder for cloudspartanx-scan-set-1")
     p_scan.add_argument("--state", help="Path to a Terraform state file (required with --aws)")
     p_scan.add_argument("--state-s3", help="S3 URI (s3://bucket/key) of the Terraform state file")
     p_scan.add_argument("--findings-out", help="Write masked cloudspartanx-findings-1 JSON file")
@@ -842,6 +974,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--guard-rules", help="Also run the guard rules of this file")
     p_scan.add_argument("--json", help="Optional path to write the JSON findings")
     p_scan.set_defaults(func=_cmd_scan)
+
+    p_conn = sub.add_parser("connect", help="Manage multi-account read-only AWS connections")
+    conn_sub = p_conn.add_subparsers(dest="connect_cmd", required=True)
+    conn_sub.add_parser("new-id", help="Print a random external ID (saves nothing)")
+    p_conn_tpl = conn_sub.add_parser(
+        "template", help="Write a CloudFormation template for the read-only role"
+    )
+    p_conn_tpl.add_argument(
+        "--trusted-account", required=True, help="12-digit trusted AWS account ID"
+    )
+    p_conn_tpl.add_argument("--out", help="Optional output file path")
+    p_conn_chk = conn_sub.add_parser("check", help="Check connections in connections.toml")
+    p_conn_chk.add_argument("--file", default="connections.toml", help="Path to connections.toml")
+    p_conn_chk.add_argument("--region", help="Override probe region")
+    p_conn_chk.add_argument("--fake", action="store_true", help="Use moto simulated AWS")
+    p_conn_chk.add_argument("--json", action="store_true", help="Print JSON output")
+    p_conn.set_defaults(func=_cmd_connect)
 
     p_fix = sub.add_parser("fix", help="Run the AI fixer loop (max 3 tries)")
     p_fix.add_argument("--code", required=True, help="Path to the Terraform code folder")

@@ -15,10 +15,13 @@ import boto3
 READ_ONLY_OPERATIONS: Final[frozenset[str]] = frozenset(
     {
         "sts:GetCallerIdentity",
+        "ec2:DescribeRegions",
         "ec2:DescribeVpcs",
         "ec2:DescribeSubnets",
         "ec2:DescribeRouteTables",
         "ec2:DescribeInternetGateways",
+        "ec2:DescribeNatGateways",
+        "ec2:DescribeAddresses",
         "ec2:DescribeInstances",
         "ec2:DescribeSecurityGroups",
         "ec2:DescribeSecurityGroupRules",
@@ -39,6 +42,17 @@ READ_ONLY_OPERATIONS: Final[frozenset[str]] = frozenset(
         "kms:GetKeyRotationStatus",
         "cloudtrail:DescribeTrails",
         "cloudtrail:GetTrailStatus",
+        "ecs:ListClusters",
+        "ecs:ListServices",
+        "ecs:DescribeServices",
+        "ecs:DescribeTaskDefinition",
+        "elbv2:DescribeLoadBalancers",
+        "elbv2:DescribeListeners",
+        "elbv2:DescribeTargetGroups",
+        "elbv2:DescribeTargetHealth",
+        "elb:DescribeLoadBalancers",
+        "autoscaling:DescribeAutoScalingGroups",
+        "cloudwatch:DescribeAlarms",
         "iam:ListPolicies",
         "iam:GetPolicyVersion",
         "iam:ListRoles",
@@ -50,6 +64,8 @@ READ_ONLY_OPERATIONS: Final[frozenset[str]] = frozenset(
         "iam:GetRolePolicy",
         "iam:GetUserPolicy",
         "iam:GetGroupPolicy",
+        "iam:ListInstanceProfiles",
+        "iam:ListAttachedRolePolicies",
     }
 )
 

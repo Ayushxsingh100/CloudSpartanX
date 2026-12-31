@@ -114,6 +114,67 @@ SNAPSHOT_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
         "s3:buckets",
         frozenset({"public_access_blocked", "default_encryption", "access_logging"}),
     ),
+    ("ec2", "nat_gateway"): (
+        "ec2:nat_gateways",
+        frozenset({"vpc_id", "subnet_id", "state", "connectivity_type"}),
+    ),
+    ("ec2", "eip"): (
+        "ec2:addresses",
+        frozenset({"allocation_id", "instance_id", "association_id", "public_ip"}),
+    ),
+    ("ecs", "cluster"): ("ecs:clusters", frozenset({"status", "running_tasks_count"})),
+    ("ecs", "service"): (
+        "ecs:services",
+        frozenset(
+            {
+                "cluster_arn",
+                "launch_type",
+                "desired_count",
+                "running_count",
+                "task_definition",
+                "subnet_ids",
+                "security_group_ids",
+                "assign_public_ip",
+                "target_group_arns",
+            }
+        ),
+    ),
+    ("ecs", "task_definition"): (
+        "ecs:task_definitions",
+        frozenset({"launch_type", "network_mode", "task_role", "execution_role", "privileged"}),
+    ),
+    ("elbv2", "load_balancer"): (
+        "elbv2:load_balancers",
+        frozenset({"scheme", "type", "vpc_id", "subnet_ids", "security_group_ids", "state"}),
+    ),
+    ("elbv2", "listener"): (
+        "elbv2:listeners",
+        frozenset({"load_balancer_arn", "port", "protocol", "redirects_https"}),
+    ),
+    ("elbv2", "target_group"): (
+        "elbv2:target_groups",
+        frozenset({"vpc_id", "protocol", "port", "target_type", "healthy_targets"}),
+    ),
+    ("elb", "classic_load_balancer"): (
+        "elb:load_balancers",
+        frozenset({"scheme", "vpc_id", "subnet_ids", "security_group_ids", "instance_ids"}),
+    ),
+    ("autoscaling", "group"): (
+        "autoscaling:groups",
+        frozenset({"min_size", "max_size", "desired_capacity", "subnet_ids", "instance_ids"}),
+    ),
+    ("cloudwatch", "alarm"): (
+        "cloudwatch:alarms",
+        frozenset({"state_value", "has_action", "metric_name"}),
+    ),
+    ("iam", "instance_profile"): (
+        "iam:instance_profiles",
+        frozenset({"role_names"}),
+    ),
+    ("iam", "role"): (
+        "iam:roles",
+        frozenset({"inline_policies", "policy_arns", "public_trust"}),
+    ),
 }
 _RECORD_FIELDS: Final[frozenset[str]] = frozenset(
     {"key", "service", "resource_type", "aws_id", "region", "name", "read", "attributes"}
@@ -552,6 +613,270 @@ def build_snapshot(
     s3_recs, s3_nc = _s3_records(inventory, account_ref, region)
     resources.extend(s3_recs)
     extra_nc.extend(s3_nc)
+
+    for nat in getattr(inventory, "nat_gateways", ()):
+        resources.append(
+            _resource_record(
+                account_ref=account_ref,
+                region=region,
+                service="ec2",
+                resource_type="nat_gateway",
+                aws_id=nat.get("NatGatewayId"),
+                name=_tag_name(nat.get("Tags")),
+                attributes={
+                    "vpc_id": nat.get("VpcId"),
+                    "subnet_id": nat.get("SubnetId"),
+                    "state": nat.get("State"),
+                    "connectivity_type": nat.get("ConnectivityType"),
+                },
+                read_name="ec2:nat_gateways",
+            )
+        )
+
+    for eip in getattr(inventory, "eips", ()):
+        resources.append(
+            _resource_record(
+                account_ref=account_ref,
+                region=region,
+                service="ec2",
+                resource_type="eip",
+                aws_id=eip.get("AllocationId") or eip.get("PublicIp"),
+                name=_tag_name(eip.get("Tags")),
+                attributes={
+                    "allocation_id": eip.get("AllocationId"),
+                    "instance_id": eip.get("InstanceId"),
+                    "association_id": eip.get("AssociationId"),
+                    "public_ip": eip.get("PublicIp"),
+                },
+                read_name="ec2:addresses",
+            )
+        )
+
+    for cluster in getattr(inventory, "ecs_clusters", ()):
+        resources.append(
+            _resource_record(
+                account_ref=account_ref,
+                region=region,
+                service="ecs",
+                resource_type="cluster",
+                aws_id=cluster.get("clusterArn") or cluster.get("clusterName"),
+                name=str(cluster.get("clusterName") or ""),
+                attributes={
+                    "status": cluster.get("status"),
+                    "running_tasks_count": cluster.get("runningTasksCount"),
+                },
+                read_name="ecs:clusters",
+            )
+        )
+
+    for svc in getattr(inventory, "ecs_services", ()):
+        resources.append(
+            _resource_record(
+                account_ref=account_ref,
+                region=region,
+                service="ecs",
+                resource_type="service",
+                aws_id=svc.get("serviceArn") or svc.get("serviceName"),
+                name=str(svc.get("serviceName") or ""),
+                attributes={
+                    "cluster_arn": svc.get("clusterArn"),
+                    "launch_type": svc.get("launchType"),
+                    "desired_count": svc.get("desiredCount"),
+                    "running_count": svc.get("runningCount"),
+                    "task_definition": svc.get("taskDefinition"),
+                    "subnet_ids": _strings(svc.get("subnet_ids") or []),
+                    "security_group_ids": _strings(svc.get("security_group_ids") or []),
+                    "assign_public_ip": svc.get("assign_public_ip"),
+                    "target_group_arns": _strings(svc.get("target_group_arns") or []),
+                },
+                read_name="ecs:services",
+            )
+        )
+
+    for td in getattr(inventory, "ecs_task_definitions", ()):
+        resources.append(
+            _resource_record(
+                account_ref=account_ref,
+                region=region,
+                service="ecs",
+                resource_type="task_definition",
+                aws_id=td.get("taskDefinitionArn"),
+                name=str(td.get("family") or ""),
+                attributes={
+                    "launch_type": td.get("launch_type"),
+                    "network_mode": td.get("network_mode"),
+                    "task_role": td.get("task_role"),
+                    "execution_role": td.get("execution_role"),
+                    "privileged": td.get("privileged"),
+                },
+                read_name="ecs:task_definitions",
+            )
+        )
+
+    for lb in getattr(inventory, "load_balancers", ()):
+        resources.append(
+            _resource_record(
+                account_ref=account_ref,
+                region=region,
+                service="elbv2",
+                resource_type="load_balancer",
+                aws_id=lb.get("LoadBalancerArn") or lb.get("LoadBalancerName"),
+                name=str(lb.get("LoadBalancerName") or ""),
+                attributes={
+                    "scheme": lb.get("Scheme"),
+                    "type": lb.get("Type"),
+                    "vpc_id": lb.get("VpcId"),
+                    "subnet_ids": _strings(
+                        az.get("SubnetId") for az in (lb.get("AvailabilityZones") or [])
+                    ),
+                    "security_group_ids": _strings(lb.get("SecurityGroups") or []),
+                    "state": (lb.get("State") or {}).get("Code"),
+                },
+                read_name="elbv2:load_balancers",
+            )
+        )
+
+    for lst in getattr(inventory, "listeners", ()):
+        resources.append(
+            _resource_record(
+                account_ref=account_ref,
+                region=region,
+                service="elbv2",
+                resource_type="listener",
+                aws_id=lst.get("ListenerArn"),
+                name="",
+                attributes={
+                    "load_balancer_arn": lst.get("LoadBalancerArn"),
+                    "port": lst.get("Port"),
+                    "protocol": lst.get("Protocol"),
+                    "redirects_https": lst.get("redirects_https"),
+                },
+                read_name="elbv2:listeners",
+            )
+        )
+
+    for tg in getattr(inventory, "target_groups", ()):
+        resources.append(
+            _resource_record(
+                account_ref=account_ref,
+                region=region,
+                service="elbv2",
+                resource_type="target_group",
+                aws_id=tg.get("TargetGroupArn") or tg.get("TargetGroupName"),
+                name=str(tg.get("TargetGroupName") or ""),
+                attributes={
+                    "vpc_id": tg.get("VpcId"),
+                    "protocol": tg.get("Protocol"),
+                    "port": tg.get("Port"),
+                    "target_type": tg.get("TargetType"),
+                    "healthy_targets": tg.get("healthy_targets"),
+                },
+                read_name="elbv2:target_groups",
+            )
+        )
+
+    for clb in getattr(inventory, "classic_load_balancers", ()):
+        resources.append(
+            _resource_record(
+                account_ref=account_ref,
+                region=region,
+                service="elb",
+                resource_type="classic_load_balancer",
+                aws_id=clb.get("LoadBalancerName"),
+                name=str(clb.get("LoadBalancerName") or ""),
+                attributes={
+                    "scheme": clb.get("Scheme"),
+                    "vpc_id": clb.get("VPCId"),
+                    "subnet_ids": _strings(clb.get("Subnets") or []),
+                    "security_group_ids": _strings(clb.get("SecurityGroups") or []),
+                    "instance_ids": _strings(
+                        i.get("InstanceId") for i in (clb.get("Instances") or [])
+                    ),
+                },
+                read_name="elb:load_balancers",
+            )
+        )
+
+    for asg in getattr(inventory, "auto_scaling_groups", ()):
+        vpc_zones = str(asg.get("VPCZoneIdentifier") or "")
+        subnet_ids = _strings(z.strip() for z in vpc_zones.split(",") if z.strip())
+        resources.append(
+            _resource_record(
+                account_ref=account_ref,
+                region=region,
+                service="autoscaling",
+                resource_type="group",
+                aws_id=asg.get("AutoScalingGroupName"),
+                name=str(asg.get("AutoScalingGroupName") or ""),
+                attributes={
+                    "min_size": asg.get("MinSize"),
+                    "max_size": asg.get("MaxSize"),
+                    "desired_capacity": asg.get("DesiredCapacity"),
+                    "subnet_ids": subnet_ids,
+                    "instance_ids": _strings(
+                        i.get("InstanceId") for i in (asg.get("Instances") or [])
+                    ),
+                },
+                read_name="autoscaling:groups",
+            )
+        )
+
+    for alarm in getattr(inventory, "cloudwatch_alarms", ()):
+        has_action = bool(
+            (alarm.get("AlarmActions") or [])
+            or (alarm.get("OKActions") or [])
+            or (alarm.get("InsufficientDataActions") or [])
+        )
+        resources.append(
+            _resource_record(
+                account_ref=account_ref,
+                region=region,
+                service="cloudwatch",
+                resource_type="alarm",
+                aws_id=alarm.get("AlarmName"),
+                name=str(alarm.get("AlarmName") or ""),
+                attributes={
+                    "state_value": alarm.get("StateValue"),
+                    "has_action": has_action,
+                    "metric_name": alarm.get("MetricName"),
+                },
+                read_name="cloudwatch:alarms",
+            )
+        )
+
+    for iprof in getattr(inventory, "instance_profiles", ()):
+        resources.append(
+            _resource_record(
+                account_ref=account_ref,
+                region=region,
+                service="iam",
+                resource_type="instance_profile",
+                aws_id=iprof.get("InstanceProfileName"),
+                name=str(iprof.get("InstanceProfileName") or ""),
+                attributes={
+                    "role_names": _strings(r.get("RoleName") for r in (iprof.get("Roles") or [])),
+                },
+                read_name="iam:instance_profiles",
+            )
+        )
+
+    for role in getattr(inventory, "iam_roles", ()):
+        resources.append(
+            _resource_record(
+                account_ref=account_ref,
+                region=region,
+                service="iam",
+                resource_type="role",
+                aws_id=role.get("RoleName"),
+                name=str(role.get("RoleName") or ""),
+                attributes={
+                    "inline_policies": _strings(role.get("inline_policies") or []),
+                    "policy_arns": _strings(role.get("policy_arns") or []),
+                    "public_trust": role.get("public_trust"),
+                },
+                read_name="iam:roles",
+            )
+        )
 
     for rec in resources:
         if rec["key"] is None:

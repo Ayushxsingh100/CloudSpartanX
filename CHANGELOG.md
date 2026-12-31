@@ -4,6 +4,8 @@ All notable changes are recorded here. No `1.0` tag or release has been publishe
 
 ## Unreleased
 
+- **The whole AWS account (Phase 15, 31 December 2026):** multi-region scan sets (`cloudspartanx-scan-set-1`, up to 4 regions concurrently, global S3/IAM scanned once in home region, account-wide CloudTrail check); multi-account `connections.toml` with safe role assumption, CloudFormation template matching `READ_ONLY_IAM_ACTIONS`, and `cloudspartanx connect`; ECS/ELBv2/ELB/ASG/CloudWatch/NAT/EIP/instance-profile snapshot shapes, sanitizers, four three-valued checks, dependency map edges, and `GET /v1/projects/{id}/accounts`.
+
 - **Release preparation (Phase 14, 30 December 2026):** one check of the whole product with the real commands (`tools/release_check.py`); backup and restore of the database (`tools/backup.py`), tried with real containers; `admin check-audit`; measured speed; a new README, a list of packages and licences, and the release list. Repaired: snapshots above 1 MB were refused, now up to 8 MB are taken. The parts adapted from Ward by Vanshdeep Srivastava are named in `NOTICE` and `third_party/ward/README.md`. No version 1.0 and no tag yet.
 
 - **Preparation of an own small model (Phase 11, 29 December 2026):** 1,830 training sentences and a separate test of 306 for all 13 kinds of guard rule, pass marks written before any result, scoring with the product's own check, a training script with a notebook. No model was trained or run. Repaired: a full stop at the end of a name rule was read as a part of the name.

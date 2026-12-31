@@ -1848,6 +1848,51 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             ],
         }
 
+    @app.get("/v1/projects/{project_id}/accounts")
+    def list_project_accounts(
+        project_id: str,
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        """List each account and region with the state and age of its latest snapshot."""
+        from cloudspartanx.snapshot import snapshot_freshness
+
+        pid = _parse_uuid(project_id)
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="read")
+            cur.execute(
+                """
+                SELECT DISTINCT ON (account_hash, region)
+                       id, account_hash, account_last4, region,
+                       captured_at, is_complete, coverage
+                FROM snapshots
+                WHERE project_id = %s
+                ORDER BY account_hash, region, captured_at DESC, id DESC
+                """,
+                (pid,),
+            )
+            rows = cur.fetchall()
+        now = datetime.now(UTC)
+        items = []
+        for r in rows:
+            captured = r["captured_at"]
+            age_seconds = max(0, int((now - captured).total_seconds()))
+            items.append(
+                {
+                    "account_hash": r["account_hash"],
+                    "account_last4": r["account_last4"],
+                    "region": r["region"],
+                    "latest_snapshot_id": str(r["id"]),
+                    "captured_at": captured.isoformat(),
+                    "age_seconds": age_seconds,
+                    "is_complete": bool(r["is_complete"]),
+                    "state": snapshot_freshness(
+                        {**r, "captured_at": captured.isoformat()}, now=now
+                    ),
+                }
+            )
+        return {"items": items}
+
     @app.get("/v1/projects/{project_id}/snapshots/compare")
     def compare_snapshots(
         project_id: str,
