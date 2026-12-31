@@ -27,6 +27,7 @@ from cloudspartanx.capacity import (
 )
 from cloudspartanx.change_agent import ChangePlan, plan_change_request
 from cloudspartanx.checker import _NOW, CheckReport, check_folders
+from cloudspartanx.code_map import CodeMap, attribute, module_users, plain_address, read_code
 from cloudspartanx.expand import expand_folder
 from cloudspartanx.propose import _unified_diff, propose_fix
 from cloudspartanx.source_copy import copy_source, source_dirs
@@ -88,17 +89,26 @@ def _blocks(folder: Path) -> dict[str, _Server]:
 
 
 def read_servers(code_dir: Path) -> dict[str, dict[str, object]]:
-    """The servers in the code with their number, type and root disk. Unknown values are None."""
+    """The servers in the code with their number, type and root disk. Unknown values are None.
+
+    Servers inside local modules are named ``module.name.aws_instance.x``.
+    """
     names = {a for a in _blocks(code_dir) if a.startswith("aws_instance.")}
+    inside = {
+        a
+        for a in read_code(code_dir).resources
+        if a.startswith("module.") and ".aws_instance." in a
+    }
+    names |= inside
     facts: dict[str, dict[str, object]] = {n: {"count": 0} for n in sorted(names)}
     with tempfile.TemporaryDirectory(prefix="cloudspartanx-servers-") as tmp:
-        folder = expand_folder(code_dir, out_dir=Path(tmp) / "flat").effective_dir
-        resources = normalize_directory(folder, now=_NOW).resources
+        expanded = expand_folder(code_dir, out_dir=Path(tmp) / "flat")
+        resources = normalize_directory(expanded.effective_dir, now=_NOW).resources
     if resources is None:
         raise ValueError("the Terraform code cannot be read")
     unknown: set[str] = set()
     for res in resources:
-        name = res.address.split("[", 1)[0]
+        name = plain_address(expanded.real_address(res.address))
         if name not in facts:
             continue
         if str(res.support_status.value) == "UNKNOWN":
@@ -108,6 +118,8 @@ def read_servers(code_dir: Path) -> dict[str, dict[str, object]]:
         fact["count"] = int(fact["count"] or 0) + 1  # type: ignore[call-overload]
         fact.setdefault("instance_type", value_of(res.attributes.get("instance_type")))
         fact.setdefault("root_volume_size_gb", root_size(res.attributes))
+    # A module that could not be opened out says nothing about how many servers it makes.
+    unknown |= {name for name in inside if not facts[name]["count"]}
     for name in unknown:
         facts[name]["count"] = None
     return facts
@@ -179,19 +191,92 @@ def _new_disk(server: _Server, blocks: dict[str, _Server], size: int, folder: Pa
     )
 
 
+def _module_prefixes(address: str) -> list[str]:
+    """``module.a.module.b.aws_instance.x`` -> ``["module.a.", "module.a.module.b."]``."""
+    parts = address.split(".")[:-2]
+    return [".".join(parts[: i + 2]) + "." for i in range(0, len(parts), 2)]
+
+
+def _check_module_path(code: Path, address: str) -> None:
+    """Ask, and change nothing, unless the module of this server is used in exactly one place."""
+    found = read_code(code)
+    for prefix in _module_prefixes(address):
+        call = found.calls.get(prefix)
+        if call is None:
+            raise _Question(f"I cannot read the code of {prefix.rstrip('.')}.")
+        name = prefix.rstrip(".")
+        if any(attribute(call.place.block, a) for a in ("count", "for_each")):
+            raise _Question(f"{name} has count or for_each, so it is several modules.")
+        users = module_users(code, call.folder)
+        if users != 1:
+            many = "I cannot see how many places use" if users is None else f"{users} places use"
+            raise _Question(f"{many} the module of {name}. A change would touch all of them.")
+        for folder in (call.place.path.parent, call.folder):
+            if any(folder.glob("*override.tf")):
+                raise _Question(f"An override file beside {name} can set other values.")
+
+
+def _value_site(
+    found: CodeMap, prefixes: list[str], level: int, path: Path, attr: Attribute, what: str
+) -> tuple[Path, Any]:
+    """Follow ``var.x`` out of the module to the place where the value is really written."""
+    if isinstance(attr.expr, Literal):
+        return path, attr.expr
+    span = attr.expr.range
+    text = path.read_bytes()[span.start_byte : span.end_byte].decode("utf-8", errors="replace")
+    used = re.fullmatch(r"var\.([A-Za-z0-9_-]+)", text.strip())
+    if used is None:
+        return path, _literal(attr, what)  # raises: a calculation
+    if level == 0:
+        raise _Question(f"{what} comes from outside, from {text}. Change it there yourself.")
+    name = used.group(1)
+    call = found.calls[prefixes[level - 1]]
+    folder = call.folder
+    code = "".join(f.read_text("utf-8", errors="ignore") for f in sorted(folder.glob("*.tf")))
+    if len(re.findall(rf"\bvar\.{re.escape(name)}(?![A-Za-z0-9_-])", code)) != 1:
+        raise _Question(f"{what} comes from {text}, and other things use it too.")
+    if given := attribute(call.place.block, name):
+        return _value_site(found, prefixes, level - 1, call.place.path, given, what)
+    outcome = load_configuration(folder)
+    bodies = outcome.configuration.bodies if outcome.configuration else {}
+    for file, body in sorted(bodies.items()):
+        for item in body.items:
+            if isinstance(item, Block) and item.type == "variable":
+                default = attribute(item, "default")
+                if [label.value for label in item.labels] == [name] and default is not None:
+                    return folder / file, _literal(default, what)
+    raise _Question(f"{what} comes from {text}, which has no value in the code.")
+
+
 def write_change(plan: ChangePlan, folder: Path) -> None:
     """Write one planned change into ``folder``, which must be a copy."""
-    blocks = _blocks(folder)
-    server = blocks[plan.resource]
-    raw = server.path.read_bytes()
+    prefixes = _module_prefixes(plan.resource)
+    if prefixes:
+        found = read_code(folder)
+        place = found.resources[plan.resource]
+        server = _Server(place.path, place.block)
+        module = found.calls[prefixes[-1]].folder
+        blocks, folder = _blocks(module), module
+    else:
+        blocks = _blocks(folder)
+        server = blocks[plan.resource]
     end = server.block.range.end_byte
     new, kind = plan.new_value, plan.change_kind
     added = ""
     if server.path.is_symlink():
         raise _Question(f"{plan.resource} is in a linked file.")
+
+    def put(attr: Attribute | None, what: str, text: str) -> None:
+        path, literal = server.path, None
+        if prefixes and attr is not None:
+            path, literal = _value_site(found, prefixes, len(prefixes), server.path, attr, what)
+        literal = literal or _literal(attr, what)
+        if path.is_symlink():
+            raise _Question(f"{what} is in a linked file.")
+        path.write_bytes(_replace(path.read_bytes(), literal, text))
+
     if kind == "instance_type":
-        literal = _literal(server.attribute("instance_type"), f"The type of {plan.resource}")
-        raw = _replace(raw, literal, f'"{new}"')
+        put(server.attribute("instance_type"), f"The type of {plan.resource}", f'"{new}"')
     elif kind == "root_volume_size_gb":
         roots = [
             b
@@ -199,16 +284,16 @@ def write_change(plan: ChangePlan, folder: Path) -> None:
             if isinstance(b, Block) and b.type == "root_block_device"
         ]
         size = _attribute(roots[0], "volume_size") if len(roots) == 1 else None
-        raw = _replace(raw, _literal(size, f"The disk size of {plan.resource}"), str(new))
+        put(size, f"The disk size of {plan.resource}", str(new))
     elif kind == "new_disk_gb":
         added = _new_disk(server, blocks, int(new or 0), folder)
     elif server.attribute("for_each") is not None:
         raise _Question(f"{plan.resource} uses for_each. Add a name to its list yourself.")
     elif (count := server.attribute("count")) is not None:
-        raw = _replace(raw, _literal(count, f"The count of {plan.resource}"), str(new))
+        put(count, f"The count of {plan.resource}", str(new))
     else:
         # A new count would change the address, and other code would no longer find the server.
-        text = raw[server.block.range.start_byte : end].decode("utf-8")
+        text = server.path.read_bytes()[server.block.range.start_byte : end].decode("utf-8")
         label = server.block.labels[1].value
         head = re.match(r'resource\s+"?aws_instance"?\s+("?)' + re.escape(label) + r"\1", text)
         if head is None:
@@ -219,10 +304,23 @@ def write_change(plan: ChangePlan, folder: Path) -> None:
             for _ in range(int(new or 0) - 1)
         )
     if added:
+        raw = server.path.read_bytes()
         newline = "\r\n" if b"\r\n" in raw else "\n"
         added = added.replace("\r\n", "\n").rstrip("\n").replace("\n", newline)
-        raw = raw[:end] + (newline * 2 + added).encode() + raw[end:]
-    server.path.write_bytes(raw)
+        server.path.write_bytes(raw[:end] + (newline * 2 + added).encode() + raw[end:])
+
+
+def _confirm(plan: ChangePlan, folder: Path) -> None:
+    """Read the changed code again: the server must really have the new value now."""
+    if plan.change_kind == "new_disk_gb":
+        return
+    fact = read_servers(folder).get(plan.resource, {})
+    if plan.change_kind == "count":
+        place = read_code(folder).resources[plan.resource]
+        if attribute(place.block, "count") is None:
+            return  # the server was copied, and each copy is one server
+    if str(fact.get(plan.change_kind)) != str(plan.new_value):
+        raise _Question(f"I could not confirm that the change reaches {plan.resource}.")
 
 
 def _too_much(plan: ChangePlan) -> str:
@@ -309,6 +407,10 @@ def run_change(
         plan, reader = read_change_with_ai(request, servers, provider, model_name=model_name)
     else:
         plan, reader = plan_change_request(request, servers), "program"
+    unread = sorted(p.rstrip(".") for p in read_code(code).unreadable if p)
+    if not servers and unread:
+        said = f"I cannot read the code of {', '.join(unread)}, so I do not know its servers."
+        return ChangeResult("QUESTION", said, plan, reader)
     if plan.status != "plan":
         outcome = "QUESTION" if plan.status == "question" else "REFUSED"
         return ChangeResult(outcome, plan.message, plan, reader)
@@ -330,7 +432,11 @@ def run_change(
         copy_source(root, old, subdir, dirs)
         copy_source(root, new, subdir, dirs)
         try:
+            if plan.resource.startswith("module."):
+                _check_module_path(code, plan.resource)
             write_change(plan, new / subdir)
+            if plan.resource.startswith("module."):
+                _confirm(plan, new / subdir)
         except _Question as exc:
             return ChangeResult("QUESTION", str(exc), plan, reader)
         report = check_folders(old / subdir, new / subdir)
