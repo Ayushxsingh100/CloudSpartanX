@@ -16,10 +16,15 @@ def _folder(path, files):
     return path
 
 
-def _check(csx, tmp_path, old, new):
+def _pair(tmp_path, old, new):
+    """The arguments of ``check`` for two small folders."""
     one = _folder(tmp_path / "old", old)
     two = _folder(tmp_path / "new", new)
-    code, out = csx("check", "--old", one, "--new", two)
+    return "check", "--old", one, "--new", two
+
+
+def _answer(result):
+    code, out = result
     return code, out, out.splitlines()[0]
 
 
@@ -56,9 +61,9 @@ def _module_sg(cidr):
 
 
 def test_16_01_a_reference_to_a_whole_set_of_rules_is_checked(csx, tmp_path):
-    safe = _check(csx, tmp_path / "a", _module_sg('"10.0.0.0/8"'), _module_sg('"10.0.0.0/8"'))
+    safe = _answer(csx(*_pair(tmp_path / "a", _module_sg('"10.0.0.0/8"'), _module_sg('"10.0.0.0/8"'))))
     assert (safe[0], safe[2]) == (0, "Result: PASS")
-    bad = _check(csx, tmp_path / "b", _module_sg('"10.0.0.0/8"'), _module_sg('"0.0.0.0/0"'))
+    bad = _answer(csx(*_pair(tmp_path / "b", _module_sg('"10.0.0.0/8"'), _module_sg('"0.0.0.0/0"'))))
     assert (bad[0], bad[2]) == (1, "Result: BLOCK")
     assert 'this["ssh"]' in bad[1] and "22" in bad[1]
 
@@ -76,10 +81,10 @@ def _exclusive(cidr):
     }
 
 
-def test_16_02_an_unchanged_exclusive_rule_list_no_longer_stops_the_check(csx, tmp_path):
-    safe = _check(csx, tmp_path / "a", _exclusive('"10.0.0.0/8"'), _exclusive('"10.0.0.0/8"'))
+def test_16_02_an_unchanged_exclusive_rule_list_no_longer_stops_the_answer(csx(*_pair(tmp_path))):
+    safe = _answer(csx(*_pair(tmp_path / "a", _exclusive('"10.0.0.0/8"'), _exclusive('"10.0.0.0/8"'))))
     assert (safe[0], safe[2]) == (0, "Result: PASS")
-    bad = _check(csx, tmp_path / "b", _exclusive('"10.0.0.0/8"'), _exclusive('"0.0.0.0/0"'))
+    bad = _answer(csx(*_pair(tmp_path / "b", _exclusive('"10.0.0.0/8"'), _exclusive('"0.0.0.0/0"'))))
     assert (bad[0], bad[2]) == (1, "Result: BLOCK")
     assert "0.0.0.0/0" in bad[1]
     # A change of the list itself is not judged by any rule, so it is not a Pass.
@@ -88,7 +93,7 @@ def test_16_02_an_unchanged_exclusive_rule_list_no_longer_stops_the_check(csx, t
         "egress_rule_ids   = [for r in aws_vpc_security_group_egress_rule.this : r.id]",
         "egress_rule_ids   = []",
     )
-    other = _check(csx, tmp_path / "c", _exclusive('"10.0.0.0/8"'), changed)
+    other = _answer(csx(*_pair(tmp_path / "c", _exclusive('"10.0.0.0/8"'), changed)))
     assert (other[0], other[2]) == (2, "Result: NOT_CHECKED")
 
 
@@ -109,9 +114,9 @@ def _default_group(cidr, extra=""):
 
 def test_16_03_the_default_security_group_is_judged_like_a_security_group(csx, tmp_path):
     inside = _default_group('"10.0.0.0/8"')
-    safe = _check(csx, tmp_path / "a", inside, inside)
+    safe = _answer(csx(*_pair(tmp_path / "a", inside, inside)))
     assert (safe[0], safe[2]) == (0, "Result: PASS")
-    bad = _check(csx, tmp_path / "b", inside, _default_group('"0.0.0.0/0"'))
+    bad = _answer(csx(*_pair(tmp_path / "b", inside, _default_group('"0.0.0.0/0"'))))
     assert (bad[0], bad[2]) == (1, "Result: BLOCK")
     assert "aws_default_security_group.d" in bad[1] and "csxdefault" not in bad[1]
 
@@ -120,16 +125,13 @@ def test_16_04_a_value_that_is_really_unknown_stays_not_checked(csx, tmp_path):
     unknown = 'variable "where" {\n  type = string\n}\n'
     module = _module_sg("var.where")
     module["main.tf"] = unknown + module["main.tf"]
-    one = _check(csx, tmp_path / "a", _module_sg('"10.0.0.0/8"'), module)
+    one = _answer(csx(*_pair(tmp_path / "a", _module_sg('"10.0.0.0/8"'), module)))
     listed = _exclusive("var.where")
     listed["main.tf"] = unknown + listed["main.tf"]
-    two = _check(csx, tmp_path / "b", _exclusive('"10.0.0.0/8"'), listed)
-    three = _check(
-        csx,
-        tmp_path / "c",
+    two = _answer(csx(*_pair(tmp_path / "b", _exclusive('"10.0.0.0/8"'), listed)))
+    three = _answer(csx(*_pair(tmp_path / "c",
         _default_group('"10.0.0.0/8"'),
-        _default_group("var.where", unknown),
-    )
+        _default_group("var.where", unknown))))
     assert [r[0] for r in (one, two, three)] == [2, 2, 2]
     assert {r[2] for r in (one, two, three)} == {"Result: NOT_CHECKED"}
     # The number of inbound rules is unknown: they must not quietly become no rules.
@@ -137,7 +139,7 @@ def test_16_04_a_value_that_is_really_unknown_stays_not_checked(csx, tmp_path):
     many["main.tf"] = 'variable "m" {\n  type = map(string)\n}\n' + many["main.tf"].replace(
         '{ ssh = "10.0.0.0/8" }', "var.m"
     )
-    four = _check(csx, tmp_path / "d", _exclusive('"10.0.0.0/8"'), many)
+    four = _answer(csx(*_pair(tmp_path / "d", _exclusive('"10.0.0.0/8"'), many)))
     assert (four[0], four[2]) == (2, "Result: NOT_CHECKED")
 
 
@@ -170,46 +172,50 @@ def _call(name="web", count="2", disk="20"):
     )
 
 
-def _change(csx, tmp_path, label, main, request, server=SERVER):
-    files = {"main.tf": main, "modules/web/main.tf": server}
-    folder = _folder(tmp_path / label / "code", files)
-    output = tmp_path / label / "out"
-    code, out = csx("change", "--code", folder, "--request", request, "--output", output)
-    kept = all((folder / n).read_text(encoding="utf-8") == t for n, t in files.items())
-    patch = output / "patch.diff"
-    return code, out, patch.read_text(encoding="utf-8") if patch.is_file() else "", kept
+def _code(tmp_path, main):
+    """A root file and one module of the repository."""
+    return _folder(tmp_path / "code", {"main.tf": main, "modules/web/main.tf": SERVER})
+
+
+def _after(tmp_path, main):
+    """The patch that was written, and whether the code folder is as before."""
+    code = tmp_path / "code"
+    kept = (code / "main.tf").read_text(encoding="utf-8") == main
+    kept = kept and (code / "modules/web/main.tf").read_text(encoding="utf-8") == SERVER
+    patch = tmp_path / "out" / "patch.diff"
+    return patch.read_text(encoding="utf-8") if patch.is_file() else "", kept
 
 
 def test_16_05_change_works_for_a_server_inside_a_module(csx, tmp_path):
-    number = _change(csx, tmp_path, "a", _call(), "set count to 3")
-    assert number[0] == 0 and "change count of module.web.aws_instance.app from 2 to 3" in number[1]
-    assert "+++ b/main.tf" in number[2] and "+  n      = 3" in number[2] and number[3]
-    size = _change(csx, tmp_path, "b", _call(), "change the type to t3.small")
-    assert size[0] == 0 and "+++ b/modules/web/main.tf" in size[2]
-    assert '+  default = "t3.small"' in size[2]
-    disk = _change(csx, tmp_path, "c", _call(), "set the disk to 50 GB")
-    assert disk[0] == 0 and "-  disk   = 20" in disk[2] and "+  disk   = 50" in disk[2]
+    a, b, c = tmp_path / "a", tmp_path / "b", tmp_path / "c"
+    words = ("--code", _code(a, _call()), "--request", "set count to 3", "--output", a / "out")
+    code, out = csx("change", *words)
+    patch, kept = _after(a, _call())
+    assert code == 0 and "change count of module.web.aws_instance.app from 2 to 3" in out
+    assert "+++ b/main.tf" in patch and "+  n      = 3" in patch and kept
+    words = ("--request", "change the type to t3.small", "--output", b / "out")
+    code, out = csx("change", "--code", _code(b, _call()), *words)
+    patch, kept = _after(b, _call())
+    assert code == 0 and "+++ b/modules/web/main.tf" in patch
+    assert '+  default = "t3.small"' in patch and kept
+    words = ("--request", "set the disk to 50 GB", "--output", c / "out")
+    code, out = csx("change", "--code", _code(c, _call()), *words)
+    patch, kept = _after(c, _call())
+    assert code == 0 and "-  disk   = 20" in patch and "+  disk   = 50" in patch and kept
 
 
 def test_16_06_a_shared_module_or_an_outside_value_is_asked_about(csx, tmp_path):
-    two = _change(
-        csx,
-        tmp_path,
-        "a",
-        _call() + _call("other"),
-        "set module.web.aws_instance.app count to 3",
-    )
-    assert two[0] == 2 and two[1].startswith("Question: 2 places use the module of module.web")
-    assert two[2] == "" and two[3]
-    outside = _change(
-        csx,
-        tmp_path,
-        "b",
-        'variable "d" {\n  default = 20\n}\n' + _call(disk="var.d"),
-        "set the disk to 50 GB",
-    )
-    assert outside[0] == 2 and "comes from outside, from var.d" in outside[1]
-    assert outside[2] == "" and outside[3]
+    a, b = tmp_path / "a", tmp_path / "b"
+    twice = _call() + _call("other")
+    words = ("--request", "set module.web.aws_instance.app count to 3", "--output", a / "out")
+    code, out = csx("change", "--code", _code(a, twice), *words)
+    assert code == 2 and out.startswith("Question: 2 places use the module of module.web")
+    assert _after(a, twice) == ("", True)
+    outside = 'variable "d" {\n  default = 20\n}\n' + _call(disk="var.d")
+    words = ("--request", "set the disk to 50 GB", "--output", b / "out")
+    code, out = csx("change", "--code", _code(b, outside), *words)
+    assert code == 2 and "comes from outside, from var.d" in out
+    assert _after(b, outside) == ("", True)
 
 
 LAYOUT = {
