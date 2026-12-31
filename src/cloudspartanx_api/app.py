@@ -2444,6 +2444,9 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
     add_ai_routes(app, get_principal, _require_db)
     add_team_routes(app, get_principal, _require_db)
     add_connection_routes(app, get_principal, _require_db)
+    from cloudspartanx_api.web_routes import add_web_routes
+
+    add_web_routes(app, get_principal, _require_db)
 
     # --- /v1/projects/{id}/graph & /impact (Phase 8D) ---
     @app.get("/v1/projects/{project_id}/graph")

@@ -54,6 +54,18 @@ may pass is in `src/cloudspartanx/pass_table.py`, and a test changes each known 
 - What comes from outside can only mark a known fix as merged, wish for a scan, or add findings
   that are shown apart and count for nothing.
 
+## The website
+
+- The website only shows API answers as text. It checks their form and never runs them as HTML.
+- Every new table has row level security. News, notes and search follow the same membership rules as
+  the other routes, and a token of one project sees only that project.
+- For the page of a fix the worker keeps the changed attributes. A value is kept only for an
+  attribute that a rule judges, names with words like `password` or `secret` never, and the whole
+  check result is redacted before it is saved.
+- The worker may now also read snapshots, findings and fixes, to make planned reports.
+- Notes are redacted before they are saved. A removed note is hidden; its versions stay in the
+  database.
+
 ## Packages
 
 Checked on 30 December 2026: `pip-audit` for `requirements-api.lock` and `npm audit` for `web/` found no known problem. All versions of the API image are fixed with hashes. See [PACKAGES.md](PACKAGES.md).

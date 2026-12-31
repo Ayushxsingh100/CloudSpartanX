@@ -17,7 +17,15 @@ import {
 // --- Shapes ---
 
 export const SEVERITIES = ["Critical", "High", "Medium", "Low"] as const;
-export const FINDING_STATES = ["open", "reopened", "suppressed", "fixed", "closed"] as const;
+export const FINDING_STATES = [
+  "open",
+  "reopened",
+  "acknowledged",
+  "in_repair",
+  "suppressed",
+  "fixed",
+  "closed",
+] as const;
 export const FIX_STATES = ["waiting", "approved", "rejected", "expired", "replaced"] as const;
 /** The roles that a person can be given. `automation` is only for tokens of programs. */
 export const ROLES = ["owner", "approver", "engineer", "analyst", "auditor", "viewer"] as const;
@@ -117,6 +125,15 @@ export const readReading = shape({
   status: oneOf("rule", "question", "refused"),
   message: text,
   rule: maybe(shape({ plain: text, examples: readExamples })),
+  // What the rule finds in the newest scan, before it is saved. null: there is no scan.
+  now: ((v, at) =>
+    v === undefined || v === null
+      ? null
+      : shape({ status: text, breaches: count, not_checked: count })(v, at)) as Read<{
+    status: string;
+    breaches: number;
+    not_checked: number;
+  } | null>,
 });
 export const readNotes = shape({
   notes: list(shape({ kind: text, rules: list(text), shared: count })),
@@ -227,6 +244,8 @@ export function severityTone(severity: string): Tone {
 export function findingLabel(state: string): Label {
   if (state === "open") return { word: "Open", tone: "warn" };
   if (state === "reopened") return { word: "Open again", tone: "warn" };
+  if (state === "acknowledged") return { word: "Seen, still open", tone: "warn" };
+  if (state === "in_repair") return { word: "Being repaired", tone: "warn" };
   if (state === "fixed") return { word: "Fixed", tone: "pass" };
   if (state === "suppressed") return { word: "Accepted for now", tone: "unknown" };
   if (state === "closed") return { word: "Rule switched off", tone: "unknown" };
@@ -270,7 +289,8 @@ export function fixLabel(fix: Pick<Fix, "state" | "trusted" | "merged_at">): Lab
 }
 
 export function isOpen(finding: Pick<Finding, "state">): boolean {
-  return finding.state === "open" || finding.state === "reopened";
+  // Seen or being repaired is still a problem until a scan no longer finds it.
+  return ["open", "reopened", "acknowledged", "in_repair"].includes(finding.state);
 }
 
 export function scoreText(finding: Pick<Finding, "risk_score" | "risk_at_least">): string {

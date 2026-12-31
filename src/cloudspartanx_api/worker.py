@@ -24,6 +24,7 @@ from cloudspartanx_api.config import (
     JOB_TIMEOUT_SECONDS,
 )
 from cloudspartanx_api.db import append_audit_event, connect
+from cloudspartanx_api.reports import make_due_reports
 from cloudspartanx_api.schemas import redact_and_scrub
 
 HEARTBEAT_FILE: Final = Path(tempfile.gettempdir()) / "csx-worker-alive"
@@ -32,6 +33,7 @@ _STRIPPED_ENV_KEYS = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "PYTHONIOENCODING")
 _CHECK_RUNNER_CODE = """
 import json, sys
 from pathlib import Path
+from cloudspartanx.change_view import exact_changes
 from cloudspartanx.checker import change_kinds, check_folders
 
 old_dir = Path(sys.argv[1])
@@ -44,6 +46,7 @@ out = {
     "existing_problems": list(report.existing_problems),
     "cost": report.cost,
     "change_kinds": change_kinds(old_dir, new_dir),
+    "changes": exact_changes(old_dir, new_dir),
     "rules": [
         {
             "rule": r.invariant_id,
@@ -368,6 +371,7 @@ def main() -> int:
                 time.monotonic() - last_cleanup >= JOB_CLEANUP_INTERVAL_SECONDS
             ):
                 cleanup_expired_inputs(db_url)
+                make_due_reports(db_url)
                 last_cleanup = time.monotonic()
             worked = run_once(db_url)
             HEARTBEAT_FILE.touch()

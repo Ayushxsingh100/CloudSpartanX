@@ -389,6 +389,66 @@ select:focus-visible,
   flex-wrap: wrap;
 }
 
+.menu {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.menu-area {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.menu-name {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.menu a {
+  padding: 0.25rem 0.55rem;
+  border-radius: 8px;
+  color: var(--text);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.menu a:hover {
+  background: var(--surface-alt);
+}
+
+.menu a[aria-current="page"] {
+  background: var(--primary);
+  color: var(--primary-text);
+}
+
+dialog.search {
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: 80vh;
+  overflow-y: auto;
+  color: var(--text);
+}
+
+dialog.search::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+
+pre.code-block {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.timeline {
+  border-left: 3px solid var(--border);
+  padding-left: 1rem;
+}
+
 .tabs {
   display: flex;
   flex-wrap: wrap;

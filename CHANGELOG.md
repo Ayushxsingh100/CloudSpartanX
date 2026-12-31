@@ -4,6 +4,8 @@ All notable changes are recorded here. No `1.0` tag or release has been publishe
 
 ## Unreleased
 
+- **Day run, Phase 25:** the whole website: all menu areas, pages for one resource, finding and fix, proof on one line of time, money, guardian and architect, chat, connections, jobs, search with `/`, message centre, monthly and planned reports, own dashboard, notes. Keyboard use, axe check, phone width. Migration `0010`. Repaired: the website could not read findings that were being repaired.
+
 - **Day run, Phase 24:** connections of a project to Slack, Jira, GitHub Issues, a webhook and a SIEM, events of GitHub, findings of other tools (`findings import`, SARIF and Security Hub), `export-data` (CSV and Parquet, extra package `export`), `watch --project`. Secrets stay in the sender's environment. Migration `0009`. The old webhook settings still work.
 
 - **Day run, Phase 22:** organisations, teams, environments, seven roles, invitations, rules for approvals per environment (1 to 3, roles, frozen times), asking for changes and passing on, automatic approval and an emergency path (both off at first), tokens for programs, sign-in with any OpenID Connect provider, sign out everywhere. Migration `0008`. The old roles keep their rights. A Keycloak sign-in runs on GitHub.

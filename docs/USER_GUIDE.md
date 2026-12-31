@@ -471,6 +471,35 @@ an environment variable, and the person who runs the server sets it for the send
 `watch --project <ID>` asks the API while it waits. After a push to the main branch of the
 connected repository it scans at once. It needs `CSX_API_URL` and `CSX_API_TOKEN`.
 
+## The website
+
+The website shows everything of one project: overview, accounts, resources, map, findings, guard
+rules, guardian, fixes, architect, money, chat, history, reports, jobs, connections and settings.
+It only shows what the API gives to you, and it changes nothing in AWS.
+
+Look at it with example data, without an API (Node.js 22 or newer):
+
+```powershell
+cd web
+npm ci
+npm run dev
+# open http://localhost:3000/dashboard
+```
+
+With your own data, start the API and follow "Website with your own data" in `docs/API.md`.
+
+- Press `/` to search resources, findings, rules, fixes and pages.
+- "Messages" shows news of your projects. Read and unread is kept for each person.
+- "Dashboard", "Choose tiles": choose, order and remove tiles, saved for you in this project.
+- "Reports": read, print or save a month as CSV. A plan (weekly or monthly, with a time zone) is
+  made by the worker once for each period, also after a break.
+- Notes on a finding, resource or fix are seen by the whole project. Only the writer changes them,
+  and earlier versions stay.
+- "Fixes", one fix: the exact change, the check, what else is touched, all decisions and the proof.
+  A value is shown only for an attribute that a rule judges.
+- A guard rule written in words shows, before you save it, what it would find in your newest scan.
+  If the scan did not read all that the rule needs, it says "not checked".
+
 ## Use it from an AI tool (MCP)
 
 ```powershell

@@ -149,11 +149,11 @@ function Table({
                   <td>
                     <Link
                       className="break"
-                      href={c.to("/resources", {
-                        scan: scan.id,
-                        resource: r.id,
-                        ...(service ? { service } : {}),
-                      })}
+                      href={
+                        r.resource_key === null
+                          ? c.to("/resources", { scan: scan.id, resource: r.id })
+                          : c.to("/resource", { key: r.resource_key })
+                      }
                     >
                       {r.name || r.aws_id}
                     </Link>

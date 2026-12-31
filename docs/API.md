@@ -236,6 +236,25 @@ The API answers a website only if its address is in `CSX_CORS_ORIGINS`. Empty me
 
 Without `NEXT_PUBLIC_API_URL` the pages show `web/data/example-api.json`. These are real answers of the API, saved with `python tools/example_project.py --record web/data/example-api.json`. Save them again after a change of the API.
 
+## Routes for the website
+
+All take a token. A project of somebody else answers `404`.
+
+| Route (under `/v1/projects/{id}`) | Who | What |
+|---|---|---|
+| `GET /money`, `GET /money/why?from&to&against&until`, `GET /money/whatif?hours` | every role | The same numbers as the command `money`; an unknown price is `null` |
+| `PUT /money/settings` | owner | `{"budget_usd", "timezone"}` |
+| `GET /guardian`, `POST /architect` | every role | Checks, habits, three points; a setup with cost and Terraform text |
+| `GET /resource?key`, `GET /findings/{fid}/page`, `GET /fixes/{xid}/page` | every role | One thing with its history. The audit chain is checked for roles that may read it |
+| `GET /search?q` | every role | Resources, findings, rules, fixes |
+| `GET/PUT /dashboard` | every role, not a read-only token to save | Your tiles |
+| `GET/POST /notes`, `PATCH/DELETE /notes/{nid}` | every role; only the writer changes | Notes with history |
+| `GET /reports/month`, `GET /reports` | every role | A month; the planned reports |
+| `POST /report-plans`, `DELETE /report-plans/{pid}` | roles that may upload | `{"every": "weekly" or "monthly", "timezone"}` |
+
+`GET /v1/messages` and `POST /v1/messages/read` `{"ids", "read"}` give the news of your projects.
+A token of one project sees only that project.
+
 ## Messages to a webhook
 
 Off by default. Set `CSX_WEBHOOK_URL` in `.env` and start it with `docker compose -p csx-phase6 --profile webhook up -d`. An `.env` file from before this version also needs `CSX_DB_SENDER_PASSWORD` and `CSX_WEBHOOK_SECRET`, each a long random text.

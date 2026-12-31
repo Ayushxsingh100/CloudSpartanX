@@ -404,3 +404,41 @@ class ChatRequest(StrictModel):
     question: str = Field(min_length=1, max_length=500)
     talk_id: str | None = Field(default=None, max_length=40)
     timezone: str = Field(default="UTC", max_length=64)
+
+
+class ArchitectRequest(StrictModel):
+    request: str | None = Field(default=None, max_length=500)
+    kind: str | None = Field(default=None, max_length=20)
+    needs_db: bool | None = None
+    ha: bool | None = None
+    budget_usd: str | None = Field(default=None, pattern=r"^\d{1,9}(\.\d{1,2})?$")
+    region: str | None = Field(default=None, pattern=r"^[a-z]{2}-[a-z]+-\d$")
+    users: int | None = Field(default=None, ge=0, le=1_000_000_000)
+
+
+class MoneySettingsRequest(StrictModel):
+    budget_usd: str | None = Field(default=None, pattern=r"^\d{1,9}(\.\d{1,2})?$")
+    timezone: str = Field(default="UTC", min_length=1, max_length=64)
+
+
+class ReadMessagesRequest(StrictModel):
+    ids: list[str] = Field(min_length=1, max_length=600)
+    read: bool = True
+
+
+class TilesRequest(StrictModel):
+    tiles: list[str] = Field(max_length=20)
+
+
+class NoteTextRequest(StrictModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class NoteRequest(NoteTextRequest):
+    kind: Literal["finding", "resource", "fix"]
+    subject: str = Field(min_length=1, max_length=600)
+
+
+class ReportPlanRequest(StrictModel):
+    every: Literal["weekly", "monthly"]
+    timezone: str = Field(default="UTC", min_length=1, max_length=64)

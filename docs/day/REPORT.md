@@ -128,3 +128,30 @@ To say honestly:
 - New packages: `pyarrow==27.0.0` in the extra `export`, not in the API image. The job `api`
   installs it. Older tests changed: none. `tests/api/test_day_22.py` got one row for each new route.
 
+
+## Phase 25: the website
+
+Works: the 18 points, each with a browser test in `tests/api/test_day_25.py` against a real API with
+PostgreSQL (or the recorded example). Migration `0010`.
+
+```
+GET /v1/messages (a person in no project)            -> {"items": [], "unread": 0}
+PATCH /v1/projects/{id}/notes/{nid} (not the writer) -> 403
+POST /v1/projects/{id}/guard/read, newest scan did not read all
+  -> "now": {"status": "not_checked", "breaches": 0, "snapshot_state": "partial", ...}
+```
+
+To say honestly:
+
+- The code was written before its tests, and the points are in one commit.
+- New package: `axe-core` 4.14.1, only for the accessibility test of `web/`.
+- Older tests changed: `web/lib/platform.test.ts` got one shape for each new page of the example
+  data, `tests/api/test_day_22.py` one row for each new route. Nothing was removed or weakened.
+- Repaired on the way: the website did not know the states `acknowledged` and `in_repair` of a
+  finding; the pages of a fix and of a finding did not read again after an action.
+- The website's build now copies some files (`web/scripts/flat-segments.mjs`), because Next on
+  Windows names them differently from what the browser asks for.
+- The API allows 120 requests a minute for one token. A person who clicks through many pages very
+  fast gets the "too many requests" message. The test that opens all pages resets the counter.
+- The browser tests use a test server of the frozen fixture. Once in a while it refused one file of
+  the website, and the test that was running failed for that.
