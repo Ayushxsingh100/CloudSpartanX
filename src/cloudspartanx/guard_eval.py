@@ -5,8 +5,9 @@ from __future__ import annotations
 import fnmatch
 import ipaddress
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from cloudspartanx.guard_policy import ID_FIELDS, partition_missing_fields, validate_policy
 from cloudspartanx.rules import _is_wide_public_cidr
@@ -120,6 +121,31 @@ def _match_ingress(flt: dict[str, Any], res: dict[str, Any]) -> bool | None:
     return _any(answers)
 
 
+def _passed(written: str, now: datetime) -> bool | None:
+    """Is the date of an expiry tag over? None when it cannot be read."""
+    text = written.strip()
+    try:
+        if len(text) == 10:
+            return date.fromisoformat(text) < now.astimezone(UTC).date()
+        moment = _parse_iso(text)
+    except ValueError:
+        return None
+    return None if moment is None else moment < now.astimezone(UTC)
+
+
+def _why(flt: dict[str, Any], res: dict[str, Any]) -> str:
+    """Why this resource cannot be judged, when it can be said."""
+    for sub in [s for key in ("and", "or", "not") for s in flt.get(key, [])]:
+        if said := _why(sub, res):
+            return said
+    ftype = flt.get("type")
+    if ftype in ("missing-tag", "expired-tag", "not-production") and res.get("Tags") is None:
+        return "tags were not read"
+    if ftype == "expired-tag" and flt["tag"] in res["Tags"]:
+        return "the date in the tag cannot be read"
+    return ""
+
+
 def _match_filter(flt: dict[str, Any], res: dict[str, Any], *, now: datetime) -> bool | None:
     if "and" in flt:
         return _all([_match_filter(sub, res, now=now) for sub in flt["and"]])
@@ -140,6 +166,35 @@ def _match_filter(flt: dict[str, Any], res: dict[str, Any], *, now: datetime) ->
 
     if ftype == "ingress":
         return _match_ingress(flt, res)
+
+    if ftype in ("runs-at-night", "runs-on-weekend"):
+        state = res.get("State")
+        if state is None:
+            return None
+        local = now.astimezone(ZoneInfo(str(flt["timezone"])))
+        if ftype == "runs-on-weekend":
+            return state == "running" and local.weekday() >= 5
+        start, end = flt["start"], flt["end"]
+        night = (
+            local.hour >= start or local.hour < end if start > end else start <= local.hour < end
+        )
+        return state == "running" and night
+
+    if ftype == "outside-regions":
+        region = res.get("Region")
+        return None if region is None else region not in flt["regions"]
+
+    if ftype in ("missing-tag", "expired-tag", "not-production"):
+        tags = res.get("Tags")
+        if tags is None:
+            return None
+        if ftype == "missing-tag":
+            return flt["tag"] not in tags
+        if ftype == "not-production":
+            return str(tags.get("Environment", "")).strip().lower() not in ("production", "prod")
+        if flt["tag"] not in tags:
+            return False  # no date is not a passed date. It is said apart.
+        return _passed(str(tags[flt["tag"]]), now)
 
     if "key" in flt:
         return _compare(res.get(str(flt["key"])), str(flt.get("op", "equal")), flt.get("value"))
@@ -167,11 +222,22 @@ def evaluate_guard_policy(
         resources = [r for r in resources if r.get(id_field) is None or r[id_field] in only]
     checkable, missing = partition_missing_fields(resources, required_fields)
 
+    for item in missing:
+        if "Tags" in item["missing_fields"]:
+            item["reason"] = "tags were not read"
+    notes: list[dict[str, Any]] = []
+    expiry = [f["tag"] for f in policy["filters"] if f.get("type") == "expired-tag"]
     breaches: list[dict[str, Any]] = []
     for res in checkable:
         answer = _all([_match_filter(flt, res, now=now) for flt in policy["filters"]])
+        notes += [
+            {"resource": res, "reason": f"no {tag} tag"} for tag in expiry if tag not in res["Tags"]
+        ]
         if answer is None:
-            missing.append({"resource": res, "missing_fields": [], "reason": "cannot be judged"})
+            reason = next(filter(None, (_why(f, res) for f in policy["filters"])), "")
+            missing.append(
+                {"resource": res, "missing_fields": [], "reason": reason or "cannot be judged"}
+            )
         elif answer:
             breaches.append(res)
 
@@ -189,6 +255,7 @@ def evaluate_guard_policy(
         "required_fields": required_fields,
         "breaches": breaches,
         "not_checked": missing,
+        "notes": notes,
     }
 
 
@@ -248,6 +315,18 @@ def _filter_words(flt: dict[str, Any]) -> str:
         places = ["the whole internet" if s in ("0.0.0.0/0", "::/0") else s for s in sources]
         kind = " (IPv6)" if sources == ["::/0"] else ""
         return f"port {ports} is open to {' or '.join(places) or 'anybody'}{kind}"
+    if flt.get("type") == "runs-at-night":
+        return f"it runs at night, from {flt['start']}:00 to {flt['end']}:00 in {flt['timezone']}"
+    if flt.get("type") == "runs-on-weekend":
+        return f"it runs on a Saturday or Sunday in {flt['timezone']}"
+    if flt.get("type") == "missing-tag":
+        return f"it has no {flt['tag']} tag"
+    if flt.get("type") == "expired-tag":
+        return f"the date in its {flt['tag']} tag has passed"
+    if flt.get("type") == "outside-regions":
+        return f"it is outside {', '.join(flt['regions'])}"
+    if flt.get("type") == "not-production":
+        return "its Environment tag does not say production"
     if "key" in flt:
         op = str(flt.get("op", "equal"))
         if op in ("absent", "present"):

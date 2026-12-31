@@ -105,6 +105,7 @@ class ProjectFacts:
     snapshot: dict[str, Any] | None = None
     rules: list[dict[str, Any]] | None = None
     code_dir: Path | None = None
+    scan_set: Any = None  # a set_views.ScanSet, instead of one snapshot
     now: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
@@ -146,7 +147,16 @@ def _count_findings(facts: ProjectFacts, question: str) -> AssistantAnswer:
     if facts.findings is None:
         return _missing("a list of findings", "--findings or --snapshot")
     named = [{**f, "id": finding_id(f)} for f in facts.findings]
-    return answer_question(question, findings=named)
+    answer = answer_question(question, findings=named)
+    gaps = facts.scan_set.gaps if facts.scan_set else []
+    if not gaps or answer.status != "ok":
+        return answer
+    text = (
+        f"at least {answer.text}"
+        if answer.sources
+        else "None in the parts that were read, but parts are missing."
+    )
+    return AssistantAnswer("ok", f"{text}\nNot read: {'; '.join(gaps)}", answer.sources)
 
 
 def _explain_finding(facts: ProjectFacts, name: str) -> AssistantAnswer:
@@ -181,6 +191,14 @@ def _explain_finding(facts: ProjectFacts, name: str) -> AssistantAnswer:
 def _show_impact(facts: ProjectFacts, name: str) -> AssistantAnswer:
     from cloudspartanx.dep_graph import build_graph, compute_impact
 
+    if facts.scan_set is not None:
+        from cloudspartanx.set_views import impact_in_set
+
+        try:
+            impact = impact_in_set(facts.scan_set, name, now=facts.now)
+        except ValueError as exc:
+            return _refuse(f"I cannot answer: {exc}.")
+        return _say_impact(impact)
     if facts.snapshot is None:
         return _missing("a snapshot", "--snapshot")
     hits = [
@@ -198,6 +216,11 @@ def _show_impact(facts: ProjectFacts, name: str) -> AssistantAnswer:
     impact = compute_impact(
         build_graph(facts.snapshot), key, snapshot=facts.snapshot, now=facts.now
     )
+    return _say_impact(impact)
+
+
+def _say_impact(impact: dict[str, Any]) -> AssistantAnswer:
+    key = str(impact["resource_key"])
     touched = [*impact["direct"], *impact["indirect"]]
     lines = [
         f"Impact: {impact['impact_level']}. {len(impact['direct'])} resource(s) depend on it "
@@ -215,6 +238,15 @@ def _show_impact(facts: ProjectFacts, name: str) -> AssistantAnswer:
 def _scan_state(facts: ProjectFacts, _name: str) -> AssistantAnswer:
     from cloudspartanx.snapshot import snapshot_freshness
 
+    if facts.scan_set is not None:
+        lines = []
+        for snap in facts.scan_set.snapshots:
+            where = f"account ...{snap.get('account_last4')}, {snap.get('region')}"
+            state = snapshot_freshness(snap, now=facts.now)
+            lines.append(f"{where}: {_clip(snap.get('captured_at'))} is {state}.")
+        lines += [f"Not read: {gap}" for gap in facts.scan_set.gaps]
+        source = f"scan set:{_clip(facts.scan_set.index.get('captured_at'))}"
+        return validate_grounded_answer("\n".join(lines), [source], {source})
     if facts.snapshot is None:
         return _missing("a snapshot", "--snapshot")
     state = snapshot_freshness(facts.snapshot, now=facts.now)
@@ -229,6 +261,17 @@ def _scan_state(facts: ProjectFacts, _name: str) -> AssistantAnswer:
 def _rule_status(facts: ProjectFacts, _name: str) -> AssistantAnswer:
     from cloudspartanx.guard_rules import run_rule
 
+    if facts.scan_set is not None and facts.rules:
+        from cloudspartanx.set_views import check_rule
+
+        answers, sources = [], []
+        for rule in facts.rules:
+            result = check_rule(rule["policy"], facts.scan_set, now=facts.now)
+            sources.append(f"rule:{rule['policy_hash'][:16]}")
+            found = len(result["breaches"])
+            count = f"at least {found}" if result["at_least"] else str(found)
+            answers.append(f"- {_clip(rule['words'], 120)}: {result['status']}, {count} found")
+        return validate_grounded_answer("\n".join(answers), sources, set(sources))
     if facts.snapshot is None:
         return _missing("a snapshot", "--snapshot")
     if not facts.rules:

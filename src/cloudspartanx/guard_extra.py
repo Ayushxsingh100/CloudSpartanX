@@ -3,52 +3,72 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Final
 from zoneinfo import ZoneInfo
 
+from cloudspartanx.guard_rules import add_to_rules_file, prepare_rule
 from cloudspartanx.watcher import DEFAULT_WARNING_RATIO
 
+# Ready rules. None of them is on: they run only when a person saves them and gives the file to
+# ``guard check`` or ``watch``. ``zone`` says that the person must name a time zone.
 STARTER_RULES: Final[tuple[dict[str, Any], ...]] = (
     {
         "id": "starter-ssh-public",
         "title": "No SSH open to the internet",
         "enabled": False,
-        "kind": "ssh_open_to_internet",
+        "template": "no_open_port",
+        "params": {"port": 22},
     },
     {
         "id": "starter-s3-public",
-        "title": "No public S3 buckets",
+        "title": "No bucket without its public access block",
         "enabled": False,
-        "kind": "s3_public_access",
+        "template": "s3_block_public",
+        "params": {},
     },
     {
         "id": "starter-db-public",
-        "title": "No public RDS databases",
+        "title": "No public database",
         "enabled": False,
-        "kind": "rds_publicly_accessible",
+        "template": "no_public_rds",
+        "params": {},
     },
     {
         "id": "starter-idle-hours",
-        "title": "Warn when a non-production server runs more than 12 hours",
+        "title": "No server outside production running over 12 hours",
         "enabled": False,
-        "kind": "running_hours_limit",
-        "max_hours": 12,
+        "template": "max_hours",
+        "params": {"hours": 12, "non_production": True},
     },
     {
         "id": "starter-missing-owner",
-        "title": "Require Owner tag on servers and databases",
+        "title": "Every server has an Owner tag",
         "enabled": False,
-        "kind": "missing_tag",
-        "tag": "Owner",
+        "template": "missing_tag",
+        "params": {"resource": "aws.ec2", "tag": "Owner"},
     },
     {
         "id": "starter-weekend-running",
-        "title": "Flag non-production servers running on weekends",
+        "title": "No server outside production running on weekends",
         "enabled": False,
-        "kind": "runs_on_weekend",
-        "timezone": None,
+        "template": "runs_on_weekends",
+        "params": {"non_production": True},
+        "zone": True,
     },
 )
+
+
+def save_starter_rules(path: Path, zone: str) -> int:
+    """Write the six rules into a rules file. Each one is built and proven first."""
+    count = 0
+    for starter in STARTER_RULES:
+        params = dict(starter["params"])
+        if starter.get("zone"):
+            params["timezone"] = zone
+        rule = prepare_rule(str(starter["template"]), params)
+        count = add_to_rules_file(path, str(starter["title"]), rule, "Medium")
+    return count
 
 
 def evaluate_hour_limit(

@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from cloudspartanx.guard_eval import describe_policy_plain, evaluate_guard_policy
 from cloudspartanx.guard_policy import ID_FIELDS, policy_hash
@@ -37,6 +38,68 @@ def _perm(proto: str, low: int | None, high: int | None, **sources: Any) -> dict
 def _cases_for_spec(spec: dict[str, Any], now: datetime) -> list[tuple[str, dict[str, Any], str]]:
     """Return list of (label, resource, expected_status: breach|clean|not_checked)."""
     tid = spec.get("template")
+    if spec.get("non_production"):
+        base = _cases_for_spec({k: v for k, v in spec.items() if k != "non_production"}, now)
+        breaking = next((res for _, res, want in base if want == "breach"), None)
+        if breaking is None:
+            return []
+        live = {**breaking, "Tags": {"Environment": "PRODUCTION"}}
+        return [
+            *((label, {"Tags": {}, **res}, want) for label, res, want in base),
+            ("production_is_left_out", live, "clean"),
+            ("tags_not_read", {**breaking, "Tags": None}, "not_checked"),
+        ]
+    if tid in ("runs_at_night", "runs_on_weekends"):
+        zone = ZoneInfo(str(spec["timezone"]))
+
+        def _at(day: int, hour: int, minute: int = 0, state: str | None = "running") -> dict:
+            moment = datetime(2026, 12, day, hour, minute, tzinfo=zone).astimezone(UTC)
+            return {"State": state, "_now": moment}
+
+        if tid == "runs_at_night":
+            return [
+                ("late_evening", _at(29, 23), "breach"),
+                ("early_morning", _at(29, 5, 59), "breach"),
+                ("six_o_clock", _at(29, 6), "clean"),
+                ("noon", _at(29, 12), "clean"),
+                ("before_ten", _at(29, 21, 59), "clean"),
+                ("stopped", _at(29, 23, state="stopped"), "clean"),
+                ("missing_state", _at(29, 23, state=None), "not_checked"),
+            ]
+        return [
+            ("saturday", _at(26, 12), "breach"),
+            ("sunday_night", _at(27, 23, 59), "breach"),
+            ("monday_start", _at(28, 0), "clean"),
+            ("friday_night", _at(25, 23, 59), "clean"),
+            ("stopped", _at(26, 12, state="stopped"), "clean"),
+            ("missing_state", _at(26, 12, state=None), "not_checked"),
+        ]
+    if tid == "missing_tag":
+        tag = str(spec["tag"])
+        return [
+            ("no_tags", {"Tags": {}}, "breach"),
+            ("other_tag", {"Tags": {f"{tag}x": "v"}}, "breach"),
+            ("has_tag", {"Tags": {tag: "v"}}, "clean"),
+            ("tags_not_read", {"Tags": None}, "not_checked"),
+        ]
+    if tid == "expired_tag":
+        tag = str(spec["tag"])
+        today = now.date()
+        return [
+            ("yesterday", {"Tags": {tag: (today - timedelta(days=1)).isoformat()}}, "breach"),
+            ("today", {"Tags": {tag: today.isoformat()}}, "clean"),
+            ("tomorrow", {"Tags": {tag: (today + timedelta(days=1)).isoformat()}}, "clean"),
+            ("no_tag", {"Tags": {}}, "clean"),
+            ("unreadable", {"Tags": {tag: "next week"}}, "not_checked"),
+            ("tags_not_read", {"Tags": None}, "not_checked"),
+        ]
+    if tid == "outside_regions":
+        regions = [str(r) for r in spec["regions"]]
+        return [
+            *((f"in_{r}", {"Region": r}, "clean") for r in regions),
+            ("elsewhere", {"Region": "xx-nowhere-1"}, "breach"),
+            ("region_unknown", {"Region": None}, "not_checked"),
+        ]
     if tid in ("gpu_max_hours", "max_hours"):
         gpu = tid == "gpu_max_hours"
         h = float(spec["hours"])
@@ -206,7 +269,8 @@ def verify_policy(
         failures.append(f"the rule checks {policy.get('resource')}, not what was asked for")
     examples: list[dict[str, Any]] = []
     for label, resource, expected in cases:
-        out = evaluate_guard_policy(policy, [resource], now=now_utc)
+        facts = {k: v for k, v in resource.items() if k != "_now"}
+        out = evaluate_guard_policy(policy, [facts], now=resource.get("_now", now_utc))
         actual = out["status"]
         if len(examples) < 3:
             examples.append({"case": label, "expected": expected, "actual": actual})

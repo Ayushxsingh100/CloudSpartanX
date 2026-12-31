@@ -7,7 +7,6 @@ or ``encrypted`` on an existing EBS volume) ONLY produce a human plan, never a P
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -21,6 +20,7 @@ class SafeDirection:
     restarts: bool
     warning: str
     doc_url: str
+    default: bool | int | None = None  # provider default; None: not certain
 
 
 SAFE_DIRECTIONS: Final[dict[tuple[str, str], SafeDirection]] = {
@@ -32,6 +32,7 @@ SAFE_DIRECTIONS: Final[dict[tuple[str, str], SafeDirection]] = {
         restarts=False,
         warning="Making a database non-public can cut off users connecting from outside the VPC.",
         doc_url="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/db_instance#publicly_accessible",
+        default=False,
     ),
     ("aws_db_instance", "backup_retention_period"): SafeDirection(
         resource_type="aws_db_instance",
@@ -41,6 +42,7 @@ SAFE_DIRECTIONS: Final[dict[tuple[str, str], SafeDirection]] = {
         restarts=True,
         warning="Turning on automated backups (from 0 to 7 days) can restart the database.",
         doc_url="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/db_instance#backup_retention_period",
+        default=0,
     ),
     ("aws_db_instance", "deletion_protection"): SafeDirection(
         resource_type="aws_db_instance",
@@ -50,6 +52,7 @@ SAFE_DIRECTIONS: Final[dict[tuple[str, str], SafeDirection]] = {
         restarts=False,
         warning="",
         doc_url="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/db_instance#deletion_protection",
+        default=False,
     ),
     ("aws_kms_key", "enable_key_rotation"): SafeDirection(
         resource_type="aws_kms_key",
@@ -59,6 +62,7 @@ SAFE_DIRECTIONS: Final[dict[tuple[str, str], SafeDirection]] = {
         restarts=False,
         warning="",
         doc_url="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/kms_key#enable_key_rotation",
+        default=False,
     ),
     ("aws_cloudtrail", "enable_logging"): SafeDirection(
         resource_type="aws_cloudtrail",
@@ -68,6 +72,7 @@ SAFE_DIRECTIONS: Final[dict[tuple[str, str], SafeDirection]] = {
         restarts=False,
         warning="",
         doc_url="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudtrail#enable_logging",
+        default=True,
     ),
     ("aws_db_instance", "storage_encrypted"): SafeDirection(
         resource_type="aws_db_instance",
@@ -77,6 +82,7 @@ SAFE_DIRECTIONS: Final[dict[tuple[str, str], SafeDirection]] = {
         restarts=True,
         warning="Forces replacement of the existing database; plan only, never an auto PR.",
         doc_url="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/db_instance#storage_encrypted",
+        default=False,
     ),
     ("aws_ebs_volume", "encrypted"): SafeDirection(
         resource_type="aws_ebs_volume",
@@ -125,6 +131,7 @@ def plan_or_fix_attribute(
     tf_text: str,
     *,
     source_is_dynamic: bool = False,
+    name: str = "",
 ) -> dict[str, Any]:
     """Return either a deterministic ``auto_fix`` patch or a ``plan_only`` response."""
     spec = SAFE_DIRECTIONS.get((resource_type, attribute))
@@ -156,13 +163,19 @@ def plan_or_fix_attribute(
     rendered = (
         str(spec.safe_value).lower() if isinstance(spec.safe_value, bool) else str(spec.safe_value)
     )
-    pattern = re.compile(rf"^(\s*{re.escape(attribute)}\s*=\s*)(\S+)(\s*)$", re.MULTILINE)
-    if pattern.search(tf_text):
-        new_text = pattern.sub(rf"\g<1>{rendered}\g<3>", tf_text, count=1)
-        changed = new_text != tf_text
-    else:
-        new_text = tf_text
-        changed = False
+    from cloudspartanx.attr_fix import NeedsPersonError, set_in_text
+
+    try:
+        new_text = set_in_text(tf_text, resource_type, name, attribute, rendered)
+    except NeedsPersonError as exc:
+        return {
+            "mode": "plan_only",
+            "reason": str(exc),
+            "warning": spec.warning,
+            "doc_url": spec.doc_url,
+            "allow_pr": False,
+        }
+    changed = new_text != tf_text
     return {
         "mode": "auto_fix",
         "changed": changed,

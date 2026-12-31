@@ -14,7 +14,7 @@ import re
 import secrets
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 # Services that have no AWS region in their stable resource key.
 GLOBAL_SERVICES: Final[frozenset[str]] = frozenset({"s3", "iam"})
@@ -72,6 +72,33 @@ def make_account_ref(account_id: str, *, key: bytes | None = None) -> AccountRef
 def mask_account_numbers(text: str) -> str:
     """Replace any standalone 12-digit account number with asterisks plus the last 4 digits."""
     return _ANY_ACCOUNT_RE.sub(lambda m: f"********{m.group(0)[-4:]}", text)
+
+
+# The last part of a UUID also has 12 signs, and it is not an account number.
+_HIDE_RE: Final = re.compile(r"(?<![0-9A-Za-z])(?<![0-9a-f]{4}-[0-9a-f]{4}-)\d{12}(?![0-9A-Za-z])")
+
+
+def hide_accounts(value: Any, own_hash: str = "") -> Any:
+    """Hide every account number in a text, a list or a dict.
+
+    The scanned account keeps its last 4 digits. Another account also gets a short keyed hash, so
+    that two names which differ only in the hidden digits stay two different names.
+    """
+
+    def _one(match: re.Match[str]) -> str:
+        number = match.group(0)
+        ref = make_account_ref(number)
+        if ref.account_hash == own_hash:
+            return f"********{ref.account_last4}"
+        return f"********{ref.account_last4}~{ref.account_hash[:8]}"
+
+    if isinstance(value, str):
+        return _HIDE_RE.sub(_one, value)
+    if isinstance(value, list | tuple):
+        return [hide_accounts(v, own_hash) for v in value]
+    if isinstance(value, dict):
+        return {k: hide_accounts(v, own_hash) for k, v in value.items()}
+    return value
 
 
 def build_resource_key(

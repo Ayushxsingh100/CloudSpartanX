@@ -26,7 +26,19 @@ FINDINGS_SCHEMA: Final = "cloudspartanx-findings-1"
 MAX_FINDINGS_BYTES: Final = 200_000
 MAX_FIXES_PER_RUN: Final = 3
 FIXABLE_TYPES: Final[frozenset[str]] = frozenset(
-    {"SSH_OPEN_TO_INTERNET", "S3_PUBLIC_ACCESS_NOT_BLOCKED"}
+    {
+        "SSH_OPEN_TO_INTERNET",
+        "S3_PUBLIC_ACCESS_NOT_BLOCKED",
+        "RDS_PUBLICLY_ACCESSIBLE",
+        "RDS_NO_BACKUPS",
+        "RDS_NO_DELETION_PROTECTION",
+        "KMS_ROTATION_DISABLED",
+        "CLOUDTRAIL_NOT_LOGGING",
+        "S3_DEFAULT_ENCRYPTION_MISSING",
+        "RDP_OPEN_TO_INTERNET",
+        "DATABASE_PORT_OPEN_TO_INTERNET",
+        "PORT_OPEN_TO_INTERNET",
+    }
 )
 _ALLOWED_TOP_KEYS: Final[frozenset[str]] = frozenset(
     {"schema", "is_private", "not_checked_count", "findings"}
@@ -274,6 +286,8 @@ class FixFindingsOutcome:
     opened_prs: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
+    plans: list[str] = field(default_factory=list)  # for a person: never a pull request
+    notes: list[str] = field(default_factory=list)
 
     def format_summary(self, *, is_private: bool | None) -> str:
         if is_private is not True:
@@ -282,6 +296,7 @@ class FixFindingsOutcome:
                 f"Pull requests opened: {len(self.opened_prs)}\n"
                 f"Skipped: {len(self.skipped)}\n"
                 f"Failed: {len(self.failed)}\n"
+                + (f"Plans for a person: {len(self.plans)}\n" if self.plans else "")
             )
         lines = [
             f"Attempted: {self.attempted}",
@@ -293,7 +308,36 @@ class FixFindingsOutcome:
             lines.append(f"  - Skipped: {reason}")
         for reason in self.failed:
             lines.append(f"  - Failed: {reason}")
+        for plan in self.plans:
+            lines.append(f"Plan for a person (no pull request): {plan}")
+        lines.extend(self.notes)
         return "\n".join(lines) + "\n"
+
+
+def _plan_text(result: Any) -> str:
+    steps = " ".join(f"{n}. {step}" for n, step in enumerate(result.plan, 1))
+    where = result.address or "a resource with no known address in the code"
+    return f"{result.finding_type} on {where}: {'; '.join(result.reasons)}. {steps}"
+
+
+def _repair_text(code_path: Path, result: Any) -> tuple[str, str]:
+    """Title and text of the pull request of a repair by a rule."""
+    from cloudspartanx.propose import _unified_diff
+    from cloudspartanx.source_copy import source_dirs
+
+    diff = _unified_diff(code_path, result.fixed_dir, source_dirs(code_path, code_path))
+    proven = "\n".join(f"- `{r.invariant_id}`: {r.outcome} {r.reason}" for r in result.report.rules)
+    link = f"\n\nProvider documentation: {result.doc_url}" if result.doc_url else ""
+    body = (
+        f"## What was wrong\n\n{result.finding_type} on {result.address}\n\n"
+        f"## Risk before you merge\n\n{result.risk}{link}\n\n"
+        f"## What changes\n\n```diff\n{diff.strip()}\n```\n\n"
+        f"## What was proven\n\nCheck result: **{result.report.outcome}**\n\n{proven}\n\n"
+        "Made by a rule, not by AI.\n\n"
+        "> A person must review, merge, and deploy this pull request. "
+        "The finding is fixed only after a later complete scan no longer finds it.\n"
+    )
+    return f"Fix {result.finding_type} on {result.address}", body
 
 
 def run_fix_findings(
@@ -308,8 +352,12 @@ def run_fix_findings(
     gh_bin: str | None = None,
     limit: int = MAX_FIXES_PER_RUN,
     terraform_validate: Any | None = None,
+    allowed_range: str | None = None,
+    out_dir: Path | None = None,
+    data_dir: Path | None = None,
 ) -> FixFindingsOutcome:
     """Fix up to ``limit`` findings independently; only PASS opens a pull request."""
+    from cloudspartanx import attr_fix
     from cloudspartanx.checker import PASS
     from cloudspartanx.fixer import FixResult, run_fix_loop, save_fix_artifact
     from cloudspartanx.propose import propose_fix
@@ -328,6 +376,17 @@ def run_fix_findings(
 
     gh = gh_bin or shutil.which("gh") or "gh"
     out = FixFindingsOutcome()
+    store = None
+    if data_dir is not None:
+        from cloudspartanx.finding_states import Store
+
+        store = Store(data_dir)
+
+    # What has no automatic fix at all gets its plan, and does not use up the limit.
+    for item in doc.get("findings", []):
+        if item.get("type") in attr_fix.PLAN_ONLY:
+            res = attr_fix.repair(code_path, str(item["address"]), str(item["type"]))
+            out.plans.append(_plan_text(res))
 
     for item in selected:
         addr = str(item["address"])
@@ -345,7 +404,23 @@ def run_fix_findings(
                 continue
 
         try:
-            if ftype == "S3_PUBLIC_ACCESS_NOT_BLOCKED":
+            change_text = None
+            if ftype in attr_fix.REPAIR_TYPES:
+                repaired = attr_fix.repair(code_path, addr, ftype, allowed_range=allowed_range)
+                if repaired.outcome == attr_fix.NEEDS_PERSON:
+                    out.plans.append(_plan_text(repaired))
+                    continue
+                if repaired.outcome == attr_fix.NOTHING:
+                    out.skipped.append(f"{addr} ({ftype}: the code is already safe)")
+                    continue
+                if repaired.outcome != PASS or repaired.fixed_dir is None:
+                    why = "; ".join(repaired.reasons[:2])
+                    out.failed.append(f"{addr} ({repaired.outcome}: {why})")
+                    continue
+                new_dir = repaired.fixed_dir
+                change_text = _repair_text(code_path, repaired)
+                fix_result = None
+            elif ftype == "S3_PUBLIC_ACCESS_NOT_BLOCKED":
                 s3_res = fix_s3_public_access(code_path, addr)
                 if s3_res.outcome != PASS or s3_res.fixed_dir is None:
                     out.failed.append(f"{addr} ({s3_res.outcome})")
@@ -374,20 +449,28 @@ def run_fix_findings(
                     continue
                 new_dir = fix_result.winning_dir
 
-            save_fix_artifact(fix_result, code_path, address=addr)
+            if fix_result is not None:
+                save_fix_artifact(fix_result, code_path, address=addr)
             proposal = propose_fix(
                 code_path,
                 new_dir,
                 fix_result,
                 problem_summary=f"{ftype} finding",
+                change_text=change_text,
+                output_dir=Path(out_dir) / f"{ftype.lower()}-{branch[-12:]}" if out_dir else None,
                 github=open_github_pr,
                 repo_root=root,
                 target_subdir=target_subdir,
                 branch_name=branch,
                 base_branch=base_branch,
                 is_demo=False,
-                code_subdir=fix_result.code_subdir,
+                code_subdir=fix_result.code_subdir if fix_result else ".",
             )
+            if store is not None:
+                fix_id = hashlib.sha256(proposal.diff.encode("utf-8")).hexdigest()[:12]
+                if not store.register_fix(ftype, addr, fix_id):
+                    out.notes.append(f"Not tracked: no open finding of {ftype} for {addr}")
+                store.save()
             if proposal.pr_url:
                 out.opened_prs.append(proposal.pr_url)
             elif not open_github_pr:

@@ -81,3 +81,40 @@ The second optional trial pass with `terraform get` downloading remote modules a
 - Remote modules were not downloaded.
 - Only 4 folders had a database, and only one of them shows clearly that a newly public database is blocked.
 - The dangerous changes are simple and were added by a script. They do not replace real pull requests.
+
+## Night 4 update (Phase 16)
+
+Same 226 folders and commits, run twice on the same computer with nothing else running: before the
+Phase 16 changes (`docs/trial/results_night4_before.json`) and after them
+(`docs/trial/results_night4_after.json`). `tools/trial_compare.py` compares them folder by folder; its
+output is in `docs/trial/compare_night4.txt`.
+
+| | Before | After |
+| --- | ---: | ---: |
+| Unchanged code: Pass | 80 | **98** |
+| Unchanged code: Block | 11 | 11 |
+| Unchanged code: Not checked | 134 | **116** |
+| Unchanged code: timeout (60 s) | 1 | 1 |
+| Dangerous change: Block | 235 | **277** |
+| Dangerous change: Not checked | 54 | **10** |
+| Dangerous change: Pass (wrong pass) | 1 | **0** |
+| Dangerous change: timeout (60 s) | 1 | 1 |
+| All Not checked | 188 | **126** |
+
+The two timeouts are the same folder both times: `terraform-aws-modules/terraform-aws-iam`,
+`examples/iam-role-for-service-accounts`. The slowest other check took about 57 seconds after and
+53 seconds before, so it is close to the limit.
+
+The script now leaves out a change that changes nothing, because the code already had the value.
+That removes 3 checks: the one "wrong pass" before (an S3 flag that was already `false`) and two
+`db_public` changes of databases that were already public. Both of those showed Block before, and
+their folders still show Block with unchanged code.
+
+Reasons that stay for `Not checked` with unchanged code:
+
+1. A `count` or `for_each` of newer inbound rules that the engine cannot work out, mostly
+   `condition ? map : {}` (38 folders).
+2. A downloaded module that was not fetched (37 folders).
+3. Nothing to verify (27 folders). Many are wrappers whose values come from outside.
+4. A module with an unknown `count` or `for_each` (10 folders).
+5. Four folders with other single reasons.

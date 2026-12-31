@@ -25,6 +25,66 @@ cloudspartanx impact --snapshot snap.json --resource <resource_key>
 cloudspartanx guard check --snapshot snap.json --policy policy.yaml
 ```
 
+### What `check` can read
+
+`check` also reads these, which gave `Not checked` before:
+
+- another block or an output that uses a whole set of
+  `aws_vpc_security_group_ingress_rule` resources made with `for_each` or `count`;
+- an unchanged `aws_vpc_security_group_rules_exclusive` block;
+- `aws_default_security_group`, judged like any security group.
+
+A value that is not known stays `Not checked`. No rule judges outbound (`egress`) traffic, so an
+unknown number of outbound rules does not change the result.
+
+## The whole AWS account
+
+Try it first with the simulated AWS (`--fake`). No AWS account and no AWS login are used.
+
+```powershell
+# Two regions, one "scan set": a folder with scan-set.json and one snapshot for each region
+cloudspartanx scan --fake --region us-east-1 --region eu-west-1 --out myscan
+# Every region of the account. A region that is switched off is listed as "off".
+cloudspartanx scan --fake --all-regions --out myscan
+
+# The other commands take the whole set
+cloudspartanx findings --scan-set myscan
+cloudspartanx ask "how old is the last scan" --scan-set myscan
+cloudspartanx impact --scan-set myscan --resource <ID, name or key>
+cloudspartanx guard check --scan-set myscan --policy policy.yaml
+cloudspartanx snapshot diff --old myscan --new another-scan
+cloudspartanx guardian --scan-set myscan
+cloudspartanx upload --project <project-id> --scan-set myscan
+```
+
+If any account or region could not be read, every total says `at least`, and the command says
+which part is missing. A part that was not read is never counted as clean.
+
+Snapshots keep the tags `Owner`, `Environment`, `Project` and `ExpiresOn`. Use `--tags` to keep
+another list. An account number is always hidden, and only the last 4 digits are shown.
+
+### More than one account
+
+1. `cloudspartanx connect new-id` prints a random external ID. Keep it in an environment
+   variable, not in a file.
+2. `cloudspartanx connect template --trusted-account <12 digits> --out role.json` writes a
+   CloudFormation template for a role that can only read. A person creates the role in AWS.
+3. Write `connections.toml`:
+
+```toml
+[[connections]]
+name = "prod"
+role_arn = "arn:aws:iam::111111111111:role/CloudSpartanXReadOnly"
+external_id_env = "CSX_EXTERNAL_ID"
+regions = ["us-east-1", "eu-west-1"]
+```
+
+4. `cloudspartanx connect check` tries every read that a scan uses.
+5. `cloudspartanx scan --connections connections.toml --out myscan` scans all of them.
+
+`ready` means that the reads worked. A note such as `2 reads were not tested` means that there
+was no resource to try them on.
+
 ## Guard rules in plain English
 
 ```powershell
@@ -44,7 +104,185 @@ cloudspartanx guard replay --rules guard-rules.json --snapshot old1.json old2.js
 cloudspartanx scan --code terraform --fake --guard-rules guard-rules.json
 ```
 
-Always read the line "It checks this". It is made from the rule itself. If your sentence is not clear, you get a question and no rule. A scan cannot check tags other than the name, other regions, prices, or how much something is used.
+Always read the line "It checks this". It is made from the rule itself. If your sentence is not clear, you get a question and no rule. Tags and regions work only with the sentence forms in "The guard that stays awake". A scan cannot check prices or how much something is used.
+
+## The guard that stays awake
+
+```powershell
+# Six ready rules. Without --out they are only shown. Nothing runs until you watch with the file.
+cloudspartanx guard starter --out starter.json --timezone Asia/Kolkata
+
+# Your own rule
+cloudspartanx guard explain --rule "no server may run longer than 6 hours" --out rules.json
+
+# One round with simulated AWS. --fake and --aws: give exactly one.
+cloudspartanx watch --once --fake --rules rules.json --data watch-data
+
+# A round every 15 minutes until you press Ctrl+C
+cloudspartanx watch --aws --profile my-profile --rules rules.json --data watch-data --every 15m
+
+# What is open, and how useful is each rule?
+cloudspartanx watch status --data watch-data
+cloudspartanx guard score --data watch-data --rules rules.json
+```
+
+- `--region` can be repeated. `--connections connections.toml` watches all accounts in the file.
+- An hour rule warns once at 75% of the limit (`--warn-at 50` changes it) and alerts once at the limit.
+- A problem is "solved" only after a complete read. After 3 rounds without one you get "guard cannot see", and "guard sees again" afterwards.
+- Run one watcher for one data folder. A second one is refused.
+- Snapshots are kept for 90 days. With less than 14 days of history, `guard score` says `too early`.
+
+Silence one rule for one resource for at most 30 days. The end needs a time zone:
+
+```powershell
+cloudspartanx watch snooze --data watch-data --rule server-max-6h --resource i-0123456789abcdef0 --until 2027-01-05T18:00:00+05:30 --reason "load test"
+```
+
+### Where messages go
+
+Without a setting, messages are printed. Set the environment variables of the channels you want:
+
+| Channel | Settings |
+|---|---|
+| Telegram | `CSX_TELEGRAM_BOT_TOKEN`, `CSX_TELEGRAM_CHAT_ID` |
+| Slack | `CSX_SLACK_WEBHOOK_URL` |
+| Signed webhook | `CSX_WEBHOOK_URL`, `CSX_WEBHOOK_SECRET` |
+| Email | `CSX_SMTP_HOST`, `CSX_SMTP_TO`; also `CSX_SMTP_PORT`, `CSX_SMTP_USER`, `CSX_SMTP_PASS`, `CSX_SMTP_FROM` |
+
+`cloudspartanx watch test-message --text "hello"` tries them. Resource names are sent only with `--include-names`. A message that fails is tried at most 5 times, with longer waits.
+
+For a test server on your own computer, set `CSX_NOTIFY_ALLOW_LOCAL=1`; `CSX_TELEGRAM_API_URL` then names a local Telegram stand-in.
+
+### Sentences about time, tags and regions
+
+```text
+flag servers running at night in Europe/Berlin
+flag servers without an Owner tag
+flag servers whose ExpiresOn date has passed
+flag servers outside eu-west-1
+flag non-production servers running longer than 6 hours
+```
+
+A missing tag, a date that cannot be read and tags that were not read are three different answers.
+
+## The money guard
+
+The money commands read saved data. Nothing in AWS is changed. `--data` is the folder of `watch`; `--scan-set` is the folder of a scan.
+
+```powershell
+# Get some data with simulated AWS
+cloudspartanx watch --once --fake --data watch-data
+cloudspartanx scan --fake --out myscan
+
+cloudspartanx money today --data watch-data
+cloudspartanx money today --scan-set myscan
+cloudspartanx money emergency --data watch-data
+cloudspartanx money history --data watch-data
+cloudspartanx money forecast --data watch-data
+```
+
+`history`, `forecast`, `why` and `whatif` need data over time, so leave `watch` running. A time without data is shown as unknown time. A forecast needs 3 complete days (UTC).
+
+```powershell
+# Why did 3 March cost more or less than 1 March? Both days need data.
+cloudspartanx money why --data watch-data --from 2026-03-03 --to 2026-03-03 --against 2026-03-01 --until 2026-03-01 --out offered.json
+
+# What would other hour limits have saved? rules.json holds a rule about running hours.
+cloudspartanx money whatif --data watch-data --rule rules.json --hours 4,6,12,24
+```
+
+- Prices are for `us-east-1`, `us-west-2`, `eu-west-1`, `eu-central-1` and `ap-south-1`. Another region is unknown.
+- "at least" means that something could not be priced or read. It is listed by name.
+- `money emergency` may print a stop command for you to run yourself. Databases, production servers and resources with unread tags get "check first" and no command.
+- Every amount is an estimate, without traffic, taxes and discounts.
+
+A settings file sets a budget and, if you like, a second currency with its rate and date:
+
+```json
+{"budget_month_usd": "50", "currency": {"code": "INR", "per_usd": "83", "date": "2026-12-31"}}
+```
+
+Give it to any money command with `--settings settings.json`. With `watch --settings settings.json` you get "forecast over budget" once a month and "one day used more than 20%" once a day.
+
+### The real bill (opt-in, AWS charges $0.01)
+
+```text
+cloudspartanx money bill --use-cost-explorer --profile my-profile
+```
+
+It asks you to type `yes`, makes one request, and refuses a second one on the same day. It needs the permission `ce:GetCostAndUsage`, which no other command uses. See `docs/AWS_SETUP.md`.
+
+## Guardian and architect
+
+```powershell
+# Checks over security, waste and settings
+cloudspartanx guardian --scan-set myscan
+
+# Habits in the data of watch: weekends, nights, forgotten and only growing
+cloudspartanx guardian habits --data watch-data --settings settings.json --out habit-rules.json
+
+# Three points for this week, and how many more there are
+cloudspartanx guardian weekly --data watch-data
+
+# Which setup fits, and what does it cost in that region?
+cloudspartanx architect --request "a web app with a postgres database in us-east-1 for $100"
+```
+
+- A check whose data was not read says "Not checked".
+- `settings.json` may hold `{"timezone": "Asia/Kolkata"}`. Without it, habits use UTC.
+- A point that the weekly list has shown three times goes down the list.
+- `watch` sends a database, bucket or disk copy that becomes public in the same round. With `--rules`, data that was public already at the first round is shown as a note only; `guardian` lists it.
+- The architect uses no AI and writes no Terraform. A part without a price is named and the total says "at least". A need that no setup meets is said.
+- Public disk copies need two optional permissions; see `docs/AWS_SETUP.md`.
+
+## Repair findings
+
+`fix-findings` writes the repair into a copy of your Terraform, checks it, and opens a pull
+request only when the check says Pass. Nothing is applied to AWS.
+
+```
+cloudspartanx scan --fake --code infra --findings-out findings.json --data .csx-data
+cloudspartanx fix-findings --findings findings.json --code infra --data .csx-data --repo-root .
+```
+
+Add `--dry-run --out out` to only write the change (`out/<finding>/patch.diff`) and the pull
+request text. A run makes at most 3 fixes; `--limit` takes 1 to 10.
+
+It repairs: a public database, database backups (7 days), database delete protection, KMS key
+rotation, default encryption of a bucket, a switched-off trail, and an open port
+(`--allowed-range 10.1.0.0/16` says who may still use it). SSH and public buckets work as before:
+they also need the pinned Terraform program on your computer, and without it the run shows
+`Failed: RunnerError`.
+
+It writes a plan for a person, and no pull request, for: encryption of an existing database or
+disk, IAM and Lambda access rules, flow logs, values from variables, modules, `count` or
+`for_each`, and a port when you give no range.
+
+The pull request text names the risk, for example a restart or people who lose access.
+
+A limit: while the same folder still has a public database or SSH open to the internet, the check
+blocks every other change there. Repair that one first.
+
+### The states of a finding
+
+```
+cloudspartanx findings --data .csx-data
+cloudspartanx findings --data .csx-data --acknowledge 3f9a1c22b0de
+cloudspartanx findings --data .csx-data --approve-fix 3f9a1c22b0de --by ann
+cloudspartanx findings --data .csx-data --refuse-fix 3f9a1c22b0de
+cloudspartanx findings --data .csx-data --scan-set .cloudspartanx/scan-set
+```
+
+- `open`: found, nothing done yet.
+- `acknowledged`: you have seen it. It stays in the list.
+- `in_repair`: `fix-findings --data` made a fix. A newer fix replaces it and ends its approval.
+  A refused fix, or one older than 14 days, makes the finding `open` again.
+- `fixed`: only after a later scan that read everything the finding needs. A refused read changes
+  nothing. A finding that comes back is `reopened`.
+
+`check` itself now passes each of these safe changes when nothing else changed, and blocks the
+opposite one. When a value was not written before, it uses the default in the AWS provider
+documentation.
 
 ## Change servers with a sentence
 
@@ -62,6 +300,27 @@ cloudspartanx cost --code terraform
 You can ask for more servers, another server type, a larger main disk or one more disk. One sentence is one change. If it is not clear, you get a question. The cost is an estimate for `us-east-1`. Traffic, public IP addresses, backups and taxes are not in it.
 
 A higher limit than 5 new servers or 500 GB needs `CSX_MAX_NEW_SERVERS` or `CSX_MAX_STORAGE_GB`. Other server types need `CSX_ALLOWED_SERVER_TYPES`.
+
+A server inside a module of your repository also works. Its name is then like
+`module.web.aws_instance.app`. The program changes the value where it is written: in the `module`
+block that calls the module, or in the `default` of the module's variable. It asks, and changes
+nothing, when two places use the same module, when the module block has `count` or `for_each`, or
+when the value comes from outside (a variable of your top folder).
+
+## Where is this resource in the code?
+
+```powershell
+# Every resource of the state file, with its file and line
+cloudspartanx impact --state terraform.tfstate --code terraform
+
+# What depends on one resource, and where each of them is written
+cloudspartanx impact --snapshot snap.json --resource <resource_key> --state terraform.tfstate --code terraform
+```
+
+From the state file the program takes only addresses, types and IDs, and it prints no value of it.
+`not in the code` means that no block in this folder or its modules writes the resource.
+`Not checked` means that it cannot be said: two addresses have the same ID, or the code of a module
+is not in the repository. The state file stays on your computer.
 
 ## Find changes made outside Terraform
 

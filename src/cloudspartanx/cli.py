@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from cloudspartanx import clock, guardian_cli, money_cli
 from cloudspartanx.checker import check_folders, write_report_json
 from cloudspartanx.history import DEFAULT_HISTORY_PATH, append_event
 
@@ -46,6 +47,7 @@ def _cmd_plan_fix(args: argparse.Namespace) -> int:
             args.attribute,
             tf_text,
             source_is_dynamic=bool(args.dynamic),
+            name=args.name or "",
         )
         print(json.dumps(out, indent=2))
         return 0
@@ -54,140 +56,131 @@ def _cmd_plan_fix(args: argparse.Namespace) -> int:
         return 3
 
 
-def _cmd_guardian(args: argparse.Namespace) -> int:
-    try:
-        from cloudspartanx.guardian import run_guardian_checks, weekly_top_three
+def _every(text: str) -> float:
+    """``15m`` as seconds."""
+    units = {"s": 1, "m": 60, "h": 3600}
+    number, unit = text[:-1], text[-1:].lower()
+    if unit not in units or not number.isdigit() or not 60 <= int(number) * units[unit] <= 86400:
+        raise ValueError("--every is from 1m to 24h, for example 15m or 1h")
+    return float(int(number) * units[unit])
 
-        if args.scan_set:
-            from cloudspartanx.scan_set import load_scan_set
 
-            _idx, snaps = load_scan_set(Path(args.scan_set))
-            all_findings: list[dict[str, Any]] = []
-            all_nc: list[dict[str, str]] = []
-            for s in snaps:
-                res = run_guardian_checks(s)
-                all_findings.extend(res["findings"])
-                all_nc.extend(res["not_checked"])
-            out: dict[str, Any] = {"findings": all_findings, "not_checked": all_nc}
-        elif args.snapshot:
-            snap = json.loads(Path(args.snapshot).read_text(encoding="utf-8"))
-            out = run_guardian_checks(snap)
+def _watch_scan(args: argparse.Namespace, *, with_rules: bool) -> Any:
+    """A function that reads AWS once and writes a scan set into a folder."""
+    import contextlib
+
+    from cloudspartanx.aws_session import create_read_only_session
+    from cloudspartanx.connections import REGION_RE, load_connections
+    from cloudspartanx.scan_set import scan_account_regions, scan_connections, write_scan_set
+
+    for region in args.region or []:
+        if not REGION_RE.match(region):
+            raise ValueError(f"{region[:40]!r} is not a region name")
+
+    def scan(folder: Path) -> Path:
+        if args.fake:
+            from moto import mock_aws
+
+            simulated: Any = mock_aws()
         else:
-            raise ValueError("give --snapshot or --scan-set")
-        if args.weekly:
-            out = weekly_top_three(out["findings"])
-        print(json.dumps(out, indent=2))
-        return 0
-    except Exception as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 3
-
-
-def _cmd_architect(args: argparse.Namespace) -> int:
-    try:
-        from decimal import Decimal
-
-        from cloudspartanx.architect import recommend_setup
-
-        budget = Decimal(args.budget) if args.budget is not None else None
-        needs_db = True if args.db else (False if args.no_db else None)
-        ha = True if args.ha else None
-        out = recommend_setup(
-            kind=args.kind,
-            needs_db=needs_db,
-            ha=ha,
-            budget_usd=budget,
-            region=args.region,
-            users=args.users,
-        )
-        print(json.dumps(out, indent=2))
-        return 0
-    except Exception as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 3
-
-
-def _cmd_money(args: argparse.Namespace) -> int:
-    try:
-        from decimal import Decimal
-
-        from cloudspartanx.money import (
-            cost_today,
-            emergency_view,
-            fetch_cost_explorer_bill,
-            forecast_month,
-            whatif_hours,
-        )
-        from cloudspartanx.snapshot import load_snapshot
-
-        cmd = args.money_command
-        if cmd == "today":
-            snap = json.loads(Path(args.snapshot).read_text(encoding="utf-8"))
-            print(json.dumps(cost_today(snap), indent=2))
-            return 0
-        if cmd == "emergency":
-            snap = load_snapshot(Path(args.snapshot))
-            out = emergency_view(
-                snap,
-                spent_usd=Decimal(args.spent),
-                budget_usd=Decimal(args.budget),
-            )
-            print(json.dumps(out, indent=2))
-            return 0
-        if cmd == "forecast":
-            days = [Decimal(x.strip()) for x in args.daily.split(",") if x.strip()]
-            budget = Decimal(args.budget) if args.budget is not None else None
-            out = forecast_month(
-                days,
-                spent_so_far_usd=Decimal(args.spent),
-                days_remaining=args.days_remaining,
-                budget_usd=budget,
-            )
-            print(json.dumps(out, indent=2))
-            return 0
-        if cmd == "whatif":
-            thresholds = [int(x.strip()) for x in args.hours.split(",") if x.strip()]
-            print(json.dumps(whatif_hours([], thresholds=thresholds), indent=2))
-            return 0
-        if cmd == "bill":
-            if not args.use_cost_explorer:
-                print(
-                    "Cost Explorer is off by default (AWS charges $0.01/request). "
-                    "Pass --use-cost-explorer to opt in.",
-                    file=sys.stderr,
+            simulated = contextlib.nullcontext()
+        with simulated:
+            if args.connections:
+                index = scan_connections(
+                    load_connections(Path(args.connections)),
+                    out_dir=folder,
+                    regions=list(args.region or []),
+                    allow_real_aws=not args.fake,
                 )
-                return 3
-            if not args.yes:
-                print(
-                    "AWS Cost Explorer charges $0.01 per request. Re-run with --yes to confirm.",
-                    file=sys.stderr,
-                )
-                return 3
-            from cloudspartanx.aws_session import create_read_only_session
+            else:
 
-            sess = create_read_only_session(profile=args.profile, region=args.region)
-            out = fetch_cost_explorer_bill(
-                sess,
-                use_cost_explorer=True,
-                start_date=args.start,
-                end_date=args.end,
-            )
-            print(json.dumps(out, indent=2))
-            return 0
-        raise ValueError(f"unknown money subcommand: {cmd}")
-    except Exception as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 3
+                def session(region: str) -> Any:
+                    profile = None if args.fake else args.profile
+                    return create_read_only_session(profile=profile, region=region)
+
+                regions = list(args.region or ["us-east-1"])
+                who = session(regions[0]).client("sts").get_caller_identity()
+                index, _ = scan_account_regions(
+                    session_factory=session,
+                    account_id=str(who.get("Account", "")),
+                    regions=regions,
+                    out_dir=folder,
+                    allow_real_aws=not args.fake,
+                    # Always: the money guard counts load balancers and NAT gateways too.
+                    include_extended=True,
+                    # Without a rules file the findings are the problems; keep them as before.
+                    extended_checks=with_rules,
+                )
+        return write_scan_set(index, folder)
+
+    return scan
+
+
+def _watch_rounds(args: argparse.Namespace) -> int:
+    from datetime import timedelta
+
+    from cloudspartanx.notifier import default_channels_from_env
+    from cloudspartanx.watch_round import run_round
+    from cloudspartanx.watcher import WatchLock
+
+    if bool(args.fake) == bool(args.aws):
+        raise ValueError("give exactly one of --fake or --aws")
+    every = _every(args.every)
+    data_dir = Path(args.data)
+    scan = _watch_scan(args, with_rules=bool(args.rules))
+    with WatchLock(data_dir):
+        while True:
+            started = clock.utc_now()
+            code = 2
+            try:
+                done = run_round(
+                    scan=scan,
+                    rules_path=Path(args.rules) if args.rules else None,
+                    data_dir=data_dir,
+                    channels=default_channels_from_env(),
+                    include_names=bool(args.include_names),
+                    warn_at=args.warn_at,
+                    pause=timedelta(seconds=every),
+                    settings_path=Path(args.settings) if args.settings else None,
+                    where=(
+                        "all connections"
+                        if args.connections
+                        else ", ".join(args.region or ["us-east-1"])
+                    ),
+                )
+            except (ValueError, OSError) as exc:
+                if args.once:
+                    raise
+                # A round that did not work is not the end: the next one tries again.
+                print(f"Watch round failed: {_safe_reason(exc)}", file=sys.stderr)
+            else:
+                for message in done.shown:
+                    print(f"Message: {message.subject} | {message.body}")
+                for note in done.notes:
+                    print(f"Note: {note}")
+                if done.problem:
+                    print(f"Watch round failed: {done.problem}", file=sys.stderr)
+                print(
+                    f"Watch round complete: {done.observations} observation(s), "
+                    f"{done.queued} queued, {done.sent} sent, {done.failed} failed."
+                )
+                code = 0 if done.seen and not done.failed else 2
+            if args.once:
+                return code
+            # A late round starts at once, and only once.
+            wait = every - (clock.utc_now() - started).total_seconds()
+            if wait > 0:
+                clock.pause(wait)
 
 
 def _cmd_watch(args: argparse.Namespace) -> int:
     try:
-        from datetime import UTC, datetime
+        from datetime import datetime
 
         from cloudspartanx.notifier import AlertMessage, default_channels_from_env
-        from cloudspartanx.watcher import WatchLock, WatchObservation, WatchStore
+        from cloudspartanx.watcher import WatchStore
 
-        now = datetime.now(UTC)
+        now = clock.utc_now()
         subcmd = getattr(args, "watch_command", None)
         if subcmd == "test-message":
             channels = default_channels_from_env()
@@ -200,75 +193,65 @@ def _cmd_watch(args: argparse.Namespace) -> int:
                 body=args.text,
                 channel_payload={"event": "test", "timestamp": now.isoformat()},
             )
-            ok = 0
+            failed = 0
             for ch in channels:
-                ch.send(msg)
-                ok += 1
-            print(f"Sent test message via {ok} channel(s).")
-            return 0
+                try:
+                    ch.send(msg)
+                    print(f"{ch.name}: sent")
+                except Exception as exc:
+                    failed += 1
+                    print(f"{ch.name}: {exc}")
+            print(f"Sent test message via {len(channels) - failed} channel(s).")
+            return 2 if failed else 0
 
         if not args.data:
             raise ValueError("--data is required")
         data_dir = Path(args.data)
 
-        if subcmd == "snooze":
-            until = datetime.fromisoformat(args.until.replace("Z", "+00:00"))
+        if subcmd == "status":
             store = WatchStore(data_dir)
             try:
-                store.set_snooze(
-                    rule_id=args.rule,
-                    resource_key=args.resource,
-                    until=until,
-                    reason=args.reason,
-                    now=now,
-                )
+                rows = store.open_states("*")
+            finally:
+                store.close()
+            for row in rows:
+                print(f"{row['state']}: {row['rule_id']} {row['resource_key']}")
+            print(f"{len(rows)} open problem(s).")
+            return 0
+
+        if subcmd == "snooze":
+            until = datetime.fromisoformat(args.until.replace("Z", "+00:00"))
+            if until.tzinfo is None:
+                raise ValueError("give a time zone, for example 2026-12-31T18:00:00+05:30")
+            store = WatchStore(data_dir)
+            try:
+                keys = [
+                    row["resource_key"]
+                    for row in store.open_states("*")
+                    if row["rule_id"] == args.rule
+                    and (
+                        row["resource_key"] == args.resource
+                        or row["resource_key"].endswith(f":{args.resource}")
+                    )
+                ]
+                if not keys and not args.resource.startswith("aws:"):
+                    raise ValueError(
+                        "this rule has no open problem on this resource. See: watch status"
+                    )
+                for key in keys or [args.resource]:
+                    store.set_snooze(
+                        rule_id=args.rule,
+                        resource_key=key,
+                        until=until,
+                        reason=args.reason,
+                        now=now,
+                    )
             finally:
                 store.close()
             print(f"Snoozed {args.rule} on {args.resource} until {until.isoformat()}.")
             return 0
 
-        channels = default_channels_from_env()
-        with WatchLock(data_dir):
-            store = WatchStore(data_dir)
-            try:
-                observations: list[WatchObservation] = []
-                round_complete = True
-                if args.fake:
-                    from moto import mock_aws
-
-                    from cloudspartanx.aws_session import create_read_only_session
-                    from cloudspartanx.scan import scan_aws
-
-                    with mock_aws():
-                        sess = create_read_only_session(region="us-east-1")
-                        res = scan_aws(sess, include_extended=False)
-                    round_complete = all(v == "complete" for v in res.coverage.values())
-                    for f in res.findings:
-                        observations.append(
-                            WatchObservation(
-                                rule_id=f.finding_type,
-                                resource_key=f.rule_id,
-                                resource_type="finding",
-                                status="alert",
-                                read_complete=round_complete,
-                                detail=f.description,
-                            )
-                        )
-                queued = store.process_round(
-                    observations,
-                    round_complete=round_complete,
-                    now=now,
-                    channels=channels,
-                    include_names=bool(args.include_names),
-                )
-                sent_ok, failed = store.flush_outbox(channels)
-                print(
-                    f"Watch round complete: {len(observations)} observation(s), "
-                    f"{len(queued)} queued, {sent_ok} sent, {failed} failed."
-                )
-                return 0 if round_complete and failed == 0 else 2
-            finally:
-                store.close()
+        return _watch_rounds(args)
     except KeyboardInterrupt:
         print("Watcher stopped cleanly.")
         return 0
@@ -279,6 +262,8 @@ def _cmd_watch(args: argparse.Namespace) -> int:
 
 def _cmd_connect(args: argparse.Namespace) -> int:
     try:
+        import contextlib
+
         from cloudspartanx.connections import (
             check_connection,
             generate_external_id,
@@ -302,20 +287,24 @@ def _cmd_connect(args: argparse.Namespace) -> int:
             return 0
         if subcmd == "check":
             conns = load_connections(Path(args.file))
-            results = [
-                check_connection(
-                    c,
-                    region=args.region,
-                    allow_real_aws=not bool(args.fake),
-                )
-                for c in conns
-            ]
+            if args.fake:
+                from moto import mock_aws
+
+                simulated: Any = mock_aws()
+            else:
+                simulated = contextlib.nullcontext()
+            with simulated:
+                results = [
+                    check_connection(c, region=args.region, allow_real_aws=not bool(args.fake))
+                    for c in conns
+                ]
             if args.json:
                 print(json.dumps(results, indent=2, sort_keys=True))
             else:
                 for r in results:
                     acct = f"...{r['account_last4']}" if r["account_last4"] else "unknown"
-                    print(f"{r['name']}: {r['state']} (account {acct})")
+                    note = f", but {r['note']}" if r["note"] else ""
+                    print(f"{r['name']}: {r['state']}{note} (account {acct})")
                     if r["refused"]:
                         print(f"  refused: {', '.join(r['refused'])}")
                     if r["not_tested"]:
@@ -329,17 +318,89 @@ def _cmd_connect(args: argparse.Namespace) -> int:
         return 3
 
 
+def _tag_names(args: argparse.Namespace) -> tuple[str, ...]:
+    from cloudspartanx.snapshot import SNAPSHOT_TAGS
+
+    if args.tags is None:
+        return SNAPSHOT_TAGS
+    names = tuple(sorted({t.strip() for t in args.tags.split(",") if t.strip()}))
+    if len(names) > 50 or any(len(t) > 128 for t in names):
+        raise ValueError("--tags takes up to 50 tag names of up to 128 letters")
+    return names
+
+
+def _safe_reason(exc: Exception) -> str:
+    """Our own messages as they are, everything else only as its kind."""
+    from cloudspartanx.aws_session import error_code
+    from cloudspartanx.connections import ConnectionError as ConnectionsError
+    from cloudspartanx.identity import mask_account_numbers
+
+    if isinstance(exc, ConnectionsError | OSError):
+        return mask_account_numbers(str(exc))
+    return error_code(exc)
+
+
+def _scan_connections(args: argparse.Namespace) -> int:
+    """``scan --connections``: every connection of the file, in one scan set."""
+    try:
+        import contextlib
+
+        from cloudspartanx.connections import load_connections
+        from cloudspartanx.scan_set import (
+            format_scan_set,
+            scan_connections,
+            scan_exit_code,
+            write_scan_set,
+        )
+
+        conns = load_connections(Path(args.connections))
+        out_dir = Path(args.out) if args.out else Path(".cloudspartanx") / "scan-set"
+        if args.fake:
+            from moto import mock_aws
+
+            simulated: Any = mock_aws()
+        else:
+            simulated = contextlib.nullcontext()
+        with simulated:
+            index = scan_connections(
+                conns,
+                out_dir=out_dir,
+                regions=list(args.region or []),
+                all_regions=bool(args.all_regions),
+                allow_real_aws=not args.fake,
+                tag_names=_tag_names(args),
+            )
+        path = write_scan_set(index, out_dir)
+        print(format_scan_set(index, path))
+        return scan_exit_code(index)
+    except Exception as exc:
+        print(f"Error: {_safe_reason(exc)}", file=sys.stderr)
+        return 3
+
+
 def _cmd_scan(args: argparse.Namespace) -> int:
     if bool(args.fake) == bool(args.aws):
         print("Error: give exactly one of --fake or --aws", file=sys.stderr)
         return 3
+    if args.connections:
+        if args.data:
+            print("Error: with --connections use findings --data --scan-set", file=sys.stderr)
+            return 3
+        return _scan_connections(args)
+    from cloudspartanx.connections import REGION_RE
+
+    for region in args.region or []:
+        if not REGION_RE.match(region):
+            print(f"Error: {region[:40]!r} is not a region name", file=sys.stderr)
+            return 3
     if args.all_regions or args.out or (args.region and len(args.region) > 1):
         try:
             from cloudspartanx.aws_session import create_read_only_session
             from cloudspartanx.scan_set import (
                 discover_regions,
+                format_scan_set,
                 scan_account_regions,
-                summarize_scan_set,
+                scan_exit_code,
                 write_scan_set,
             )
 
@@ -371,6 +432,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                         out_dir=out_dir,
                         allow_real_aws=False,
                         include_extended=True,
+                        tag_names=_tag_names(args),
                     )
             else:
 
@@ -396,13 +458,21 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                     out_dir=out_dir,
                     allow_real_aws=True,
                     include_extended=True,
+                    tag_names=_tag_names(args),
                 )
             idx_path = write_scan_set(index, out_dir)
-            summary = summarize_scan_set(index, [])
-            print(f"Wrote scan set index to {idx_path} ({summary['entries']} entries).")
-            return 2 if summary["failed_regions"] or index.get("not_checked") else 0
+            if args.data:
+                from cloudspartanx.finding_states import Store
+                from cloudspartanx.scan_set import load_scan_set
+
+                store = Store(Path(args.data))
+                for snap in load_scan_set(idx_path)[1]:
+                    store.apply_scan(snap)
+                store.save()
+            print(format_scan_set(index, idx_path))
+            return scan_exit_code(index)
         except Exception as exc:
-            print(f"Error: {exc}", file=sys.stderr)
+            print(f"Error: {_safe_reason(exc)}", file=sys.stderr)
             return 3
     single_region = args.region[0] if args.region else None
     try:
@@ -432,7 +502,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         else:
             is_private = os.environ.get("CSX_REPO_PRIVATE", "").lower() == "true"
 
-        extended = bool(args.snapshot_out or args.guard_rules)
+        extended = bool(args.snapshot_out or args.guard_rules or args.data)
         guard_rules: list[dict[str, Any]] = []
         if args.guard_rules:
             from cloudspartanx.guard_rules import load_rules_file
@@ -480,7 +550,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 smap = load_state_map(Path(args.state))
             matched, warnings = match_findings(scan, smap, code_dir)
 
-        if args.guard_rules and not args.snapshot_out:
+        if args.guard_rules and not args.snapshot_out and not args.data:
             # Guard rules need the wider reads. They do not switch on its other findings.
             wider = {f.finding_type for f in scan.extended_findings}
             matched = [m for m in matched if m.finding.finding_type not in wider]
@@ -499,6 +569,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 region=region_for_snap,
                 coverage=scan.coverage,
                 not_checked=scan.not_checked,
+                tag_names=_tag_names(args),
             )
             for number, rule in enumerate(guard_rules, start=1):
                 from cloudspartanx.guard_rules import run_rule
@@ -516,6 +587,19 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             snap["findings"] = observed_findings(scan, account_ref=acct_ref, region=region_for_snap)
             if args.snapshot_out:
                 write_snapshot(snap, Path(args.snapshot_out))
+            if args.data:
+                from cloudspartanx.finding_states import Store
+
+                store = Store(Path(args.data))
+                store.apply_scan(
+                    snap,
+                    {
+                        (m.finding.finding_type, m.finding.rule_id): m.address
+                        for m in matched
+                        if m.address
+                    },
+                )
+                store.save()
 
         fdoc = build_findings_file(matched, scan.not_checked, is_private=is_private)
         fdoc["findings"] += guard_items
@@ -672,6 +756,10 @@ def _cmd_fix_findings(args: argparse.Namespace) -> int:
             base_branch=args.base_branch,
             repo_root=Path(args.repo_root) if args.repo_root else Path.cwd(),
             open_github_pr=not args.dry_run,
+            limit=args.limit,
+            allowed_range=args.allowed_range,
+            out_dir=Path(args.out) if args.out else None,
+            data_dir=Path(args.data) if args.data else None,
         )
         import os
 
@@ -929,13 +1017,17 @@ def _cmd_eval(args: argparse.Namespace) -> int:
 
 def _cmd_snapshot_diff(args: argparse.Namespace) -> int:
     try:
-        from datetime import UTC, datetime
-
+        from cloudspartanx.set_views import ScanSet, diff_sets, format_set_diff, is_scan_set
         from cloudspartanx.snapshot import diff_snapshots, load_snapshot
 
+        if is_scan_set(Path(args.old)) or is_scan_set(Path(args.new)):
+            both = ScanSet(Path(args.old)), ScanSet(Path(args.new))
+            sets = diff_sets(*both, now=clock.utc_now())
+            print(json.dumps(sets, indent=2) if args.json else format_set_diff(sets))
+            return 0
         old_snap = load_snapshot(Path(args.old))
         new_snap = load_snapshot(Path(args.new))
-        diff = diff_snapshots(old_snap, new_snap, now=datetime.now(UTC))
+        diff = diff_snapshots(old_snap, new_snap, now=clock.utc_now())
         if args.json:
             print(json.dumps(diff.to_dict(), indent=2))
         else:
@@ -951,9 +1043,56 @@ def _cmd_snapshot_diff(args: argparse.Namespace) -> int:
         return 3
 
 
+def _finding_states(args: argparse.Namespace) -> int:
+    """``findings --data``: the states of findings, and what a person does with them."""
+    from cloudspartanx.finding_states import Store
+
+    if args.file:
+        raise ValueError("--data takes --scan-set or --snapshot, not --file")
+    store = Store(Path(args.data))
+    if args.scan_set:
+        from cloudspartanx.scan_set import load_scan_set
+
+        _, snapshots = load_scan_set(Path(args.scan_set))
+        for snap in snapshots:
+            store.apply_scan(snap)
+    if args.snapshot:
+        from cloudspartanx.snapshot import load_snapshot
+
+        store.apply_scan(load_snapshot(Path(args.snapshot)))
+    if args.acknowledge:
+        store.acknowledge(args.acknowledge)
+    if args.approve_fix:
+        store.approve_fix(args.approve_fix, args.by)
+    if args.refuse_fix:
+        store.refuse_fix(args.refuse_fix)
+    store.save()
+    lines = store.lines()
+    if args.json:
+        print(json.dumps({"findings": store.findings, "count": len(lines)}, indent=2))
+        return 0
+    print(f"Findings ({len(lines)}):")
+    for line in lines:
+        print(line)
+    return 0
+
+
 def _cmd_findings(args: argparse.Namespace) -> int:
     try:
-        data = json.loads(Path(args.file).read_text(encoding="utf-8"))
+        if args.data:
+            return _finding_states(args)
+        if args.acknowledge or args.approve_fix or args.refuse_fix or args.snapshot:
+            raise ValueError("this needs --data")
+        if not args.file and not args.scan_set:
+            raise ValueError("give --file, --scan-set or --data")
+        missing = False
+        if args.scan_set:
+            from cloudspartanx.scan_set import load_scan_set, missing_parts
+
+            data, _snaps = load_scan_set(Path(args.scan_set))
+            missing = bool(missing_parts(data))
+        else:
+            data = json.loads(Path(args.file).read_text(encoding="utf-8"))
         items = data.get("findings") if isinstance(data, dict) else data
         if not isinstance(items, list):
             raise ValueError("findings file must contain a list of findings")
@@ -970,7 +1109,16 @@ def _cmd_findings(args: argparse.Namespace) -> int:
         if args.json:
             print(json.dumps({"findings": filtered, "count": len(filtered)}, indent=2))
         else:
-            print(f"Findings ({len(filtered)}):")
+            count = f"at least {len(filtered)}" if missing else str(len(filtered))
+            print(f"Findings ({count}):")
+            if args.scan_set:
+                from cloudspartanx.scan_set import finding_line
+
+                for item in filtered:
+                    print(finding_line(item))
+                for gap in missing_parts(data) if missing else []:
+                    print(f"Not read: {gap}")
+                return 0
             for item in filtered:
                 f = item.get("finding", item) if isinstance(item, dict) else {}
                 print(
@@ -985,45 +1133,108 @@ def _cmd_findings(args: argparse.Namespace) -> int:
 
 def _cmd_impact(args: argparse.Namespace) -> int:
     try:
-        from datetime import UTC, datetime
-
         from cloudspartanx.dep_graph import build_graph, compute_impact, format_what_this_touches
         from cloudspartanx.snapshot import load_snapshot
 
-        snap = load_snapshot(Path(args.snapshot))
-        graph = build_graph(snap)
-        impact = compute_impact(graph, args.resource, snapshot=snap, now=datetime.now(UTC))
+        if bool(args.state) != bool(args.code):
+            raise ValueError("give --state and --code together")
+        source = args.snapshot or args.scan_set
+        if bool(source) != bool(args.resource):
+            raise ValueError("give --resource together with --snapshot or --scan-set")
+        if not source:
+            if not args.state:
+                raise ValueError("give --snapshot or --scan-set, or --state with --code")
+            return _impact_code(args)
+        if args.scan_set:
+            from cloudspartanx.set_views import ScanSet, impact_in_set
+
+            scan = ScanSet(Path(args.scan_set))
+            impact = impact_in_set(scan, args.resource, now=clock.utc_now())
+            resources = [r for s in scan.snapshots for r in s.get("resources") or []]
+        else:
+            snap = load_snapshot(Path(args.snapshot))
+            graph = build_graph(snap)
+            impact = compute_impact(graph, args.resource, snapshot=snap, now=clock.utc_now())
+            resources = snap.get("resources") or []
+        if args.state:
+            from cloudspartanx.code_map import read_code
+            from cloudspartanx.state_links import link_resources_to_code
+            from cloudspartanx.state_map import load_state_map
+
+            keys = {args.resource} | {
+                str(i["key"])
+                for group in ("direct", "indirect", "unknown")
+                for i in impact.get(group) or []
+            }
+            impact["code"] = link_resources_to_code(
+                [r for r in resources if r.get("key") in keys],
+                load_state_map(Path(args.state)),
+                read_code(_code_folder(args.code)),
+            )
         if args.json:
             print(json.dumps(impact, indent=2))
         else:
             print(format_what_this_touches(impact))
+            if args.state:
+                from cloudspartanx.state_links import format_code_line
+
+                print("Where it is in the code:")
+                for row in impact["code"]:
+                    print(format_code_line(row))
         return 0
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 3
 
 
+def _code_folder(name: str) -> Path:
+    if not Path(name).is_dir():
+        raise ValueError(f"folder not found: {name}")
+    return Path(name)
+
+
+def _impact_code(args: argparse.Namespace) -> int:
+    """``impact --state S --code C``: each resource of the state, with its file and line."""
+    from cloudspartanx.code_map import read_code
+    from cloudspartanx.state_links import format_code_line, link_state_to_code
+    from cloudspartanx.state_map import load_state_map
+
+    state = load_state_map(Path(args.state))
+    rows = link_state_to_code(state, read_code(_code_folder(args.code)))
+    if args.json:
+        print(json.dumps(rows, indent=2))
+    else:
+        print("Resources in the state and where each one is in the code:")
+        for row in rows:
+            print(format_code_line(row))
+        if not rows:
+            print("  The state lists no AWS resource.")
+    return 0
+
+
 def _cmd_guard(args: argparse.Namespace) -> int:
     try:
-        from datetime import UTC, datetime
-
         from cloudspartanx.guard_policy import load_policy_yaml
         from cloudspartanx.snapshot import load_snapshot
 
-        now = datetime.now(UTC)
+        now = clock.utc_now()
         if args.guard_command == "explain":
             return _guard_explain(args, now)
         if args.guard_command == "starter":
-            from cloudspartanx.guard_extra import STARTER_RULES
-
-            print(json.dumps(list(STARTER_RULES), indent=2))
-            return 0
+            return _guard_starter(args)
+        if args.guard_command == "check" and args.rules:
+            return _guard_check_rules(args, now)
         if args.guard_command == "score":
             from cloudspartanx.watcher import WatchStore
 
             store = WatchStore(Path(args.data))
             try:
-                scores = store.score_rules(now=now)
+                replay = None
+                if args.rules:
+                    from cloudspartanx.guard_rules import load_rules_file
+
+                    replay = load_rules_file(Path(args.rules))
+                scores = store.score_rules(now=now, rules=replay)
             finally:
                 store.close()
             print(json.dumps(scores, indent=2))
@@ -1032,6 +1243,12 @@ def _cmd_guard(args: argparse.Namespace) -> int:
             from cloudspartanx.guard_inputs import check_policy_on_snapshot
 
             policy = load_policy_yaml(Path(args.policy).read_text(encoding="utf-8"))
+            if args.scan_set:
+                from cloudspartanx.set_views import ScanSet, check_rule, format_rule_result
+
+                result = check_rule(policy, ScanSet(Path(args.scan_set)), now=now)
+                print(format_rule_result(policy["name"], result))
+                return {"clean": 0, "breach": 1}.get(result["status"], 2)
             result = check_policy_on_snapshot(policy, load_snapshot(Path(args.snapshot)), now=now)
             print(json.dumps(result, indent=2))
             return {"clean": 0, "breach": 1}.get(result["status"], 2)
@@ -1054,6 +1271,63 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 3
+
+
+def _guard_starter(args: argparse.Namespace) -> int:
+    from cloudspartanx.guard_extra import STARTER_RULES, save_starter_rules
+
+    if args.out:
+        if not args.timezone:
+            raise ValueError("give --timezone, for the weekend rule. For example Europe/Berlin")
+        total = save_starter_rules(Path(args.out), args.timezone)
+        print(f"Saved. {args.out} now holds {total} rule(s).")
+        return 0
+    for number, rule in enumerate(STARTER_RULES, 1):
+        print(f"Rule {number}: {rule['title']}")
+    print(
+        "None of them is on. Save them with: cloudspartanx guard starter --out rules.json "
+        "--timezone Europe/Berlin"
+    )
+    return 0
+
+
+def _guard_check_rules(args: argparse.Namespace, now: Any) -> int:
+    """Every rule of a rules file on one snapshot or on a scan set."""
+    from cloudspartanx.guard_inputs import check_policy_on_snapshot
+    from cloudspartanx.guard_rules import load_rules_file
+    from cloudspartanx.set_views import ScanSet, check_rule, format_rule_result
+    from cloudspartanx.snapshot import load_snapshot
+
+    statuses = []
+    for rule in load_rules_file(Path(args.rules)):
+        name = rule["policy"]["name"]
+        if args.scan_set:
+            result = check_rule(rule["policy"], ScanSet(Path(args.scan_set)), now=now)
+            statuses.append(result["status"])
+            print(format_rule_result(name, result))
+            continue
+        snapshot = load_snapshot(Path(args.snapshot))
+        result = check_policy_on_snapshot(rule["policy"], snapshot, now=now)
+        statuses.append(result["status"])
+        print(
+            f"{name}: {result['status']}: {len(result['breaches'])} breaking resource(s), "
+            f"{len(result['not_checked'])} not judged"
+        )
+        ids = {r.get("key"): r.get("aws_id") for r in snapshot.get("resources") or []}
+
+        def called(item: dict[str, Any], ids: dict[Any, Any] = ids) -> str:
+            key = item.get("ResourceKey")
+            return str(ids.get(key) or key)
+
+        for found in result["breaches"]:
+            print(f"  Breaking: {called(found)}")
+        for item in result["not_checked"]:
+            print(f"  Not judged: {called(item['resource'])}: {item.get('reason', 'not read')}")
+        for item in result["notes"]:
+            print(f"  Note: {called(item['resource'])}: {item['reason']}")
+    if "breach" in statuses:
+        return 1
+    return 2 if "not_checked" in statuses else 0
 
 
 def _guard_explain(args: argparse.Namespace, now: Any) -> int:
@@ -1157,10 +1431,19 @@ def _cmd_ask(args: argparse.Namespace) -> int:
             snapshot=load_snapshot(Path(args.snapshot)) if args.snapshot else None,
             rules=load_rules_file(Path(args.guard_rules)) if args.guard_rules else None,
             code_dir=Path(args.code) if args.code else None,
+            now=clock.utc_now(),
         )
+        if args.scan_set:
+            from cloudspartanx.set_views import ScanSet
+
+            if args.snapshot:
+                raise ValueError("give --snapshot or --scan-set, not both")
+            facts.scan_set = ScanSet(Path(args.scan_set))
         # A snapshot file holds its findings, unless a file with findings is named.
         listed = args.findings or args.snapshot
         facts.findings = load_findings(Path(listed)) if listed else None
+        if facts.scan_set and not args.findings:
+            facts.findings = facts.scan_set.findings()
         provider, model_name = None, ""
         if args.model:
             from cloudspartanx.fixer import make_provider
@@ -1223,12 +1506,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--region", action="append", help="AWS region (may be repeated)")
     p_scan.add_argument("--all-regions", action="store_true", help="Scan all opted-in AWS regions")
     p_scan.add_argument("--out", help="Output folder for cloudspartanx-scan-set-1")
+    p_scan.add_argument("--connections", help="Scan every connection of this connections.toml")
     p_scan.add_argument("--state", help="Path to a Terraform state file (required with --aws)")
     p_scan.add_argument("--state-s3", help="S3 URI (s3://bucket/key) of the Terraform state file")
     p_scan.add_argument("--findings-out", help="Write masked cloudspartanx-findings-1 JSON file")
     p_scan.add_argument("--snapshot-out", help="Write cloudspartanx-snapshot-1 JSON file")
     p_scan.add_argument("--guard-rules", help="Also run the guard rules of this file")
+    p_scan.add_argument(
+        "--tags", help="Tag names a snapshot keeps, instead of Owner,Environment,Project,ExpiresOn"
+    )
     p_scan.add_argument("--json", help="Optional path to write the JSON findings")
+    p_scan.add_argument("--data", help="Folder that keeps the states of findings")
     p_scan.set_defaults(func=_cmd_scan)
 
     p_conn = sub.add_parser("connect", help="Manage multi-account read-only AWS connections")
@@ -1271,7 +1559,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_fix.set_defaults(func=_cmd_fix)
 
     p_ff = sub.add_parser(
-        "fix-findings", help="Fix up to 3 findings from a cloudspartanx-findings-1 file"
+        "fix-findings", help="Fix findings from a cloudspartanx-findings-1 file (3 by default)"
     )
     p_ff.add_argument("--findings", required=True, help="Validated findings JSON file")
     p_ff.add_argument("--code", required=True, help="Path to the Terraform code folder")
@@ -1282,6 +1570,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_ff.add_argument("--base-branch", default="main", help="Target branch for pull requests")
     p_ff.add_argument("--repo-root", help="Repository root for pull requests")
     p_ff.add_argument("--dry-run", action="store_true", help="Do not open GitHub pull requests")
+    p_ff.add_argument(
+        "--limit", type=int, default=3, choices=range(1, 11), help="Most fixes of one run"
+    )
+    p_ff.add_argument("--allowed-range", help="Addresses that may still use an open port")
+    p_ff.add_argument("--out", help="Also write each change and pull request text here")
+    p_ff.add_argument("--data", help="Folder that keeps the states of findings")
     p_ff.set_defaults(func=_cmd_fix_findings)
 
     p_prop = sub.add_parser("propose", help="Re-verify a fix and prepare a pull request")
@@ -1353,23 +1647,39 @@ def build_parser() -> argparse.ArgumentParser:
     p_snap_diff.set_defaults(func=_cmd_snapshot_diff)
 
     p_find = sub.add_parser("findings", help="List and filter findings from a local JSON file")
-    p_find.add_argument("--file", required=True, help="Path to a findings JSON file")
+    source = p_find.add_mutually_exclusive_group()
+    source.add_argument("--file", help="Path to a findings JSON file")
+    source.add_argument("--scan-set", help="Scan set folder or scan-set.json")
+    source.add_argument("--snapshot", help="With --data: take in one snapshot file")
+    p_find.add_argument("--data", help="Folder that keeps the states of findings")
+    p_find.add_argument("--acknowledge", metavar="ID", help="With --data: you have seen it")
+    p_find.add_argument("--approve-fix", metavar="ID", help="With --data: approve its fix")
+    p_find.add_argument("--refuse-fix", metavar="ID", help="With --data: refuse its fix")
+    p_find.add_argument("--by", default="", help="Who approves")
     p_find.add_argument("--severity", help="Filter by severity (High, Medium, Low)")
     p_find.add_argument("--type", dest="finding_type", help="Filter by finding type")
     p_find.add_argument("--json", action="store_true", help="Output JSON")
     p_find.set_defaults(func=_cmd_findings)
 
     p_imp = sub.add_parser("impact", help="Show what depends on a resource in a snapshot")
-    p_imp.add_argument("--snapshot", required=True, help="Path to cloudspartanx-snapshot-1 JSON")
-    p_imp.add_argument("--resource", required=True, help="Resource key")
+    source = p_imp.add_mutually_exclusive_group()
+    source.add_argument("--snapshot", help="Path to cloudspartanx-snapshot-1 JSON")
+    source.add_argument("--scan-set", help="Scan set folder or scan-set.json")
+    p_imp.add_argument("--resource", help="Resource key (with --scan-set also an ID or name)")
+    p_imp.add_argument("--state", help="Terraform state file (only addresses and IDs are read)")
+    p_imp.add_argument("--code", help="Folder with the Terraform code, to show file and line")
     p_imp.add_argument("--json", action="store_true", help="Output JSON")
     p_imp.set_defaults(func=_cmd_impact)
 
     p_guard = sub.add_parser("guard", help="Evaluate guard policy rules against snapshots")
     guard_sub = p_guard.add_subparsers(dest="guard_command", required=True)
     p_gc = guard_sub.add_parser("check", help="Check a guard policy YAML against a snapshot JSON")
-    p_gc.add_argument("--snapshot", required=True, help="Path to cloudspartanx-snapshot-1 JSON")
-    p_gc.add_argument("--policy", required=True, help="Path to guard policy YAML")
+    source = p_gc.add_mutually_exclusive_group(required=True)
+    source.add_argument("--snapshot", help="Path to cloudspartanx-snapshot-1 JSON")
+    source.add_argument("--scan-set", help="Scan set folder or scan-set.json")
+    what = p_gc.add_mutually_exclusive_group(required=True)
+    what.add_argument("--rules", help="Rules file: every rule in it is checked")
+    what.add_argument("--policy", help="Path to guard policy YAML")
     p_gc.set_defaults(func=_cmd_guard)
     p_ge = guard_sub.add_parser("explain", help="Show what a rule in plain English would check")
     p_ge.add_argument("--rule", required=True, help="The rule, for example 'no database is public'")
@@ -1388,6 +1698,8 @@ def build_parser() -> argparse.ArgumentParser:
         p_gx.set_defaults(func=_cmd_guard)
 
     p_gs = guard_sub.add_parser("starter", help="Show 6 ready starter rules (all off by default)")
+    p_gs.add_argument("--out", help="Save the six rules into this rules file")
+    p_gs.add_argument("--timezone", help="Time zone of the weekend rule, for --out")
     p_gs.set_defaults(func=_cmd_guard)
     p_gsc = guard_sub.add_parser("score", help="Score rule usefulness from saved watcher history")
     p_gsc.add_argument("--data", required=True, help="Watcher data folder with watcher.db")
@@ -1401,7 +1713,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_watch.add_argument("--every", default="15m", help="Check interval (e.g. 15m)")
     p_watch.add_argument("--once", action="store_true", help="Run one round and exit")
     p_watch.add_argument("--fake", action="store_true", help="Use simulated AWS (moto)")
+    p_watch.add_argument("--aws", action="store_true", help="Read a real AWS account")
+    p_watch.add_argument("--profile", help="AWS profile name, with --aws")
+    p_watch.add_argument("--region", action="append", help="Region to watch (can be repeated)")
+    p_watch.add_argument(
+        "--warn-at", type=float, default=75.0, help="Warn at this percent of an hour limit"
+    )
     p_watch.add_argument("--include-names", action="store_true", help="Include resource names")
+    p_watch.add_argument("--settings", help="Settings file with budget and currency")
     watch_sub = p_watch.add_subparsers(dest="watch_command")
     p_ws = watch_sub.add_parser("snooze", help="Snooze one rule+resource (max 30 days)")
     p_ws.add_argument("--data", required=True, help="Watcher data folder")
@@ -1410,6 +1729,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_ws.add_argument("--until", required=True, help="ISO UTC end timestamp")
     p_ws.add_argument("--reason", required=True, help="Short reason")
     p_ws.set_defaults(func=_cmd_watch)
+    p_wst = watch_sub.add_parser("status", help="Show the problems that are not solved")
+    p_wst.add_argument("--data", required=True, help="Watcher data folder")
+    p_wst.set_defaults(func=_cmd_watch)
     p_wt = watch_sub.add_parser("test-message", help="Send one test message to configured channels")
     p_wt.add_argument("--text", default="CloudSpartanX test message", help="Message body")
     p_wt.set_defaults(func=_cmd_watch)
@@ -1431,54 +1753,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_cost.add_argument("--json", action="store_true", help="Print JSON")
     p_cost.set_defaults(func=_cmd_cost)
 
-    p_money = sub.add_parser("money", help="Money guard: spend, forecast, why, what-if, emergency")
-    money_sub = p_money.add_subparsers(dest="money_command", required=True)
-    p_mt = money_sub.add_parser("today", help="Current hourly, daily, and monthly estimate")
-    p_mt.add_argument("--snapshot", required=True, help="Snapshot JSON file")
-    p_mt.set_defaults(func=_cmd_money)
-    p_me = money_sub.add_parser("emergency", help="Most expensive running resources first")
-    p_me.add_argument("--snapshot", required=True, help="Snapshot JSON file")
-    p_me.add_argument("--spent", default="0", help="USD spent so far")
-    p_me.add_argument("--budget", default="0", help="Monthly USD budget")
-    p_me.set_defaults(func=_cmd_money)
-    p_mf = money_sub.add_parser("forecast", help="Forecast month-end spend")
-    p_mf.add_argument("--daily", required=True, help="Comma-separated complete daily USD values")
-    p_mf.add_argument("--spent", default="0", help="USD spent so far")
-    p_mf.add_argument("--days-remaining", type=int, default=15, help="Days left in month")
-    p_mf.add_argument("--budget", help="Optional monthly USD budget")
-    p_mf.set_defaults(func=_cmd_money)
-    p_mw = money_sub.add_parser("whatif", help="Replay hour thresholds")
-    p_mw.add_argument("--hours", default="4,6,12,24", help="Comma-separated hour thresholds")
-    p_mw.set_defaults(func=_cmd_money)
-    p_mb = money_sub.add_parser("bill", help="Read real bill via Cost Explorer (opt-in)")
-    p_mb.add_argument("--use-cost-explorer", action="store_true")
-    p_mb.add_argument("--yes", action="store_true", help="Confirm $0.01/request AWS charge")
-    p_mb.add_argument("--start", default="2026-11-01")
-    p_mb.add_argument("--end", default="2026-12-01")
-    p_mb.add_argument("--profile")
-    p_mb.add_argument("--region", default="us-east-1")
-    p_mb.set_defaults(func=_cmd_money)
+    money_cli.add_parser(sub)
 
-    p_grd = sub.add_parser("guardian", help="Run waste/settings checks and weekly top 3")
-    p_grd.add_argument("--snapshot", help="Snapshot JSON file")
-    p_grd.add_argument("--scan-set", help="Scan set folder or scan-set.json")
-    p_grd.add_argument("--weekly", action="store_true", help="Show immediate + top 3 digest")
-    p_grd.set_defaults(func=_cmd_guardian)
-
-    p_arc = sub.add_parser("architect", help="Recommend a tested AWS setup (no Terraform output)")
-    p_arc.add_argument("--kind", help="App kind (static, web, container, serverless, job, etc.)")
-    p_arc.add_argument("--db", action="store_true", help="Needs a relational database")
-    p_arc.add_argument("--no-db", action="store_true", help="Does not need a database")
-    p_arc.add_argument("--ha", action="store_true", help="Needs high availability")
-    p_arc.add_argument("--budget", help="Monthly budget in USD")
-    p_arc.add_argument("--region", help="Target AWS region")
-    p_arc.add_argument("--users", type=int, help="Expected users")
-    p_arc.set_defaults(func=_cmd_architect)
+    guardian_cli.add_parser(sub)
 
     p_pf = sub.add_parser("plan-fix", help="Deterministic auto-fix or plan-only for one attribute")
     p_pf.add_argument("--resource-type", required=True, help="e.g. aws_db_instance")
     p_pf.add_argument("--attribute", required=True, help="e.g. publicly_accessible")
     p_pf.add_argument("--file", help="Terraform file path")
+    p_pf.add_argument("--name", help="Name of the resource, when the file has more than one")
     p_pf.add_argument(
         "--dynamic", action="store_true", help="Value comes from variable/module/loop"
     )
@@ -1488,6 +1771,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ask.add_argument("question")
     p_ask.add_argument("--findings", help="JSON file with findings")
     p_ask.add_argument("--snapshot", help="Snapshot JSON file")
+    p_ask.add_argument("--scan-set", help="Scan set folder or scan-set.json")
     p_ask.add_argument("--guard-rules", help="JSON file with guard rules")
     p_ask.add_argument("--code", help="Folder with the Terraform code")
     p_ask.add_argument("--model", help="AI model that may choose which question this is")

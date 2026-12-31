@@ -12,18 +12,20 @@ import os
 import re
 import secrets
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
 import boto3
 from botocore.config import Config
-from botocore.exceptions import ClientError
 
 from cloudspartanx.aws_session import (
     READ_ONLY_IAM_ACTIONS,
+    error_code,
     install_read_only_guard,
 )
+from cloudspartanx.connection_probes import probe_reads
 from cloudspartanx.fake_aws import is_moto_active
 
 _ACCOUNT_ID_RE: Final = re.compile(r"^\d{12}$")
@@ -49,6 +51,7 @@ _FORBIDDEN_KEYS: Final[frozenset[str]] = frozenset(
 _LOOKS_LIKE_KEY_RE: Final = re.compile(r"(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}")
 
 DEFAULT_BOTO_CONFIG: Final = Config(retries={"max_attempts": 5, "mode": "standard"})
+REGION_RE: Final = re.compile(r"^[a-z]{2}(-gov|-iso[a-z]*)?-[a-z]+-\d$")
 
 
 class ConnectionError(Exception):
@@ -155,6 +158,9 @@ def load_connections(path: Path) -> list[Connection]:
         ):
             raise ConnectionError(f"{name}: regions must be a list of non-empty strings")
         regions = tuple(sorted({r.strip() for r in raw_regions}))
+        wrong = [r for r in regions if not REGION_RE.match(r)]
+        if wrong:
+            raise ConnectionError(f"{name}: {wrong[0][:40]!r} is not a region name")
 
         out.append(
             Connection(
@@ -311,6 +317,36 @@ def open_connection_session(
     return assumed, actual_account
 
 
+def session_factory(conn: Connection, session: boto3.Session) -> Callable[[str], boto3.Session]:
+    """A new guarded session for any region, with the login of an opened connection."""
+    if conn.profile:
+
+        def make(region: str) -> boto3.Session:
+            out = boto3.Session(profile_name=conn.profile, region_name=region)
+            install_read_only_guard(out)
+            return out
+
+        return make
+    keys = session.get_credentials().get_frozen_credentials()
+
+    def make_from_keys(region: str) -> boto3.Session:
+        out = boto3.Session(
+            aws_access_key_id=keys.access_key,
+            aws_secret_access_key=keys.secret_key,
+            aws_session_token=keys.token,
+            region_name=region,
+        )
+        install_read_only_guard(out)
+        return out
+
+    return make_from_keys
+
+
+def connection_reason(exc: Exception) -> str:
+    """Why a connection does not open. Never holds a message of AWS or a secret."""
+    return str(exc) if isinstance(exc, ConnectionError) else error_code(exc)
+
+
 def check_connection(
     conn: Connection,
     *,
@@ -323,6 +359,7 @@ def check_connection(
         return {
             "name": conn.name,
             "state": "off",
+            "note": "",
             "account_last4": None,
             "refused": [],
             "not_tested": [],
@@ -341,46 +378,24 @@ def check_connection(
         return {
             "name": conn.name,
             "state": "broken",
+            "note": "",
             "account_last4": None,
             "refused": [],
             "not_tested": [],
-            "error": f"{type(exc).__name__}: {exc}",
+            "error": connection_reason(exc),
         }
 
-    refused: list[str] = []
-    not_tested: list[str] = []
-
-    def _probe(service: str, op: str, label: str, **kwargs: Any) -> Any:
-        try:
-            client = session.client(service, config=DEFAULT_BOTO_CONFIG)
-            return getattr(client, op)(**kwargs)
-        except ClientError as exc:
-            code = exc.response.get("Error", {}).get("Code", "")
-            if code in ("AccessDenied", "AccessDeniedException", "UnauthorizedOperation"):
-                refused.append(label)
-            else:
-                not_tested.append(f"{label} ({code or 'error'})")
-            return None
-        except Exception as exc:
-            not_tested.append(f"{label} ({type(exc).__name__})")
-            return None
-
-    _probe("ec2", "describe_regions", "ec2:DescribeRegions", AllRegions=True)
-    _probe("ec2", "describe_vpcs", "ec2:DescribeVpcs")
-    _probe("ec2", "describe_security_groups", "ec2:DescribeSecurityGroups")
-    _probe("rds", "describe_db_instances", "rds:DescribeDBInstances")
-    buckets_resp = _probe("s3", "list_buckets", "s3:ListBuckets")
-    if buckets_resp is not None and not (buckets_resp.get("Buckets") or []):
-        not_tested.append("s3:GetPublicAccessBlock (no bucket exists)")
-    _probe("iam", "list_roles", "iam:ListRoles")
-
-    state = "ready" if not refused else "limited"
+    refused, not_tested = probe_reads(session, DEFAULT_BOTO_CONFIG)
+    note = ""
+    if not_tested:
+        note = f"{len(not_tested)} reads were not tested"
     return {
         "name": conn.name,
-        "state": state,
+        "state": "limited" if refused else "ready",
+        "note": note,
         "account_last4": account_id[-4:],
-        "refused": sorted(set(refused)),
-        "not_tested": sorted(set(not_tested)),
+        "refused": refused,
+        "not_tested": not_tested,
         "error": None,
     }
 

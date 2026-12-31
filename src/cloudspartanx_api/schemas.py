@@ -209,6 +209,7 @@ class UploadSnapshotRequest(StrictModel):
     resources: list[dict[str, Any]] = Field(default_factory=list, max_length=20_000)
     not_checked: list[str] = Field(default_factory=list)
     findings: list[SnapshotFindingInput] = Field(default_factory=list, max_length=20_000)
+    tags_kept: list[str] | None = Field(default=None, max_length=50)
 
 
 class ReadGuardRuleRequest(StrictModel):

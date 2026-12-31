@@ -19,7 +19,9 @@ Attach this policy to the IAM role or user you use for scanning:
         "autoscaling:DescribeAutoScalingGroups",
         "cloudtrail:DescribeTrails",
         "cloudtrail:GetTrailStatus",
+        "cloudtrail:ListTags",
         "cloudwatch:DescribeAlarms",
+        "cloudwatch:ListTagsForResource",
         "ec2:DescribeAddresses",
         "ec2:DescribeFlowLogs",
         "ec2:DescribeInstances",
@@ -32,16 +34,20 @@ Attach this policy to the IAM role or user you use for scanning:
         "ec2:DescribeSubnets",
         "ec2:DescribeVolumes",
         "ec2:DescribeVpcs",
+        "ecs:DescribeClusters",
         "ecs:DescribeServices",
         "ecs:DescribeTaskDefinition",
         "ecs:ListClusters",
         "ecs:ListServices",
-        "elb:DescribeLoadBalancers",
-        "elbv2:DescribeListeners",
-        "elbv2:DescribeLoadBalancers",
-        "elbv2:DescribeTargetGroups",
-        "elbv2:DescribeTargetHealth",
+        "ecs:ListTaskDefinitions",
+        "elasticloadbalancing:DescribeListeners",
+        "elasticloadbalancing:DescribeLoadBalancers",
+        "elasticloadbalancing:DescribeRules",
+        "elasticloadbalancing:DescribeTags",
+        "elasticloadbalancing:DescribeTargetGroups",
+        "elasticloadbalancing:DescribeTargetHealth",
         "iam:GetGroupPolicy",
+        "iam:GetInstanceProfile",
         "iam:GetPolicyVersion",
         "iam:GetRolePolicy",
         "iam:GetUserPolicy",
@@ -51,27 +57,53 @@ Attach this policy to the IAM role or user you use for scanning:
         "iam:ListInstanceProfiles",
         "iam:ListPolicies",
         "iam:ListRolePolicies",
+        "iam:ListRoleTags",
         "iam:ListRoles",
         "iam:ListUserPolicies",
         "iam:ListUsers",
         "kms:DescribeKey",
         "kms:GetKeyRotationStatus",
         "kms:ListKeys",
+        "kms:ListResourceTags",
         "lambda:GetFunctionUrlConfig",
         "lambda:GetPolicy",
         "lambda:ListFunctions",
+        "lambda:ListTags",
         "rds:DescribeDBInstances",
         "rds:DescribeDBSubnetGroups",
-        "s3:GetBucketEncryption",
         "s3:GetBucketLogging",
         "s3:GetBucketPolicy",
         "s3:GetBucketPublicAccessBlock",
+        "s3:GetBucketTagging",
+        "s3:GetEncryptionConfiguration",
         "s3:ListAllMyBuckets",
         "sts:GetCallerIdentity"
       ],
       "Resource": "*"
     }
   ]
+}
+```
+
+## Optional: public disk copies
+
+`scan` and `watch` also look for copies of your disks that every AWS account may use. This needs two read-only permissions that are not in the policy above or in the `connect template` role. Without them, only this one check says "Not checked"; everything else is unchanged.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{ "Effect": "Allow", "Action": ["ec2:DescribeSnapshots", "ec2:DescribeSnapshotAttribute"], "Resource": "*" }]
+}
+```
+
+## Optional: the real bill
+
+`cloudspartanx money bill --use-cost-explorer` is the only command that needs one more permission. It is not in the policy above, and no scan uses it. AWS charges $0.01 for each request. Add it only if you want this command:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{ "Effect": "Allow", "Action": "ce:GetCostAndUsage", "Resource": "*" }]
 }
 ```
 

@@ -14,6 +14,7 @@ from collections import deque
 from datetime import datetime
 from typing import Any, Final
 
+from cloudspartanx.identity import GLOBAL_SERVICES
 from cloudspartanx.snapshot import snapshot_freshness
 
 GRAPH_SCHEMA: Final = "cloudspartanx-graph-1"
@@ -58,6 +59,32 @@ _NEVER_READ: Final[dict[tuple[str, str], str]] = {
     ("ec2", "instance"): "load balancers, IP addresses and programs that use this server",
 }
 _NEVER_READ_DEFAULT: Final = "other services that may use this resource"
+# Users that newer scans read. A snapshot without these reads cannot say who they are.
+_BALANCED: Final = ("elbv2:load_balancers", "elb:load_balancers")
+_PLACED: Final = (*_BALANCED, "ecs:services", "autoscaling:groups")
+_NEWER_READS: Final[dict[tuple[str, str], tuple[str, ...]]] = {
+    ("ec2", "vpc"): _PLACED,
+    ("ec2", "subnet"): _PLACED,
+    ("ec2", "security_group"): _PLACED,
+    ("ec2", "security_group_rule"): _PLACED,
+    ("ec2", "instance"): (
+        *_BALANCED,
+        "elbv2:target_groups",
+        "elbv2:target_health",
+        "autoscaling:groups",
+        "ec2:addresses",
+    ),
+    ("iam", "role"): ("iam:instance_profiles", "ecs:task_definitions", "ecs:services"),
+}
+# What is still not read when the newer reads are complete.
+_STILL_NOT_READ: Final[dict[tuple[str, str], str]] = {
+    ("ec2", "vpc"): "endpoints and other network interfaces",
+    ("ec2", "subnet"): "endpoints and other network interfaces",
+    ("ec2", "security_group"): "endpoints and other network interfaces",
+    ("ec2", "security_group_rule"): "endpoints and other network interfaces",
+    ("ec2", "instance"): "programs that use this server",
+    ("iam", "role"): "other services and accounts that use this role",
+}
 
 
 def _ensure_node(
@@ -532,13 +559,36 @@ def build_graph(
                     confidence="confirmed",
                 )
         elif svc == "ecs" and rtype == "task_definition":
-            if attrs.get("task_role"):
+            for field in ("task_role", "execution_role"):
+                if attrs.get(field):
+                    _add_edge(
+                        edges,
+                        edge_keys,
+                        from_key=str(src_key),
+                        to_key=_ref_key("iam", "role", str(attrs[field])),
+                        edge_type="uses_role",
+                        source="aws",
+                        confidence="confirmed",
+                    )
+        elif svc == "elbv2" and rtype == "target_group":
+            for iid in attrs.get("targets") or []:
+                if str(iid).startswith("i-"):
+                    _add_edge(
+                        edges,
+                        edge_keys,
+                        from_key=str(src_key),
+                        to_key=_ref_key("ec2", "instance", str(iid)),
+                        edge_type="targets_instance",
+                        source="aws",
+                        confidence="confirmed",
+                    )
+            for arn in attrs.get("load_balancer_arns") or []:
                 _add_edge(
                     edges,
                     edge_keys,
-                    from_key=str(src_key),
-                    to_key=_ref_key("iam", "role", str(attrs["task_role"])),
-                    edge_type="uses_role",
+                    from_key=_ref_key("elbv2", "load_balancer", str(arn)),
+                    to_key=str(src_key),
+                    edge_type="sends_to_target_group",
                     source="aws",
                     confidence="confirmed",
                 )
@@ -654,6 +704,7 @@ def compute_impact(
     incomplete_reasons: list[str] = []
     target = nodes_by_key.get(resource_key)
     not_covered = ""
+    newer_unread: list[str] = []
     if target is None:
         incomplete_reasons.append(f"resource not found in graph: {resource_key}")
     elif target.get("kind") != "code_only":
@@ -661,12 +712,23 @@ def compute_impact(
         not_covered = _NEVER_READ.get(shape, _NEVER_READ_DEFAULT)
         given = (snapshot or {}).get("coverage")
         read_states = given if isinstance(given, dict) else {}
+        newer = _NEWER_READS.get(shape, ())
+        newer_unread = [r for r in newer if read_states.get(r) != "complete"]
+        if newer and not newer_unread:
+            not_covered = _STILL_NOT_READ[shape]
         missing = [r for r in _READS_NEEDED.get(shape, ()) if r not in read_states]
         if missing:
             incomplete_reasons.append(f"not read: {', '.join(missing)}")
     if snapshot is not None:
         cov = snapshot.get("coverage") if isinstance(snapshot.get("coverage"), dict) else {}
-        bad_reads = sorted(k for k, v in cov.items() if v in ("partial", "failed", "not_asked"))
+        # A region outside the home region does not ask for S3 and IAM. That is not a gap.
+        regional = any(k.split(":")[0] not in GLOBAL_SERVICES for k in cov)
+        bad_reads = sorted(
+            k
+            for k, v in cov.items()
+            if v in ("partial", "failed")
+            or (v == "not_asked" and not (regional and k.split(":")[0] in GLOBAL_SERVICES))
+        )
         if bad_reads:
             incomplete_reasons.append(f"incomplete reads: {', '.join(bad_reads)}")
         if now is not None:
@@ -704,6 +766,9 @@ def compute_impact(
             item = {
                 "key": dep,
                 "kind": node.get("kind", "unknown"),
+                "service": node.get("service", ""),
+                "resource_type": node.get("resource_type", ""),
+                "name": node.get("name") or node.get("aws_id", ""),
                 "edge_type": edge.get("type", ""),
                 "confidence": edge.get("confidence", "unknown"),
                 "path": next_path,
@@ -724,7 +789,7 @@ def compute_impact(
     has_uncertainty = bool(incomplete_reasons or unknown or truncated)
 
     if total_found == 0:
-        level = "unknown" if has_uncertainty else "none found"
+        level = "unknown" if has_uncertainty or newer_unread else "none found"
         if level == "none found" and not_covered:
             level = "none found in what was read"
     elif total_found >= 5:
@@ -782,6 +847,10 @@ def format_what_this_touches(impact: dict[str, Any]) -> str:
         f"- Directly affected: {len(impact.get('direct') or [])}",
         f"- Indirectly affected: {len(impact.get('indirect') or [])}",
     ]
+    for item in [*(impact.get("direct") or []), *(impact.get("indirect") or [])]:
+        if item.get("service"):
+            kind = str(item.get("resource_type", "")).replace("_", " ")
+            lines.append(f"  - {item['service']} {kind} {item.get('name')}")
     if impact.get("unknown"):
         lines.append(f"- Unknown references: {len(impact['unknown'])}")
     if impact.get("incomplete_reasons"):

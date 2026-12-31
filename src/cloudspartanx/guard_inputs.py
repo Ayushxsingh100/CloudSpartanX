@@ -11,7 +11,7 @@ from typing import Any, Final
 
 from cloudspartanx.guard_eval import _parse_iso, evaluate_guard_policy
 from cloudspartanx.guard_policy import validate_policy
-from cloudspartanx.snapshot import snapshot_freshness
+from cloudspartanx.snapshot import SNAPSHOT_TAGS, snapshot_freshness
 
 READS_FOR_RESOURCE: Final[dict[str, tuple[str, ...]]] = {
     "aws.ec2": ("ec2:instances",),
@@ -86,6 +86,8 @@ def guard_resources(snapshot: dict[str, Any], resource: str) -> list[dict[str, A
                     "Name": rec.get("name"),
                     "VpcId": a.get("vpc_id"),
                     "SubnetId": a.get("subnet_id"),
+                    "Tags": rec.get("tags"),
+                    "Region": rec.get("region") or snapshot.get("region"),
                 }
             )
         elif resource == "aws.security-group":
@@ -108,6 +110,8 @@ def guard_resources(snapshot: dict[str, Any], resource: str) -> list[dict[str, A
                     "StorageEncrypted": a.get("storage_encrypted"),
                     "BackupRetentionPeriod": a.get("backup_retention_period"),
                     "DeletionProtection": a.get("deletion_protection"),
+                    "Tags": rec.get("tags"),
+                    "Region": rec.get("region") or snapshot.get("region"),
                 }
             )
         elif resource == "aws.ebs":
@@ -120,11 +124,25 @@ def guard_resources(snapshot: dict[str, Any], resource: str) -> list[dict[str, A
                     "Encrypted": a.get("encrypted"),
                     "State": a.get("state"),
                     "Attachments": a.get("attached_instance_ids"),
+                    "Tags": rec.get("tags"),
+                    "Region": rec.get("region") or snapshot.get("region"),
                 }
             )
         else:
             out.append({**key, "Name": rid, **{k: a.get(k) for k in _S3_FIELD_READS}})
     return out
+
+
+def _tags_needed(filters: list[dict[str, Any]]) -> set[str]:
+    needed: set[str] = set()
+    for flt in filters:
+        for key in ("and", "or", "not"):
+            needed |= _tags_needed(flt.get(key, []))
+        if flt.get("type") in ("missing-tag", "expired-tag"):
+            needed.add(str(flt["tag"]))
+        elif flt.get("type") == "not-production":
+            needed.add("Environment")
+    return needed
 
 
 def check_policy_on_snapshot(
@@ -143,9 +161,13 @@ def check_policy_on_snapshot(
     state = snapshot_freshness({**snapshot, "coverage": reads}, now=now)
     # A server is as old as it was when the snapshot was taken. What happened later is unknown.
     taken = _parse_iso(snapshot.get("captured_at"))
+    resources = guard_resources(snapshot, resource)
+    # A tag that the scan did not keep is not a missing tag: it was not read.
+    if _tags_needed(policy["filters"]) - set(snapshot.get("tags_kept") or SNAPSHOT_TAGS):
+        resources = [{**r, "Tags": None} for r in resources]
     result = evaluate_guard_policy(
         policy,
-        guard_resources(snapshot, resource),
+        resources,
         now=min(taken, now) if taken else now,
         snapshot_state=state,
     )

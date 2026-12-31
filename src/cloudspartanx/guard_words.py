@@ -15,10 +15,12 @@ import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Final
+from zoneinfo import ZoneInfo
 
 from cloudspartanx.guard_inputs import READS_FOR_RESOURCE, check_policy_on_snapshot, guard_resources
 from cloudspartanx.guard_policy import ID_FIELDS
 from cloudspartanx.guard_templates import build_from_template
+from cloudspartanx.snapshot import SNAPSHOT_TAGS
 
 MAX_RULE_CHARS: Final = 300
 
@@ -205,11 +207,11 @@ _CANNOT_SEE: Final[tuple[tuple[str, str], ...]] = (
     ),
     (
         r"\b(?:tag|tags|tagged|untagged)\b",
-        "A scan keeps only the Name tag, so other tags cannot be checked.",
+        "A tag rule is written like this: 'flag servers without an Owner tag'.",
     ),
     (
         r"\b(?:regions?|[a-z]{2}-[a-z]+-\d)\b",
-        "A scan reads one region, so it cannot see what runs in another one.",
+        "A region rule is written like this: 'flag servers outside eu-west-1'.",
     ),
     (
         r"\b(?:costs?|costing|expensive|cheap|price|spend|spending|bill|budget|dollars?|usd|rupees?|inr)"
@@ -539,12 +541,96 @@ def _find_named(
     return re.sub(r"\s+", " ", out).strip(), sorted({c[1] for c in chosen}), kind, None
 
 
+# Rules about time of day, tags and regions. Only these whole sentences are read: a sentence
+# with one word more goes the usual way and gives a question.
+_ASK: Final = r"(?:please )?(?:flag|report|find|list|show|alert me (?:on|about)|warn me about)"
+_WHAT: Final = r"(?P<live>non-?production )?(?P<kind>servers|instances|databases|disks|volumes)"
+_RUN: Final = r"(?: (?:that are |that |which are )?(?:running|run))"
+_ZONE: Final = r"(?: (?:in|in the time zone) (?P<zone>[A-Za-z]+(?:/[A-Za-z_+-]+)+|UTC))?"
+_TIMED: Final = (
+    ("runs_at_night", rf"{_ASK} {_WHAT}{_RUN} at night{_ZONE}"),
+    ("runs_at_night", rf"no {_WHAT} (?:may|should|must) run at night{_ZONE}"),
+    ("runs_on_weekends", rf"{_ASK} {_WHAT}{_RUN} (?:on|at) (?:the )?weekends?{_ZONE}"),
+    (
+        "runs_on_weekends",
+        rf"no {_WHAT} (?:may|should|must) run (?:on|at) (?:the )?weekends?{_ZONE}",
+    ),
+)
+_TAGGED_RULES: Final = (
+    (
+        "missing_tag",
+        rf"{_ASK} {_WHAT} (?:without|with no|missing)(?: an?| the)? (?P<tag>[\w.:-]+) tag",
+    ),
+    ("expired_tag", rf"{_ASK} {_WHAT} whose (?P<tag>[\w.:-]+) date (?:has passed|is over)"),
+    ("expired_tag", rf"{_ASK} expired {_WHAT}"),
+)
+_AWAY: Final = (
+    rf"{_ASK} {_WHAT}(?: running)? outside(?: of)? "
+    r"(?P<regions>[a-z]{2}(?:-[a-z]+)+-\d(?:(?:, | and | or )[a-z]{2}(?:-[a-z]+)+-\d)*)"
+)
+_LIMIT: Final = (
+    rf"{_ASK} non-?production servers{_RUN}? (?:for )?(?:longer|more) than "
+    r"(?P<hours>\d+(?:\.\d+)?) hours"
+)
+_KIND_OF: Final = {
+    "servers": "aws.ec2",
+    "instances": "aws.ec2",
+    "databases": "aws.rds",
+    "disks": "aws.ebs",
+    "volumes": "aws.ebs",
+}
+
+
+def _time_tag_region(text: str) -> RuleReading | None:
+    said = " ".join(text.split()).rstrip(".!")
+
+    def fits(pattern: str) -> re.Match[str] | None:
+        return re.fullmatch(pattern, said, re.IGNORECASE)
+
+    if match := fits(_LIMIT):
+        params = {"hours": float(match["hours"]), "non_production": True}
+        return RuleReading("rule", template="max_hours", params=params)
+    for template, pattern in _TIMED:
+        if not (match := fits(pattern)):
+            continue
+        if _KIND_OF[match["kind"].lower()] != "aws.ec2":
+            return _question("Night and weekend rules are for servers only.")
+        example = "'flag servers running at night in Europe/Berlin'"
+        if not match["zone"]:
+            return _question(f"Which time zone? Write for example {example}.")
+        try:
+            ZoneInfo(match["zone"])
+        except (KeyError, ValueError, OSError):
+            return _question(f"I do not know this time zone. Write for example {example}.")
+        params = {"timezone": match["zone"]}
+        if match["live"]:
+            params["non_production"] = True
+        return RuleReading("rule", template=template, params=params)
+    for template, pattern in _TAGGED_RULES:
+        if not (match := fits(pattern)) or match["live"]:
+            continue
+        written = match.groupdict().get("tag") or "ExpiresOn"
+        tag = next((t for t in SNAPSHOT_TAGS if t.lower() == written.lower()), "")
+        if not tag:
+            return _question(f"A scan keeps only these tags: {', '.join(SNAPSHOT_TAGS)}.")
+        params = {"resource": _KIND_OF[match["kind"].lower()], "tag": tag}
+        return RuleReading("rule", template=template, params=params)
+    if (match := fits(_AWAY)) and not match["live"]:
+        regions = sorted(set(re.split(r", | and | or ", match["regions"].lower())))
+        params = {"resource": _KIND_OF[match["kind"].lower()], "regions": regions}
+        return RuleReading("rule", template="outside_regions", params=params)
+    return None
+
+
 def read_rule(text: str, *, snapshot: dict[str, Any] | None = None) -> RuleReading:
     """Turn one sentence into a template with its values, a question or a refusal."""
     if not isinstance(text, str) or len(text.strip()) < 8:
         return _question("Write the kind of resource and what must be true for it.")
     if len(text) > MAX_RULE_CHARS:
         return _question(f"Write the rule in at most {MAX_RULE_CHARS} characters.")
+    exact = _time_tag_region(text)
+    if exact is not None:
+        return exact
     name_rule, low = _name_rule(text, _normal(text))
     if name_rule is not None and name_rule.status != "rule":
         return name_rule

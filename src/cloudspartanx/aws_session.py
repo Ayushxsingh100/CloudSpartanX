@@ -10,6 +10,7 @@ import re
 from typing import Any, Final
 
 import boto3
+from botocore.config import Config
 
 # Exact read-only operations used by scan_aws and account identification.
 READ_ONLY_OPERATIONS: Final[frozenset[str]] = frozenset(
@@ -66,7 +67,25 @@ READ_ONLY_OPERATIONS: Final[frozenset[str]] = frozenset(
         "iam:GetGroupPolicy",
         "iam:ListInstanceProfiles",
         "iam:ListAttachedRolePolicies",
+        "iam:ListRoleTags",
+        "iam:GetInstanceProfile",
+        "ecs:DescribeClusters",
+        "ecs:ListTaskDefinitions",
+        "elbv2:DescribeRules",
+        "elbv2:DescribeTags",
+        "elb:DescribeTags",
+        "cloudwatch:ListTagsForResource",
+        "lambda:ListTags",
+        "kms:ListResourceTags",
+        "cloudtrail:ListTags",
+        "s3:GetBucketTagging",
     }
+)
+
+# Read-only calls with a permission of their own that is not part of the scan role. Without it,
+# only the check for public disk copies is "not checked"; see docs/AWS_SETUP.md.
+OPTIONAL_READ_OPERATIONS: Final[frozenset[str]] = frozenset(
+    {"ec2:DescribeSnapshots", "ec2:DescribeSnapshotAttribute"}
 )
 
 # Calls that the AWS login itself makes for role, web identity and SSO profiles. They only hand
@@ -80,20 +99,40 @@ LOGIN_OPERATIONS: Final[frozenset[str]] = frozenset(
     }
 )
 
-# Two S3 calls need a permission with another name than the call.
+# Some calls need a permission with another name than the call.
 _IAM_ACTION_NAMES: Final = {
     "s3:ListBuckets": "s3:ListAllMyBuckets",
     "s3:GetPublicAccessBlock": "s3:GetBucketPublicAccessBlock",
+    "s3:GetBucketEncryption": "s3:GetEncryptionConfiguration",
 }
-READ_ONLY_IAM_ACTIONS: Final[frozenset[str]] = frozenset(
-    _IAM_ACTION_NAMES.get(op, op) for op in READ_ONLY_OPERATIONS
-)
+# Both kinds of load balancer use one permission prefix.
+_IAM_SERVICE_NAMES: Final = {"elbv2": "elasticloadbalancing", "elb": "elasticloadbalancing"}
+
+
+def iam_action(operation: str) -> str:
+    """The IAM permission that one call needs."""
+    named = _IAM_ACTION_NAMES.get(operation, operation)
+    service, name = named.split(":", 1)
+    return f"{_IAM_SERVICE_NAMES.get(service, service)}:{name}"
+
+
+READ_ONLY_IAM_ACTIONS: Final[frozenset[str]] = frozenset(map(iam_action, READ_ONLY_OPERATIONS))
 _ACCOUNT_IN_ARN: Final = re.compile(r"(arn:aws[\w-]*:[\w-]*:[\w-]*:)\d{8}(\d{4})(?=:)")
 
 
 def mask_accounts(text: str) -> str:
     """Hide the account number in every ARN, except its last 4 digits."""
     return _ACCOUNT_IN_ARN.sub(r"\1********\2", text)
+
+
+def error_code(exc: BaseException) -> str:
+    """A short word for a failed call. Never the message, which may hold names or secrets."""
+    response = getattr(exc, "response", None)
+    if isinstance(response, dict):
+        code = str(response.get("Error", {}).get("Code") or "")
+        if re.fullmatch(r"[A-Za-z0-9._-]{1,80}", code):
+            return code
+    return type(exc).__name__
 
 
 class ReadOnlyViolationError(Exception):
@@ -104,7 +143,8 @@ def _guard_handler(model: Any, **_kwargs: Any) -> None:
     service = getattr(getattr(model, "service_model", None), "service_name", "")
     op_name = getattr(model, "name", "")
     action = f"{service}:{op_name}"
-    if action not in READ_ONLY_OPERATIONS and action not in LOGIN_OPERATIONS:
+    allowed = READ_ONLY_OPERATIONS | OPTIONAL_READ_OPERATIONS | LOGIN_OPERATIONS
+    if action not in allowed:
         raise ReadOnlyViolationError(f"blocked non-read-only AWS call: {action}")
 
 
@@ -150,6 +190,32 @@ def create_read_only_session(
         kwargs["region_name"] = region
     session = boto3.Session(**kwargs)
     install_read_only_guard(session)
+    return session
+
+
+_BILL_CALL: Final = "ce:GetCostAndUsage"
+
+
+def _bill_guard(model: Any, **_kwargs: Any) -> None:
+    action = f"{model.service_model.service_name}:{model.name}"
+    if action != _BILL_CALL and action not in LOGIN_OPERATIONS:
+        raise ReadOnlyViolationError(f"blocked: only {_BILL_CALL} is allowed here, not {action}")
+
+
+def create_cost_explorer_session(
+    *,
+    profile: str | None = None,
+    region: str | None = None,
+) -> boto3.Session:
+    """A session for ``money bill`` alone: one call, and no repeat, because AWS charges for it."""
+    kwargs: dict[str, Any] = {}
+    if profile:
+        kwargs["profile_name"] = profile
+    if region:
+        kwargs["region_name"] = region
+    session = boto3.Session(**kwargs)
+    session.events.register("before-call.*.*", _bill_guard)
+    session._session.set_default_client_config(Config(retries={"total_max_attempts": 1}))
     return session
 
 

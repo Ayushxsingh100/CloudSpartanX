@@ -16,6 +16,8 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import sys
+import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -52,6 +54,7 @@ class WatchObservation:
     read_complete: bool
     resource_name: str = ""
     detail: str = ""
+    part: str = ""  # which account and region it was seen in
 
 
 def _parse_iso(value: str | None) -> datetime | None:
@@ -104,12 +107,22 @@ def next_watch_state(
 
 
 def _pid_alive(pid: int) -> bool:
+    """Is there a program with this number? Used only for a lock file of an older watcher."""
     if pid <= 0:
         return False
+    if sys.platform == "win32":
+        # os.kill(pid, 0) is not a test on Windows: it can send Ctrl+C to the program.
+        import ctypes
+
+        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)  # ask only
+        if not handle:
+            return False
+        code = ctypes.c_ulong()
+        ok = ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+        ctypes.windll.kernel32.CloseHandle(handle)
+        return bool(ok) and code.value == 259  # still running
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
     except PermissionError:
         return True
     except OSError:
@@ -117,37 +130,57 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+_LOCK_BYTE: Final = 2**30  # far after the text, so that the text can still be read
+
+
+def _lock_file(handle: Any) -> None:
+    """Lock an open file, or raise OSError. The system ends the lock when the program ends."""
+    if sys.platform == "win32":
+        import msvcrt
+
+        handle.seek(_LOCK_BYTE)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 class WatchLock:
-    """Crash-safe per-data-dir lock file using PID check."""
+    """One watcher for each data folder. A watcher that was ended hard holds no lock."""
 
     def __init__(self, data_dir: Path) -> None:
         self.path = Path(data_dir) / "watch.lock"
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._acquired = False
+        self._handle: Any = None
 
     def __enter__(self) -> WatchLock:
-        if self.path.exists():
-            try:
-                old_pid = int(self.path.read_text(encoding="utf-8").strip())
-            except ValueError:
-                old_pid = -1
-            if _pid_alive(old_pid) and old_pid != os.getpid():
-                raise WatchLockError(f"watcher already running in {self.path.parent}")
+        handle = self.path.open("a+", encoding="utf-8")
+        refused = WatchLockError(f"watcher already running in {self.path.parent}")
         try:
-            fd = os.open(str(self.path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            # Stale lock was present; replace once.
-            self.path.unlink(missing_ok=True)
-            fd = os.open(str(self.path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(str(os.getpid()))
-        self._acquired = True
+            _lock_file(handle)
+        except OSError:
+            handle.close()
+            raise refused from None
+        handle.seek(0)
+        # A plain number is the lock of an older watcher, which did not lock the file.
+        written = handle.read(40).strip()
+        if written.isdigit() and int(written) != os.getpid() and _pid_alive(int(written)):
+            handle.close()
+            raise refused
+        handle.seek(0)
+        handle.truncate()
+        handle.write(f"locked by {os.getpid()}")
+        handle.flush()
+        self._handle = handle
         return self
 
     def __exit__(self, *_exc: object) -> None:
-        if self._acquired:
-            self.path.unlink(missing_ok=True)
-            self._acquired = False
+        if self._handle is not None:
+            self._handle.seek(0)
+            self._handle.truncate()
+            self._handle.close()  # closing ends the lock
+            self._handle = None
 
 
 class WatchStore:
@@ -160,6 +193,7 @@ class WatchStore:
         self.conn = sqlite3.connect(str(self.db_path))
         self.conn.row_factory = sqlite3.Row
         self._init_schema()
+        self.shown: list[AlertMessage] = []  # messages with no channel, shown by the caller
 
     def close(self) -> None:
         self.conn.close()
@@ -214,8 +248,32 @@ class WatchStore:
                 complete INTEGER NOT NULL,
                 snapshot_json TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS forecasts (
+                month TEXT PRIMARY KEY,
+                result_json TEXT NOT NULL
+            );
             """)
+        # Folders of an older watcher get the new columns.
+        for table, column in (
+            ("states", "part TEXT NOT NULL DEFAULT ''"),
+            ("states", "resource_type TEXT NOT NULL DEFAULT ''"),
+            ("states", "resource_name TEXT NOT NULL DEFAULT ''"),
+            ("outbox", "next_try_at TEXT"),
+            ("snapshots", "cost_json TEXT NOT NULL DEFAULT ''"),
+        ):
+            have = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+            if column.split()[0] not in have:
+                self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
         self.conn.commit()
+
+    @staticmethod
+    def _packed(snapshot: dict[str, Any]) -> bytes:
+        return zlib.compress(json.dumps(snapshot, sort_keys=True).encode("utf-8"))
+
+    @staticmethod
+    def _unpacked(value: str | bytes) -> str:
+        """The snapshot text. Folders of an older watcher hold it as plain text."""
+        return zlib.decompress(value).decode("utf-8") if isinstance(value, bytes) else value
 
     def set_snooze(
         self,
@@ -252,24 +310,96 @@ class WatchStore:
         now: datetime,
         retention_days: int = DEFAULT_RETENTION_DAYS,
     ) -> None:
+        from cloudspartanx.money import cost_record
+
         cov = snapshot.get("coverage") or {}
         complete = 1 if cov and all(v == "complete" for v in cov.values()) else 0
         self.conn.execute(
             """
-            INSERT INTO snapshots(captured_at, account_hash, region, complete, snapshot_json)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO snapshots
+            (captured_at, account_hash, region, complete, snapshot_json, cost_json)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
             (
                 str(snapshot.get("captured_at") or now.astimezone(UTC).isoformat()),
                 str(snapshot.get("account_hash") or ""),
                 str(snapshot.get("region") or ""),
                 complete,
-                json.dumps(snapshot, sort_keys=True),
+                self._packed(snapshot),
+                json.dumps(cost_record(snapshot), sort_keys=True),
             ),
         )
         cutoff = (now.astimezone(UTC) - timedelta(days=retention_days)).isoformat()
         self.conn.execute("DELETE FROM snapshots WHERE captured_at < ?", (cutoff,))
         self.conn.commit()
+
+    def shown_counts(self) -> dict[str, int]:
+        """How often each point was in the weekly list."""
+        return json.loads(self._get_meta("weekly_shown", "{}"))
+
+    def count_shown(self, points: Sequence[str]) -> None:
+        counts = self.shown_counts()
+        for point in points:
+            counts[point] = counts.get(point, 0) + 1
+        self._set_meta("weekly_shown", json.dumps(counts, sort_keys=True))
+        self.conn.commit()
+
+    def latest_snapshot(self, account_hash: str, region: str) -> dict[str, Any] | None:
+        row = self.conn.execute(
+            "SELECT snapshot_json FROM snapshots WHERE account_hash = ? AND region = ? "
+            "ORDER BY captured_at DESC, id DESC LIMIT 1",
+            (account_hash, region),
+        ).fetchone()
+        return json.loads(self._unpacked(row["snapshot_json"])) if row else None
+
+    def money_rows(self, *, only_cost: bool = False) -> list[tuple[str, str, str, str, str]]:
+        """The saved rounds. ``only_cost`` leaves out the snapshots, which are large."""
+        wanted = "CASE WHEN cost_json = '' THEN snapshot_json ELSE '{}' END"
+        rows = self.conn.execute(
+            f"SELECT captured_at, account_hash, region, "
+            f"{wanted if only_cost else 'snapshot_json'}, cost_json "
+            "FROM snapshots ORDER BY captured_at ASC, id ASC"
+        )
+        return [(at, acc, reg, self._unpacked(snap), cost) for at, acc, reg, snap, cost in rows]
+
+    def save_forecast(self, month: str, result: dict[str, Any]) -> None:
+        """The newest forecast of a month replaces the one before."""
+        self.conn.execute(
+            "INSERT OR REPLACE INTO forecasts(month, result_json) VALUES (?, ?)",
+            (month, json.dumps(result, sort_keys=True)),
+        )
+        self.conn.commit()
+
+    def forecast_of(self, month: str) -> dict[str, Any] | None:
+        row = self.conn.execute(
+            "SELECT result_json FROM forecasts WHERE month = ?", (month,)
+        ).fetchone()
+        return json.loads(str(row["result_json"])) if row else None
+
+    def once(
+        self,
+        key: str,
+        period: str,
+        subject: str,
+        body: str,
+        *,
+        now: datetime,
+        channels: Sequence[NotifierChannel],
+    ) -> int:
+        """Queue one message, and no second one for the same ``key`` in the same ``period``."""
+        if self._get_meta(f"said:{key}") == period:
+            return 0
+        stamp = now.astimezone(UTC).isoformat()
+        message = AlertMessage(
+            message_id=make_message_id("money", key, "said", period),
+            subject=subject,
+            body=body,
+            channel_payload={"event": key, "period": period, "timestamp": stamp},
+        )
+        self._enqueue(message, channels, stamp)
+        self._set_meta(f"said:{key}", period)
+        self.conn.commit()
+        return 1
 
     def _get_meta(self, key: str, default: str = "") -> str:
         row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
@@ -309,46 +439,21 @@ class WatchStore:
         now: datetime,
         channels: Sequence[NotifierChannel] = (),
         include_names: bool = False,
+        track_visibility: bool = True,
     ) -> list[AlertMessage]:
         """Apply one round of observations and enqueue state-change messages."""
         now_utc = now.astimezone(UTC)
         now_iso = now_utc.isoformat()
         queued: list[AlertMessage] = []
 
-        # Track consecutive blind rounds across the whole watcher.
-        blind_count = int(self._get_meta("blind_rounds", "0"))
-        blind_alerted = self._get_meta("blind_alerted", "0") == "1"
-        if not round_complete:
-            blind_count += 1
-            if blind_count >= BLIND_ROUNDS_THRESHOLD and not blind_alerted:
-                mid = make_message_id("watcher", "visibility", "blind", now_iso)
-                msg = AlertMessage(
-                    message_id=mid,
-                    subject="CloudSpartanX: guard cannot see",
-                    body=(
-                        f"The guard had {blind_count} incomplete rounds in a row "
-                        "and cannot see all resources."
-                    ),
-                    channel_payload={"event": "blind", "timestamp": now_iso},
-                )
-                self._enqueue(msg, channels, now_iso)
-                queued.append(msg)
-                blind_alerted = True
-        else:
-            if blind_alerted:
-                mid = make_message_id("watcher", "visibility", "recovered", now_iso)
-                msg = AlertMessage(
-                    message_id=mid,
-                    subject="CloudSpartanX: guard can see again",
-                    body="A complete scan finished; the guard has visibility again.",
-                    channel_payload={"event": "recovered", "timestamp": now_iso},
-                )
-                self._enqueue(msg, channels, now_iso)
-                queued.append(msg)
-            blind_count = 0
-            blind_alerted = False
-        self._set_meta("blind_rounds", str(blind_count))
-        self._set_meta("blind_alerted", "1" if blind_alerted else "0")
+        if track_visibility:
+            queued += self.note_visibility(
+                "",
+                "",
+                seen=round_complete,
+                now=now_utc,
+                channels=channels,
+            )
 
         for obs in observations:
             row = self.conn.execute(
@@ -362,6 +467,14 @@ class WatchStore:
                 (obs.rule_id, obs.resource_key),
             ).fetchone()
             snooze_until = _parse_iso(str(snooze_row["snooze_until"])) if snooze_row else None
+            ended = snooze_until is not None and snooze_until <= now_utc
+            if ended and obs.read_complete and obs.status in ("alert", "warning"):
+                # The snooze is over and the problem is still there: say it once more.
+                prev = "snoozed"
+                self.conn.execute(
+                    "DELETE FROM snoozes WHERE rule_id = ? AND resource_key = ?",
+                    (obs.rule_id, obs.resource_key),
+                )
 
             new_state, nc, notify = next_watch_state(
                 prev,
@@ -373,14 +486,27 @@ class WatchStore:
 
             self.conn.execute(
                 """
-                INSERT INTO states(rule_id, resource_key, state, not_checked, updated_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO states(
+                    rule_id, resource_key, state, not_checked, updated_at,
+                    part, resource_type, resource_name
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(rule_id, resource_key) DO UPDATE SET
                     state = excluded.state,
                     not_checked = excluded.not_checked,
-                    updated_at = excluded.updated_at
+                    updated_at = excluded.updated_at,
+                    part = excluded.part
                 """,
-                (obs.rule_id, obs.resource_key, new_state, 1 if nc else 0, now_iso),
+                (
+                    obs.rule_id,
+                    obs.resource_key,
+                    new_state,
+                    1 if nc else 0,
+                    now_iso,
+                    obs.part,
+                    obs.resource_type,
+                    obs.resource_name,
+                ),
             )
             if new_state != prev:
                 self.conn.execute(
@@ -398,10 +524,11 @@ class WatchStore:
                     include_names=include_names,
                 )
                 mid = make_message_id(obs.rule_id, obs.resource_key, new_state, now_iso)
+                word = "solved" if new_state == "resolved" else new_state
                 msg = AlertMessage(
                     message_id=mid,
-                    subject=f"CloudSpartanX {new_state}: {obs.rule_id}",
-                    body=f"{label} is now {new_state}. {obs.detail}".strip(),
+                    subject=f"CloudSpartanX {word}: {obs.rule_id}",
+                    body=f"{label} is now {word}. {obs.detail}".strip(),
                     channel_payload={
                         "rule_id": obs.rule_id,
                         "state": new_state,
@@ -414,93 +541,218 @@ class WatchStore:
         self.conn.commit()
         return queued
 
-    def flush_outbox(self, channels: Sequence[NotifierChannel]) -> tuple[int, int]:
-        """Deliver unsent outbox rows (up to MAX_SEND_TRIES per row)."""
+    def note_visibility(
+        self,
+        key: str,
+        label: str,
+        *,
+        seen: bool,
+        now: datetime,
+        channels: Sequence[NotifierChannel] = (),
+    ) -> list[AlertMessage]:
+        """One message after 3 rounds in a row without a complete read, and one after them."""
+        suffix = f":{key}" if key else ""
+        where = f": {label}" if label else ""
+        now_iso = now.astimezone(UTC).isoformat()
+        count = 0 if seen else int(self._get_meta(f"blind_rounds{suffix}", "0")) + 1
+        alerted = self._get_meta(f"blind_alerted{suffix}", "0") == "1"
+        msg = None
+        if not seen and count >= BLIND_ROUNDS_THRESHOLD and not alerted:
+            alerted = True
+            msg = AlertMessage(
+                message_id=make_message_id("watcher", key or "visibility", "blind", now_iso),
+                subject=f"CloudSpartanX: guard cannot see{where}",
+                body=f"The guard had {count} rounds in a row without a complete read.",
+                channel_payload={"event": "blind", "timestamp": now_iso},
+            )
+        elif seen and alerted:
+            alerted = False
+            msg = AlertMessage(
+                message_id=make_message_id("watcher", key or "visibility", "recovered", now_iso),
+                subject=f"CloudSpartanX: guard sees again{where}",
+                body="A complete scan finished; the guard can see again.",
+                channel_payload={"event": "recovered", "timestamp": now_iso},
+            )
+        self._set_meta(f"blind_rounds{suffix}", str(count))
+        self._set_meta(f"blind_alerted{suffix}", "1" if alerted else "0")
+        if msg is not None:
+            self._enqueue(msg, channels, now_iso)
+        self.conn.commit()
+        return [msg] if msg is not None else []
+
+    def open_states(self, part: str) -> list[dict[str, Any]]:
+        """Problems of one account and region that are not solved."""
+        rows = self.conn.execute(
+            "SELECT rule_id, resource_key, state, resource_type, resource_name, part "
+            "FROM states WHERE state IN ('alert', 'warning', 'snoozed') AND (part = ? OR ? = '*') "
+            "ORDER BY rule_id, resource_key",
+            (part, part),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def flush_outbox(
+        self,
+        channels: Sequence[NotifierChannel],
+        *,
+        now: datetime | None = None,
+        pause: timedelta = timedelta(minutes=15),
+    ) -> tuple[int, int]:
+        """Deliver unsent messages, at most MAX_SEND_TRIES times each.
+
+        With ``now`` a failed message waits longer after each try. A message for which no
+        channel is set up is put into ``shown`` and is finished.
+        """
         by_name = {c.name: c for c in channels}
+        due = now.astimezone(UTC).isoformat() if now else "9999"
         rows = self.conn.execute(
             """
             SELECT message_id, channel, subject, body, payload_json, attempts
             FROM outbox
-            WHERE sent = 0 AND attempts < ?
+            WHERE sent = 0 AND attempts < ? AND (next_try_at IS NULL OR next_try_at <= ?)
             ORDER BY created_at ASC, message_id ASC
             """,
-            (MAX_SEND_TRIES,),
+            (MAX_SEND_TRIES, due),
         ).fetchall()
         sent_ok = 0
         failed = 0
+        self.shown = []
+        done = (
+            "UPDATE outbox SET sent = 1, attempts = attempts + 1 "
+            "WHERE message_id = ? AND channel = ?"
+        )
         for row in rows:
             ch = by_name.get(str(row["channel"]))
-            if ch is None:
-                continue
             msg = AlertMessage(
                 message_id=str(row["message_id"]),
                 subject=str(row["subject"]),
                 body=str(row["body"]),
                 channel_payload=json.loads(str(row["payload_json"])),
             )
+            if ch is None:
+                if msg.message_id not in {m.message_id for m in self.shown}:
+                    self.shown.append(msg)
+                self.conn.execute(done, (msg.message_id, str(row["channel"])))
+                self.conn.commit()
+                continue
             try:
                 ch.send(msg)
             except Exception as exc:
+                wait = pause * 2 ** int(row["attempts"])
+                later = (now.astimezone(UTC) + wait).isoformat() if now else None
                 self.conn.execute(
-                    "UPDATE outbox SET attempts = attempts + 1, last_error = ? "
+                    "UPDATE outbox SET attempts = attempts + 1, last_error = ?, next_try_at = ? "
                     "WHERE message_id = ? AND channel = ?",
-                    (str(exc)[:200], msg.message_id, ch.name),
+                    (str(exc)[:200], later, msg.message_id, ch.name),
                 )
                 failed += 1
             else:
-                self.conn.execute(
-                    "UPDATE outbox SET sent = 1, attempts = attempts + 1 "
-                    "WHERE message_id = ? AND channel = ?",
-                    (msg.message_id, ch.name),
-                )
+                self.conn.execute(done, (msg.message_id, ch.name))
                 sent_ok += 1
-        self.conn.commit()
+            # Marked one by one: after a crash only the message in the air is sent again.
+            self.conn.commit()
         return sent_ok, failed
 
-    def score_rules(self, *, now: datetime) -> list[dict[str, Any]]:
-        """Score rule usefulness from transition history (needs >= 14 days)."""
-        rows = self.conn.execute(
-            "SELECT rule_id, resource_key, old_state, new_state, at "
-            "FROM transitions ORDER BY at ASC"
-        ).fetchall()
-        if not rows:
-            return []
-        earliest = _parse_iso(str(rows[0]["at"]))
-        now_utc = now.astimezone(UTC)
-        days = max(0.0, (now_utc - (earliest or now_utc)).total_seconds() / 86400.0)
-        too_early = days < 14.0
+    def note_rules(self, names: Sequence[str]) -> None:
+        """Remember which rules are watched, so that a quiet rule has a score too."""
+        known = set(json.loads(self._get_meta("rules", "[]")))
+        self._set_meta("rules", json.dumps(sorted(known | set(names))))
+        self.conn.commit()
 
-        by_rule: dict[str, list[sqlite3.Row]] = {}
-        for r in rows:
-            by_rule.setdefault(str(r["rule_id"]), []).append(r)
+    def _replay(self, rules: list[dict[str, Any]]) -> list[dict[str, str]]:
+        """When each rule would have started to alert, in the saved snapshots."""
+        from cloudspartanx.guard_rules import run_rule
+
+        rows = self.conn.execute(
+            "SELECT snapshot_json FROM snapshots ORDER BY captured_at ASC, id ASC"
+        ).fetchall()
+        open_now: dict[tuple[str, str, str], set[str]] = {}
+        events: list[dict[str, str]] = []
+        for row in rows:
+            snap = json.loads(self._unpacked(row["snapshot_json"]))
+            taken = _parse_iso(str(snap.get("captured_at")))
+            if taken is None:
+                continue
+            part = (str(snap.get("account_hash")), str(snap.get("region")))
+            for rule in rules:
+                name = str(rule["policy"]["name"])
+                short, breaches, unjudged = run_rule(rule["policy"], snap, now=taken)
+                before = open_now.get((name, *part), set())
+                found = {str(b.get("ResourceKey")) for b in breaches}
+                events += [
+                    {"rule_id": name, "resource_key": key, "new_state": "alert", "at": str(taken)}
+                    for key in sorted(found - before)
+                ]
+                complete = short["snapshot_state"] == "fresh"
+                kept = before - found if not complete else before & set(unjudged)
+                events += [
+                    {
+                        "rule_id": name,
+                        "resource_key": key,
+                        "new_state": "resolved",
+                        "at": str(taken),
+                    }
+                    for key in sorted(before - found - kept)
+                ]
+                open_now[name, *part] = found | kept
+        return events
+
+    def score_rules(
+        self, *, now: datetime, rules: list[dict[str, Any]] | None = None
+    ) -> list[dict[str, Any]]:
+        """How useful each rule is, from the saved snapshots (needs 14 days of them).
+
+        With ``rules`` it says what those rules would have done in the saved snapshots.
+        """
+        if rules is None:
+            events = [
+                dict(row)
+                for row in self.conn.execute(
+                    "SELECT rule_id, resource_key, new_state, at FROM transitions "
+                    "ORDER BY at ASC, id ASC"
+                )
+            ]
+            names = set(json.loads(self._get_meta("rules", "[]")))
+        else:
+            events = self._replay(rules)
+            names = {str(r["policy"]["name"]) for r in rules}
+        names |= {str(e["rule_id"]) for e in events}
+        first = self.conn.execute("SELECT MIN(captured_at) AS at FROM snapshots").fetchone()["at"]
+        start = _parse_iso(str(first)) if first else None
+        if start is None and events:
+            start = _parse_iso(str(events[0]["at"]))
+        if start is None:
+            return []
+        now_utc = now.astimezone(UTC)
+        days = max(0.0, (now_utc - start).total_seconds() / 86400.0)
 
         out: list[dict[str, Any]] = []
-        for rule_id, events in sorted(by_rule.items()):
-            alerts = [e for e in events if e["new_state"] == "alert"]
+        for rule_id in sorted(names):
+            mine = [e for e in events if e["rule_id"] == rule_id]
+            alerts = [(i, e) for i, e in enumerate(mine) if e["new_state"] == "alert"]
             resolved_fast = 0
-            for idx, ev in enumerate(alerts):
+            for idx, ev in alerts:
                 t_alert = _parse_iso(str(ev["at"]))
-                if t_alert is None:
-                    continue
-                for later in events[idx + 1 :]:
-                    if (
-                        later["resource_key"] == ev["resource_key"]
-                        and later["new_state"] == "resolved"
-                    ):
-                        t_res = _parse_iso(str(later["at"]))
-                        if t_res and t_res - t_alert <= timedelta(hours=24):
-                            resolved_fast += 1
-                        break
-            avg_per_day = len(alerts) / max(days, 1.0)
-            hint = "too early" if too_early else ("likely too noisy" if avg_per_day > 1.0 else "ok")
+                later = next(
+                    (
+                        e
+                        for e in mine[idx + 1 :]
+                        if e["resource_key"] == ev["resource_key"] and e["new_state"] == "resolved"
+                    ),
+                    None,
+                )
+                t_res = _parse_iso(str(later["at"])) if later else None
+                if t_alert and t_res and t_res - t_alert <= timedelta(hours=24):
+                    resolved_fast += 1
+            per_day = len(alerts) / max(days, 1.0)
+            noisy = "likely too noisy" if per_day > 1.0 else "ok"
             out.append(
                 {
                     "rule_id": rule_id,
                     "history_days": round(days, 2),
                     "fired": len(alerts),
                     "resolved_within_24h": resolved_fast,
-                    "avg_alerts_per_day": round(avg_per_day, 2),
-                    "hint": hint,
+                    "avg_alerts_per_day": round(per_day, 2),
+                    "hint": "too early" if days < 14.0 else noisy,
                 }
             )
         return out

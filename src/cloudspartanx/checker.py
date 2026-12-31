@@ -14,7 +14,7 @@ import re
 import tempfile
 import uuid
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
@@ -22,6 +22,7 @@ from typing import Any, Final
 from core.application.baseline import BaselineRefused, BaselineRequest, establish_baseline
 from core.application.orchestrator import EvaluationOrchestrator, EvaluationRequest, ResultKind
 from core.application.scope_policy import StatefulFullScopePolicy
+from core.dependency.errors import DependencyInputError
 from core.dependency.invariants import SemanticBinding
 from core.domain.enums import (
     CandidateSource,
@@ -51,6 +52,8 @@ from core.terraform_model.security_rules import _FIELDS as SG_RULE_FIELDS
 from core.terraform_model.security_rules import CanonicalSecurityRule, index_rules
 
 from cloudspartanx.capacity import CapacityReport, judge_capacity, still_open
+from cloudspartanx.direction_rules import DirectionReport, judge_directions
+from cloudspartanx.engine_view import engine_view, real_names
 from cloudspartanx.expand import ExpandedFolder, expand_folder
 from cloudspartanx.rules import (
     allowed_attrs_for_product_type,
@@ -825,7 +828,7 @@ def _format_rule_reason(
     return prefix
 
 
-def _run_one_pair(
+def _engine_pair(
     old_dir: Path,
     new_dir: Path,
     source: str,
@@ -957,6 +960,17 @@ def _run_one_pair(
             extra_not_checked.append(f"engine returned {result.kind.value}: {dec_reason}")
             return NOT_CHECKED, rule_outcomes, extra_not_checked, old_statuses
         return PASS, rule_outcomes, extra_not_checked, old_statuses
+
+
+def _run_one_pair(
+    old_dir: Path, new_dir: Path, source: str, destination: str, **more: Any
+) -> tuple[str, list[RuleOutcome], list[str], dict[str, InvariantStatus]]:
+    """``_engine_pair``, where a change the engine cannot take is Not checked and not a crash."""
+    try:
+        return _engine_pair(old_dir, new_dir, source, destination, **more)
+    except DependencyInputError:
+        # For example: the change leaves no resource at all.
+        return NOT_CHECKED, [], ["the engine cannot judge this change: no resource is left"], {}
 
 
 def _attach_locations(
@@ -1105,6 +1119,10 @@ def check_folders(old_dir: Path, new_dir: Path) -> CheckReport:
 
         _check_effective_folders(old_path, new_path, report)
         report.cost = _cost_of_change(old_path, new_path)
+        if report.cost and "label" in report.cost:
+            # Names inside the expanded copy mean nothing to a person.
+            for exp in (new_exp, old_exp):
+                report.cost["label"] = exp.replace_addresses_in_text(report.cost["label"])
         _translate_report(report, old_exp, new_exp)
 
     return report
@@ -1126,6 +1144,20 @@ def _check_effective_folders(old_path: Path, new_path: Path, report: CheckReport
     unjudged, touched_network, capacity = _judge_capacity_changes(
         old_path, new_path, unjudged, touched_network
     )
+    old_source, new_source = _snapshot_folder(old_path), _snapshot_folder(new_path)
+    directions = DirectionReport()
+    if not old_source[4] and not new_source[4]:
+        directions = judge_directions(old_source[0], new_source[0], old_path, new_path)
+    unjudged = [item for item in unjudged if item not in directions.judged]
+    if touched_network and directions.quiet and old_source[2] == new_source[2]:
+        old_res, new_res = old_source[0], new_source[0]
+        moved = {
+            addr
+            for addr in old_res.keys() | new_res.keys()
+            if old_res.get(addr, ())[:2] != new_res.get(addr, ())[:2]
+            and (new_res.get(addr) or old_res[addr])[0] in _NETWORK_RESOURCE_TYPES
+        }
+        touched_network = not moved <= directions.quiet
     report.not_checked.extend(unjudged)
     report.warnings.extend(capacity.warnings)
 
@@ -1134,9 +1166,11 @@ def _check_effective_folders(old_path: Path, new_path: Path, report: CheckReport
     report.existing_problems.extend(product_report.existing_problems)
     report.not_checked.extend(product_report.not_checked)
     has_product_block = False
-    for addr, outcome, reason in capacity.results:
+    judged = [("CAPACITY-RULE", item) for item in capacity.results]
+    judged += [("DIRECTION-RULE", item) for item in directions.results]
+    for rule_id, (addr, outcome, reason) in judged:
         report.rules.append(
-            RuleOutcome("CAPACITY-RULE", "", outcome, "", f"{addr}: {reason}", resource=addr)
+            RuleOutcome(rule_id, "", outcome, "", f"{addr}: {reason}", resource=addr)
         )
         if outcome == BLOCK:
             has_product_block = True
@@ -1248,14 +1282,21 @@ def _check_effective_folders(old_path: Path, new_path: Path, report: CheckReport
             has_not_checked = True
     else:
         # A4: always run security checks even if other items are unjudged.
-        pair_outcome, pair_rules, pair_nc, _ = _run_one_pair(
-            old_path,
-            new_path,
-            "aws_instance._none",
-            "aws_db_instance._none",
-            include_func=False,
-            seed=300,
-        )
+        with tempfile.TemporaryDirectory(prefix="cloudspartanx-view-") as view:
+            old_view, new_view = engine_view(old_path, new_path, Path(view))
+            pair_outcome, pair_rules, pair_nc, _ = _run_one_pair(
+                old_view,
+                new_view,
+                "aws_instance._none",
+                "aws_db_instance._none",
+                include_func=False,
+                seed=300,
+            )
+        pair_rules = [
+            replace(r, reason=real_names(r.reason), resource=real_names(r.resource))
+            for r in pair_rules
+        ]
+        pair_nc = [real_names(item) for item in pair_nc]
         report.rules.extend(_attach_locations(pair_rules, locations))
         report.not_checked.extend(pair_nc)
         if pair_outcome == BLOCK:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -286,3 +287,22 @@ def test_cli_watch_fake_once_twice_and_guard_starter_score(
     assert main(["guard", "score", "--data", str(data_dir)]) == 0
     score_out = capsys.readouterr().out
     assert "too early" in score_out
+
+
+def test_saved_snapshots_are_small_and_old_ones_stay_readable(tmp_path: Path) -> None:
+    now = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
+    snap = {"captured_at": now.isoformat(), "account_hash": "a", "region": "us-east-1"}
+    snap["resources"] = [{"key": f"disk-{n}", "resource_type": "volume"} for n in range(200)]
+    store = WatchStore(tmp_path)
+    store.save_snapshot(snap, now=now)
+    size = store.conn.execute("SELECT length(snapshot_json) FROM snapshots").fetchone()[0]
+    assert size * 5 < len(json.dumps(snap))
+    assert store.latest_snapshot("a", "us-east-1") == snap
+    assert json.loads(store.money_rows()[0][3]) == snap
+    assert store.money_rows(only_cost=True)[0][3] == "{}"
+    # A row of an older watcher: plain text, and no cost beside it.
+    store.conn.execute(
+        "UPDATE snapshots SET snapshot_json = ?, cost_json = ''", (json.dumps(snap),)
+    )
+    assert store.latest_snapshot("a", "us-east-1") == snap
+    assert json.loads(store.money_rows(only_cost=True)[0][3]) == snap

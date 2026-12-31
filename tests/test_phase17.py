@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
+
+from cloudspartanx.checker import check_folders
 from cloudspartanx.safe_directions import (
     apply_finding_repair_state,
     judge_direction,
@@ -64,3 +69,28 @@ def test_finding_repair_lifecycle_and_superseded_approval() -> None:
 
     apply_finding_repair_state(records, finding_id="f1", action="complete_scan_clean")
     assert records[0]["state"] == "fixed"
+
+
+_KEY = 'resource "aws_kms_key" "k" {{\n  enable_key_rotation = {on}\n{more}}}\n'
+_KEEP = "  lifecycle {{\n    ignore_changes = {what}\n  }}\n"
+
+
+@pytest.mark.parametrize(
+    ("more", "outcome"),
+    [
+        ("", "PASS"),
+        ('  key_usage = "ENCRYPT_DECRYPT"\n', "PASS"),
+        (_KEEP.format(what="[description]"), "PASS"),
+        (_KEEP.format(what="all"), "NOT_CHECKED"),
+        (_KEEP.format(what="[\n description, # ]\n enable_key_rotation,\n ]"), "NOT_CHECKED"),
+        ('  customer_master_key_spec = "RSA_2048"\n', "NOT_CHECKED"),
+        ("  key_usage = var.usage\n", "NOT_CHECKED"),
+        ('  custom_key_store_id = "cks-1"\n', "NOT_CHECKED"),
+    ],
+)
+def test_a_change_that_aws_never_gets_is_no_pass(tmp_path: Path, more: str, outcome: str) -> None:
+    for name, on in (("old", "false"), ("new", "true")):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "main.tf").write_text(_KEY.format(on=on, more=more), "utf-8")
+    assert check_folders(tmp_path / "old", tmp_path / "new").outcome == outcome
+    assert check_folders(tmp_path / "new", tmp_path / "old").outcome == "BLOCK"

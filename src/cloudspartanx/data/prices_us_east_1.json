@@ -1,7 +1,9 @@
 {
  "schema": "cloudspartanx-prices-1",
  "region": "us-east-1",
+ "source": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/<service>/current/us-east-1/index.csv",
  "price_date": "2026-12-28",
+ "nat_gateway_hourly_usd": "0.045",
  "ebs_gb_month_usd": {
   "gp2": "0.1",
   "gp3": "0.08",
@@ -755,5 +757,13 @@
   "postgres|single|db.t4g.micro": "0.016",
   "postgres|single|db.t4g.small": "0.032",
   "postgres|single|db.t4g.xlarge": "0.258"
- }
+ },
+ "load_balancer_price_date": "2026-12-10",
+ "load_balancer_hourly_usd": {
+  "application": "0.0225",
+  "classic": "0.025",
+  "network": "0.0225"
+ },
+ "address_price_date": "2026-12-14",
+ "public_ip_hourly_usd": "0.005"
 }

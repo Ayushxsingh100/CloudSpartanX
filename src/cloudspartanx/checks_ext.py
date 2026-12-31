@@ -243,6 +243,7 @@ def run_extended_checks(
     db_instances: tuple[dict[str, Any], ...] | list[dict[str, Any]] = (),
     s3_buckets: tuple[str, ...] | list[str] = (),
     s3_pab_map: dict[str, bool | None] | None = None,
+    global_services: bool = True,
 ) -> ExtendedScanResult:
     """Run all Phase 7F read-only checks. Missing permissions mark Not checked and continue."""
     res = ExtendedScanResult()
@@ -318,6 +319,7 @@ def run_extended_checks(
     pab_map = s3_pab_map or {}
     enc_failed = False
     log_failed = False
+    tags_failed = False
     for bname in s3_buckets:
         entry: dict[str, Any] = {
             "public_access_blocked": pab_map.get(bname),
@@ -392,10 +394,20 @@ def run_extended_checks(
             res.not_checked.append(
                 f"s3:get_bucket_logging failed for {bname} ({_is_access_denied(exc)})"
             )
+        try:
+            entry["tags"] = s3.get_bucket_tagging(Bucket=bname).get("TagSet") or []
+        except Exception as exc:
+            code = _is_access_denied(exc)
+            entry["tags"] = [] if code == "NoSuchTagSet" else None
+            if entry["tags"] is None:
+                tags_failed = True
+                res.not_checked.append(f"s3:get_bucket_tagging failed for {bname} ({code})")
         res.s3_bucket_details[bname] = entry
 
-    res.coverage["s3:encryption"] = "failed" if enc_failed else "complete"
-    res.coverage["s3:logging"] = "failed" if log_failed else "complete"
+    if global_services:
+        res.coverage["s3:encryption"] = "failed" if enc_failed else "complete"
+        res.coverage["s3:logging"] = "failed" if log_failed else "complete"
+        res.coverage["s3:tags"] = "failed" if tags_failed else "complete"
 
     # --- Lambda (NEVER retain Environment variables) ---
     lam = session.client("lambda")
@@ -494,6 +506,16 @@ def run_extended_checks(
                 public_policy = None
                 res.coverage["lambda:policy"] = "failed"
                 res.not_checked.append(f"lambda:get_policy failed for {fname} ({code})")
+        try:
+            found = lam.list_tags(Resource=fn["FunctionArn"]).get("Tags") or {}
+            fn["Tags"] = [{"Key": k, "Value": v} for k, v in found.items()]
+            res.coverage.setdefault("lambda:tags", "complete")
+        except Exception as exc:
+            fn["Tags"] = None
+            res.coverage["lambda:tags"] = "failed"
+            res.not_checked.append(
+                f"lambda:list_tags failed for {fname} ({_is_access_denied(exc)})"
+            )
         fn["UrlAuthType"] = url_auth_type
         fn["PublicPolicy"] = public_policy
         sanitized_fns.append(fn)
@@ -534,8 +556,20 @@ def run_extended_checks(
                             sensitive_data=True,
                         )
                     )
+            tags: list[dict[str, Any]] | None = None
+            if manager == "CUSTOMER":  # nobody can tag the keys that AWS manages
+                try:
+                    found = kms.list_resource_tags(KeyId=kid).get("Tags") or []
+                    tags = [{"Key": t["TagKey"], "Value": t["TagValue"]} for t in found]
+                    res.coverage.setdefault("kms:tags", "complete")
+                except Exception as exc:
+                    res.coverage["kms:tags"] = "failed"
+                    res.not_checked.append(
+                        f"kms:list_resource_tags failed for {kid} ({_is_access_denied(exc)})"
+                    )
             kms_records.append(
                 {
+                    "Tags": tags,
                     "KeyId": kid,
                     "KeyManager": manager,
                     "KeySpec": spec,
@@ -584,8 +618,22 @@ def run_extended_checks(
                     res.not_checked.append(
                         f"cloudtrail:get_trail_status failed for {tname} ({_is_access_denied(exc)})"
                     )
+                trail_tags: list[dict[str, Any]] | None = None
+                # AWS gives the tags of a trail only in the region where the trail was made.
+                if tr.get("HomeRegion") in (None, session.region_name):
+                    try:
+                        found = ct.list_tags(ResourceIdList=[tarn]).get("ResourceTagList") or []
+                        trail_tags = [t for item in found for t in item.get("TagsList") or []]
+                        res.coverage.setdefault("cloudtrail:tags", "complete")
+                    except Exception as exc:
+                        res.coverage["cloudtrail:tags"] = "failed"
+                        res.not_checked.append(
+                            f"cloudtrail:list_tags failed for {tname} ({_is_access_denied(exc)})"
+                        )
                 ct_records.append(
                     {
+                        "Tags": trail_tags,
+                        "TrailARN": tarn,
                         "Name": tname,
                         "IsMultiRegionTrail": is_multi,
                         "IsLogging": is_logging,

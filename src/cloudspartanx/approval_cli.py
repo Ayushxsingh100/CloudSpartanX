@@ -108,9 +108,49 @@ def _verify(args: argparse.Namespace) -> int:
     return 0
 
 
+def _upload_parts(path: Path) -> list[tuple[str, dict[str, Any] | None]]:
+    """One snapshot for each part of a scan set. None for a part that cannot be sent."""
+    from cloudspartanx.scan_set import load_scan_set
+
+    index, snapshots = load_scan_set(path)
+    read = {(s["account_hash"], s["region"]): s for s in snapshots}
+    parts: list[tuple[str, dict[str, Any] | None]] = []
+    for entry in index.get("entries") or []:
+        account, region = str(entry.get("account_hash") or ""), str(entry.get("region") or "")
+        label = f"account ...{entry.get('account_last4')}, {region}"
+        body = read.get((account, region))
+        if body is None and entry.get("state") == "failed" and account and region != "all":
+            # A part that could not be read is sent as such, or the server would keep
+            # showing the older scan of this part as the newest.
+            body = {
+                "schema": "cloudspartanx-snapshot-1",
+                "captured_at": index["captured_at"],
+                "account_hash": account,
+                "account_last4": entry.get("account_last4"),
+                "region": region,
+                "coverage": {"scan:region": "failed"},
+                "resources": [],
+                "not_checked": [f"{label}: the scan of this part failed"],
+                "findings": [],
+            }
+        parts.append((label, body))
+    return parts
+
+
 def _upload(args: argparse.Namespace) -> int:
     from cloudspartanx.snapshot import load_snapshot
 
+    if args.scan_set:
+        client = ApiClient(args.project)
+        unsent = 0
+        for label, body in _upload_parts(Path(args.scan_set)):
+            if body is None:
+                unsent += 1
+                print(f"Not sent: {label} (it has no snapshot)")
+                continue
+            saved = client.call("POST", "/snapshots", body)
+            print(f"Uploaded: {label}: {saved['resource_count']} resources, state {saved['state']}")
+        return 2 if unsent else 0
     saved = ApiClient(args.project).call("POST", "/snapshots", load_snapshot(Path(args.snapshot)))
     print(f"Uploaded: {saved['resource_count']} resources, state {saved['state']}")
     return 0
@@ -177,9 +217,11 @@ def add_commands(sub: Any) -> None:
             p.add_argument("--reason", required=True)
         p.set_defaults(func=_verify if name == "verify" else _guarded(_approval))
 
-    p_up = sub.add_parser("upload", help="Upload a snapshot file to the API")
+    p_up = sub.add_parser("upload", help="Upload a snapshot file or a scan set to the API")
     p_up.add_argument("--project", required=True, help="Project ID")
-    p_up.add_argument("--snapshot", required=True, help="Snapshot JSON file")
+    source = p_up.add_mutually_exclusive_group(required=True)
+    source.add_argument("--snapshot", help="Snapshot JSON file")
+    source.add_argument("--scan-set", help="Scan set folder or scan-set.json")
     p_up.set_defaults(func=_guarded(_upload))
 
     p_drift = sub.add_parser("drift", help="Compare the Terraform state with a snapshot")

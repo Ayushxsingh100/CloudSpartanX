@@ -17,15 +17,33 @@ from cloudspartanx.identity import (
     GLOBAL_SERVICES,
     AccountRef,
     build_resource_key,
-    mask_account_numbers,
+    hide_accounts,
 )
+from cloudspartanx.phase15_checks import filter_allowed_tags, serves_http
 
 SNAPSHOT_SCHEMA: Final = "cloudspartanx-snapshot-1"
+# The tags that a snapshot keeps when the user names no other list. ``Name`` has its own field.
+SNAPSHOT_TAGS: Final[tuple[str, ...]] = ("Environment", "ExpiresOn", "Owner", "Project")
 COVERAGE_STATES: Final[frozenset[str]] = frozenset({"complete", "partial", "failed", "not_asked"})
 DEFAULT_FRESHNESS_HOURS: Final = 24
 
 
 MAX_FUTURE_MINUTES: Final = 10
+
+OPTIONAL_COVERAGE: Final = frozenset({"ec2:ebs_snapshots"})
+
+# Attributes that were added for the money guard. Older snapshots do not have them.
+_ADDED_LATER: Final = frozenset(
+    {
+        "platform",
+        "lifecycle",
+        "db_instance_class",
+        "allocated_storage",
+        "storage_type",
+        "multi_az",
+        "status",
+    }
+)
 
 # The only resource types, reads and attributes a snapshot may hold.
 SNAPSHOT_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
@@ -50,6 +68,8 @@ SNAPSHOT_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
                 "subnet_id",
                 "security_group_ids",
                 "instance_profile",
+                "platform",
+                "lifecycle",
             }
         ),
     ),
@@ -85,6 +105,11 @@ SNAPSHOT_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
                 "deletion_protection",
                 "security_group_ids",
                 "db_subnet_group",
+                "db_instance_class",
+                "allocated_storage",
+                "storage_type",
+                "multi_az",
+                "status",
             }
         ),
     ),
@@ -118,6 +143,7 @@ SNAPSHOT_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
         "ec2:nat_gateways",
         frozenset({"vpc_id", "subnet_id", "state", "connectivity_type"}),
     ),
+    ("ec2", "ebs_snapshot"): ("ec2:ebs_snapshots", frozenset({"volume_id", "size", "public"})),
     ("ec2", "eip"): (
         "ec2:addresses",
         frozenset({"allocation_id", "instance_id", "association_id", "public_ip"}),
@@ -149,11 +175,21 @@ SNAPSHOT_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
     ),
     ("elbv2", "listener"): (
         "elbv2:listeners",
-        frozenset({"load_balancer_arn", "port", "protocol", "redirects_https"}),
+        frozenset({"load_balancer_arn", "port", "protocol", "redirects_https", "forwards_http"}),
     ),
     ("elbv2", "target_group"): (
         "elbv2:target_groups",
-        frozenset({"vpc_id", "protocol", "port", "target_type", "healthy_targets"}),
+        frozenset(
+            {
+                "vpc_id",
+                "protocol",
+                "port",
+                "target_type",
+                "healthy_targets",
+                "targets",
+                "load_balancer_arns",
+            }
+        ),
     ),
     ("elb", "classic_load_balancer"): (
         "elb:load_balancers",
@@ -186,7 +222,8 @@ def check_resource_record(rec: Any, *, account_hash: str, region: str) -> str | 
 
     Values are never repeated in the message, because a refused value may be a secret.
     """
-    if not isinstance(rec, dict) or set(rec) != _RECORD_FIELDS:
+    # ``tags`` is newer than the other fields, so a record without it is still accepted.
+    if not isinstance(rec, dict) or set(rec) - {"tags"} != _RECORD_FIELDS:
         return "a resource record has missing or unknown fields"
     shape = SNAPSHOT_SHAPE.get((str(rec["service"]), str(rec["resource_type"])))
     if shape is None:
@@ -197,6 +234,13 @@ def check_resource_record(rec: Any, *, account_hash: str, region: str) -> str | 
     for name, limit in (("aws_id", 300), ("region", 64), ("name", 300)):
         if not isinstance(rec[name], str) or len(rec[name]) > limit:
             return f"a resource record has an invalid {name}"
+    tags = rec.get("tags")
+    if tags is not None and not (
+        isinstance(tags, dict)
+        and len(tags) <= 50
+        and all(isinstance(v, str) and len(k) <= 128 and len(v) <= 300 for k, v in tags.items())
+    ):
+        return "a resource record has invalid tags"
     attrs = rec["attributes"]
     if not isinstance(attrs, dict) or not set(attrs) <= allowed:
         return f"a {rec['service']}:{rec['resource_type']} record has attributes that are refused"
@@ -238,15 +282,27 @@ def _strings(values: Any) -> list[str]:
     return sorted({str(v) for v in values if v})
 
 
+def _unread_or(values: Any) -> list[str] | None:
+    """A sorted list, or None when the list was not read."""
+    return None if values is None else _strings(values)
+
+
+def _listener_sends(listener: Any) -> tuple[bool | None, bool | None]:
+    """(sends HTTP to HTTPS, passes plain HTTP on). None when the rules were not read."""
+    actions = listener.get("DefaultActions")
+    if not isinstance(actions, list) or not actions:
+        return None, None
+    rules = listener.get("Rules")
+    sets = [actions, *(r.get("Actions") or [] for r in rules or [] if not r.get("IsDefault"))]
+    forwards: bool | None = any(map(serves_http, sets))
+    if not forwards and rules is None:
+        forwards = None
+    return not serves_http(actions), forwards
+
+
 def _tag_name(tags: Any) -> str:
-    """Extract only the ``Name`` tag; all other tags are dropped."""
-    if not isinstance(tags, list):
-        return ""
-    for item in tags:
-        if isinstance(item, dict) and item.get("Key") == "Name":
-            val = item.get("Value")
-            return str(val) if val is not None else ""
-    return ""
+    """The ``Name`` tag, with anything that looks like a secret removed."""
+    return filter_allowed_tags(tags, allowed=("Name",)).get("Name", "")
 
 
 def _parse_iso(ts: str | None) -> datetime | None:
@@ -272,6 +328,7 @@ def _resource_record(
     name: str,
     attributes: dict[str, Any],
     read_name: str,
+    tags: Any = None,
 ) -> dict[str, Any]:
     reg = "global" if service in GLOBAL_SERVICES else region
     key = build_resource_key(
@@ -291,7 +348,30 @@ def _resource_record(
         "name": name,
         "read": read_name,
         "attributes": attributes,
+        "tags": tags,
     }
+
+
+def _hidden(
+    rec: dict[str, Any], account_ref: AccountRef, region: str, tag_names: tuple[str, ...]
+) -> dict[str, Any]:
+    own = account_ref.account_hash
+    out = {
+        **rec,
+        "aws_id": hide_accounts(rec["aws_id"], own),
+        "name": hide_accounts(rec["name"], own),
+        "attributes": hide_accounts(rec["attributes"], own),
+    }
+    if rec["tags"] is not None:  # None stays None: the tags were not read
+        out["tags"] = hide_accounts(filter_allowed_tags(rec["tags"], allowed=tag_names), own)
+    out["key"] = build_resource_key(
+        account_hash=own,
+        region=None if rec["service"] in GLOBAL_SERVICES else region,
+        service=rec["service"],
+        resource_type=rec["resource_type"],
+        aws_id=out["aws_id"],
+    )
+    return out
 
 
 def _s3_records(
@@ -315,6 +395,7 @@ def _s3_records(
                 "access_logging": detail.get("access_logging"),
             },
             read_name="s3:buckets",
+            tags=detail.get("tags"),
         )
         if rec["key"] is None:
             not_checked.append("s3 bucket missing required identity field")
@@ -330,9 +411,11 @@ def build_snapshot(
     coverage: dict[str, str],
     captured_at: datetime | None = None,
     not_checked: list[str] | tuple[str, ...] = (),
+    tag_names: tuple[str, ...] = SNAPSHOT_TAGS,
 ) -> dict[str, Any]:
     """Build a ``cloudspartanx-snapshot-1`` dict using strictly allowlisted fields."""
     ts = (captured_at or datetime.now(UTC)).astimezone(UTC).isoformat()
+    kept = {} if tag_names == SNAPSHOT_TAGS else {"tags_kept": sorted(tag_names)}
     norm_coverage: dict[str, str] = {}
     for k, v in sorted(coverage.items()):
         norm_coverage[str(k)] = v if v in COVERAGE_STATES else "failed"
@@ -351,6 +434,7 @@ def build_snapshot(
                 name=_tag_name(v.get("Tags")),
                 attributes={"cidr_block": v.get("CidrBlock"), "is_default": v.get("IsDefault")},
                 read_name="ec2:vpcs",
+                tags=v.get("Tags", []),
             )
         )
 
@@ -370,6 +454,7 @@ def build_snapshot(
                     "map_public_ip_on_launch": s.get("MapPublicIpOnLaunch"),
                 },
                 read_name="ec2:subnets",
+                tags=s.get("Tags", []),
             )
         )
 
@@ -395,6 +480,7 @@ def build_snapshot(
                     "is_main": any(a.get("Main") for a in (rt.get("Associations") or [])),
                 },
                 read_name="ec2:route_tables",
+                tags=rt.get("Tags", []),
             )
         )
 
@@ -415,6 +501,7 @@ def build_snapshot(
                     )
                 },
                 read_name="ec2:internet_gateways",
+                tags=igw.get("Tags", []),
             )
         )
 
@@ -442,8 +529,11 @@ def build_snapshot(
                         for sg in (inst.get("SecurityGroups") or [])
                         if sg.get("GroupId")
                     ),
+                    "platform": inst.get("PlatformDetails"),
+                    "lifecycle": inst.get("InstanceLifecycle"),
                 },
                 read_name="ec2:instances",
+                tags=inst.get("Tags", []),
             )
         )
 
@@ -458,6 +548,7 @@ def build_snapshot(
                 name=str(sg.get("GroupName") or ""),
                 attributes={"vpc_id": sg.get("VpcId")},
                 read_name="ec2:security_groups",
+                tags=sg.get("Tags", []),
             )
         )
 
@@ -482,6 +573,7 @@ def build_snapshot(
                     "prefix_list_id": rule.get("PrefixListId"),
                 },
                 read_name="ec2:security_group_rules",
+                tags=rule.get("Tags", []),
             )
         )
 
@@ -506,8 +598,14 @@ def build_snapshot(
                         for sg in (db.get("VpcSecurityGroups") or [])
                         if sg.get("VpcSecurityGroupId")
                     ),
+                    "db_instance_class": db.get("DBInstanceClass"),
+                    "allocated_storage": db.get("AllocatedStorage"),
+                    "storage_type": db.get("StorageType"),
+                    "multi_az": db.get("MultiAZ"),
+                    "status": db.get("DBInstanceStatus"),
                 },
                 read_name="rds:db_instances",
+                tags=db.get("TagList", []),
             )
         )
 
@@ -527,6 +625,7 @@ def build_snapshot(
                     ),
                 },
                 read_name="rds:db_subnet_groups",
+                tags=None,
             )
         )
 
@@ -549,6 +648,7 @@ def build_snapshot(
                     ),
                 },
                 read_name="ec2:volumes",
+                tags=vol.get("Tags", []),
             )
         )
 
@@ -571,6 +671,7 @@ def build_snapshot(
                     "security_group_ids": _strings(fn.get("SecurityGroupIds") or []),
                 },
                 read_name="lambda:functions",
+                tags=fn.get("Tags"),
             )
         )
 
@@ -590,6 +691,7 @@ def build_snapshot(
                     "rotation_enabled": key_rec.get("RotationEnabled"),
                 },
                 read_name="kms:keys",
+                tags=key_rec.get("Tags"),
             )
         )
 
@@ -607,6 +709,7 @@ def build_snapshot(
                     "is_logging": trail.get("IsLogging"),
                 },
                 read_name="cloudtrail:trails",
+                tags=trail.get("Tags"),
             )
         )
 
@@ -630,6 +733,26 @@ def build_snapshot(
                     "connectivity_type": nat.get("ConnectivityType"),
                 },
                 read_name="ec2:nat_gateways",
+                tags=nat.get("Tags", []),
+            )
+        )
+
+    for copy in getattr(inventory, "ebs_snapshots", ()):
+        resources.append(
+            _resource_record(
+                account_ref=account_ref,
+                region=region,
+                service="ec2",
+                resource_type="ebs_snapshot",
+                aws_id=copy.get("SnapshotId"),
+                name=_tag_name(copy.get("Tags")),
+                attributes={
+                    "volume_id": copy.get("VolumeId"),
+                    "size": copy.get("VolumeSize"),
+                    "public": copy.get("Public"),
+                },
+                read_name="ec2:ebs_snapshots",
+                tags=copy.get("Tags", []),
             )
         )
 
@@ -649,6 +772,7 @@ def build_snapshot(
                     "public_ip": eip.get("PublicIp"),
                 },
                 read_name="ec2:addresses",
+                tags=eip.get("Tags", []),
             )
         )
 
@@ -666,6 +790,7 @@ def build_snapshot(
                     "running_tasks_count": cluster.get("runningTasksCount"),
                 },
                 read_name="ecs:clusters",
+                tags=cluster.get("Tags"),
             )
         )
 
@@ -690,6 +815,7 @@ def build_snapshot(
                     "target_group_arns": _strings(svc.get("target_group_arns") or []),
                 },
                 read_name="ecs:services",
+                tags=svc.get("Tags"),
             )
         )
 
@@ -710,6 +836,7 @@ def build_snapshot(
                     "privileged": td.get("privileged"),
                 },
                 read_name="ecs:task_definitions",
+                tags=td.get("Tags"),
             )
         )
 
@@ -733,6 +860,7 @@ def build_snapshot(
                     "state": (lb.get("State") or {}).get("Code"),
                 },
                 read_name="elbv2:load_balancers",
+                tags=lb.get("Tags"),
             )
         )
 
@@ -749,9 +877,11 @@ def build_snapshot(
                     "load_balancer_arn": lst.get("LoadBalancerArn"),
                     "port": lst.get("Port"),
                     "protocol": lst.get("Protocol"),
-                    "redirects_https": lst.get("redirects_https"),
+                    "redirects_https": _listener_sends(lst)[0],
+                    "forwards_http": _listener_sends(lst)[1],
                 },
                 read_name="elbv2:listeners",
+                tags=lst.get("Tags"),
             )
         )
 
@@ -770,8 +900,11 @@ def build_snapshot(
                     "port": tg.get("Port"),
                     "target_type": tg.get("TargetType"),
                     "healthy_targets": tg.get("healthy_targets"),
+                    "targets": _unread_or(tg.get("targets")),
+                    "load_balancer_arns": _strings(tg.get("LoadBalancerArns") or []),
                 },
                 read_name="elbv2:target_groups",
+                tags=tg.get("Tags"),
             )
         )
 
@@ -794,6 +927,7 @@ def build_snapshot(
                     ),
                 },
                 read_name="elb:load_balancers",
+                tags=clb.get("Tags"),
             )
         )
 
@@ -818,6 +952,7 @@ def build_snapshot(
                     ),
                 },
                 read_name="autoscaling:groups",
+                tags=asg.get("Tags"),
             )
         )
 
@@ -841,6 +976,7 @@ def build_snapshot(
                     "metric_name": alarm.get("MetricName"),
                 },
                 read_name="cloudwatch:alarms",
+                tags=alarm.get("Tags"),
             )
         )
 
@@ -857,6 +993,7 @@ def build_snapshot(
                     "role_names": _strings(r.get("RoleName") for r in (iprof.get("Roles") or [])),
                 },
                 read_name="iam:instance_profiles",
+                tags=iprof.get("Tags"),
             )
         )
 
@@ -870,14 +1007,17 @@ def build_snapshot(
                 aws_id=role.get("RoleName"),
                 name=str(role.get("RoleName") or ""),
                 attributes={
-                    "inline_policies": _strings(role.get("inline_policies") or []),
-                    "policy_arns": _strings(role.get("policy_arns") or []),
+                    "inline_policies": _unread_or(role.get("inline_policies")),
+                    "policy_arns": _unread_or(role.get("policy_arns")),
                     "public_trust": role.get("public_trust"),
                 },
                 read_name="iam:roles",
+                tags=role.get("Tags"),
             )
         )
 
+    # No account number leaves this function, and the keys are made from the hidden names.
+    resources = [_hidden(rec, account_ref, region, tag_names) for rec in resources]
     for rec in resources:
         if rec["key"] is None:
             extra_nc.append(
@@ -895,15 +1035,23 @@ def build_snapshot(
         "region": region,
         "coverage": norm_coverage,
         "resources": resources,
-        "not_checked": sorted(set(extra_nc)),
+        "not_checked": sorted(set(hide_accounts(extra_nc, account_ref.account_hash))),
+        **kept,
     }
 
 
-def observed_findings(scan: Any, *, account_ref: AccountRef, region: str) -> list[dict[str, Any]]:
-    """Turn the findings of a scan into the ``findings`` list that the API accepts."""
+def observed_findings(
+    scan: Any, *, account_ref: AccountRef, region: str, describe: bool = False
+) -> list[dict[str, Any]]:
+    """Turn the findings of a scan into the ``findings`` list that the API accepts.
+
+    With ``describe`` each one also says in words what it is, for the scan set.
+    """
     out: list[dict[str, Any]] = []
 
     def _add(service: str, rtype: str, aws_id: str, rule: str, cause: str, **more: Any) -> None:
+        aws_id = hide_accounts(aws_id, account_ref.account_hash)
+        cause = hide_accounts(cause, account_ref.account_hash)
         key = build_resource_key(
             account_hash=account_ref.account_hash,
             region=region,
@@ -911,6 +1059,9 @@ def observed_findings(scan: Any, *, account_ref: AccountRef, region: str) -> lis
             resource_type=rtype,
             aws_id=aws_id,
         )
+        text = hide_accounts(str(more.pop("description", "")), account_ref.account_hash)
+        if describe:
+            more["description"] = text
         if key is not None:
             out.append({"resource_key": key, "rule": rule, "cause": cause, **more})
 
@@ -925,6 +1076,7 @@ def observed_findings(scan: Any, *, account_ref: AccountRef, region: str) -> lis
                 f.rule_id,
                 f.finding_type,
                 f"source={rule.get('CidrIpv4') or rule.get('CidrIpv6') or 'internet'}",
+                description=f.description,
                 severity=f.severity,
                 required_reads=["ec2:security_group_rules"],
                 internet_reachable=True,
@@ -938,6 +1090,7 @@ def observed_findings(scan: Any, *, account_ref: AccountRef, region: str) -> lis
                 f.rule_id,
                 f.finding_type,
                 "public_access_block=incomplete",
+                description=f.description,
                 severity=f.severity,
                 required_reads=["s3:buckets", "s3:public_access"],
                 internet_reachable=None,
@@ -948,9 +1101,10 @@ def observed_findings(scan: Any, *, account_ref: AccountRef, region: str) -> lis
             _add(
                 "iam",
                 "policy",
-                mask_account_numbers(f.rule_id),
+                f.rule_id,
                 f.finding_type,
                 "full_admin=true",
+                description=f.description,
                 severity=f.severity,
                 required_reads=["iam:policies"],
                 internet_reachable=None,
@@ -966,13 +1120,14 @@ def observed_findings(scan: Any, *, account_ref: AccountRef, region: str) -> lis
             f.aws_id,
             f.finding_type,
             f.cause,
+            description=f.description,
             severity=f.severity,
             required_reads=list(f.required_reads),
             internet_reachable=f.internet_reachable,
             reaches_db=f.reaches_db,
             sensitive_data=f.sensitive_data,
         )
-    return out
+    return sorted(out, key=lambda f: (f["resource_key"], f["rule"], f["cause"]))
 
 
 def write_snapshot(snapshot: dict[str, Any], path: Path) -> Path:
@@ -988,6 +1143,23 @@ def load_snapshot(path: Path) -> dict[str, Any]:
     return data
 
 
+def states_that_count(coverage: dict[str, Any]) -> set[str]:
+    """The read states that say whether a snapshot is whole.
+
+    A region outside the home region does not ask for S3 and IAM, because the home region reads
+    them. That is not a gap, as long as the snapshot has regional reads of its own.
+    """
+    services = {name: str(name).split(":")[0] for name in coverage}
+    regional = any(service not in GLOBAL_SERVICES for service in services.values())
+    return {
+        state
+        for name, state in coverage.items()
+        # A read with an optional permission does not make the rest of a snapshot incomplete.
+        if name not in OPTIONAL_COVERAGE
+        and not (regional and state == "not_asked" and services[name] in GLOBAL_SERVICES)
+    }
+
+
 def snapshot_freshness(
     snapshot: dict[str, Any],
     *,
@@ -998,7 +1170,7 @@ def snapshot_freshness(
     coverage = snapshot.get("coverage")
     if not isinstance(coverage, dict) or not coverage:
         return "unknown"
-    states = set(coverage.values())
+    states = states_that_count(coverage)
     if states & {"partial", "failed"}:
         return "partial"
     if states - {"complete", "not_asked"} or "complete" not in states:
@@ -1106,7 +1278,14 @@ def diff_snapshots(
         else:
             old_attrs = old_map[key].get("attributes") or {}
             new_attrs = new_map[key].get("attributes") or {}
-            if old_attrs != new_attrs or old_map[key].get("name") != new_map[key].get("name"):
+            # A field that older snapshots never had is not a change.
+            new_attrs = {
+                k: v for k, v in new_attrs.items() if k in old_attrs or k not in _ADDED_LATER
+            }
+            old_tags, new_tags = old_map[key].get("tags"), new_map[key].get("tags")
+            tags_differ = None not in (old_tags, new_tags) and old_tags != new_tags
+            renamed = old_map[key].get("name") != new_map[key].get("name")
+            if old_attrs != new_attrs or renamed or tags_differ:
                 changed.append(
                     {
                         "key": key,

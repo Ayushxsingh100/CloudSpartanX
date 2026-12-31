@@ -142,9 +142,9 @@ def plan_change_request(
             return ChangePlan(status="refused", message=reason)
 
     # Check if the request names a specific resource that does not exist
-    for match in re.finditer(r"aws_instance\.([A-Za-z0-9_-]+)", text):
-        addr = f"aws_instance.{match.group(1)}"
-        if addr not in resources:
+    for match in re.finditer(r"(?:module\.[A-Za-z0-9_-]+\.)*aws_instance\.[A-Za-z0-9_-]+", text):
+        addr = match.group(0).rstrip(".")
+        if addr not in resources and not any(r.endswith(f".{addr}") for r in resources):
             return ChangePlan(
                 status="refused",
                 message=f"resource does not exist in code: {addr}",
@@ -153,9 +153,12 @@ def plan_change_request(
     def _named(name: str) -> bool:
         return bool(re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-])", text))
 
-    matched = [a for a in sorted(resources) if _named(a)] or [
-        a for a in sorted(resources) if _named(a.split(".")[-1])
-    ]
+    matched = (
+        [a for a in sorted(resources) if _named(a)]
+        # A server in a module, named without its module.
+        or [a for a in sorted(resources) if _named(".".join(a.split(".")[-2:]))]
+        or [a for a in sorted(resources) if _named(a.split(".")[-1])]
+    )
     if not matched:
         if _OTHER_THING_RE.search(text):
             return ChangePlan(
@@ -182,7 +185,7 @@ def plan_change_request(
 
     # Judge the words without the resource name, so a server called "web-2" adds no number.
     words = text
-    for name in (target, target.split(".")[-1]):
+    for name in (target, ".".join(target.split(".")[-2:]), target.split(".")[-1]):
         words = re.sub(rf"(?<![\w.-]){re.escape(name)}(?![\w-])", " ", words)
     words = re.sub(r"\bec2\b", " ", words, flags=re.IGNORECASE)
     if _ADD_RE.search(words) and not re.search(r"\d", words):

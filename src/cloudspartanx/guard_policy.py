@@ -7,6 +7,7 @@ import ipaddress
 import json
 import re
 from typing import Any, Final
+from zoneinfo import ZoneInfo
 
 ALLOWED_POLICY_FIELDS: Final[frozenset[str]] = frozenset(
     {"name", "resource", "filters", "description"}
@@ -37,10 +38,31 @@ ALLOWED_OPS: Final[frozenset[str]] = frozenset(
         "present",
     }
 )
-ALLOWED_FILTER_TYPES: Final[frozenset[str]] = frozenset({"value", "instance-age", "ingress"})
+# Filters about time, tags and regions. Each lists the other keys it takes.
+_EXTRA_FILTERS: Final[dict[str, frozenset[str]]] = {
+    "runs-at-night": frozenset({"timezone", "start", "end"}),
+    "runs-on-weekend": frozenset({"timezone"}),
+    "missing-tag": frozenset({"tag"}),
+    "expired-tag": frozenset({"tag"}),
+    "outside-regions": frozenset({"regions"}),
+    "not-production": frozenset(),
+}
+ALLOWED_FILTER_TYPES: Final[frozenset[str]] = frozenset(
+    {"value", "instance-age", "ingress", *_EXTRA_FILTERS}
+)
 ALLOWED_RESOURCE_FIELDS: Final[dict[str, frozenset[str]]] = {
     "aws.ec2": frozenset(
-        {"InstanceId", "InstanceType", "State", "LaunchTime", "Name", "VpcId", "SubnetId"}
+        {
+            "InstanceId",
+            "InstanceType",
+            "State",
+            "LaunchTime",
+            "Name",
+            "VpcId",
+            "SubnetId",
+            "Tags",
+            "Region",
+        }
     ),
     "aws.security-group": frozenset({"GroupId", "GroupName", "VpcId", "IpPermissions"}),
     "aws.rds": frozenset(
@@ -51,9 +73,13 @@ ALLOWED_RESOURCE_FIELDS: Final[dict[str, frozenset[str]]] = {
             "StorageEncrypted",
             "BackupRetentionPeriod",
             "DeletionProtection",
+            "Tags",
+            "Region",
         }
     ),
-    "aws.ebs": frozenset({"VolumeId", "Size", "VolumeType", "Encrypted", "State", "Attachments"}),
+    "aws.ebs": frozenset(
+        {"VolumeId", "Size", "VolumeType", "Encrypted", "State", "Attachments", "Tags", "Region"}
+    ),
     "aws.s3": frozenset({"Name", "public_access_blocked", "default_encryption", "access_logging"}),
 }
 
@@ -158,6 +184,41 @@ def _check_regex(pattern: Any) -> None:
         raise PolicyRejectedError(f"invalid regex: {exc}") from exc
 
 
+def _validate_extra(flt: dict[str, Any], resource: str, fields_used: set[str]) -> None:
+    ftype = str(flt["type"])
+    extra = set(flt) - _EXTRA_FILTERS[ftype] - {"type"}
+    missing = _EXTRA_FILTERS[ftype] - set(flt)
+    if extra or missing:
+        raise PolicyRejectedError(f"wrong fields in {ftype}: {sorted(extra | missing)}")
+    if ftype in ("runs-at-night", "runs-on-weekend"):
+        if resource != "aws.ec2":
+            raise PolicyRejectedError(f"{ftype} is only allowed on aws.ec2")
+        try:
+            ZoneInfo(str(flt["timezone"]))
+        except (KeyError, ValueError, OSError) as exc:
+            raise PolicyRejectedError("unknown time zone") from exc
+        if ftype == "runs-at-night" and not all(
+            isinstance(flt[k], int) and 0 <= flt[k] <= 23 for k in ("start", "end")
+        ):
+            raise PolicyRejectedError("night starts and ends at a whole hour from 0 to 23")
+        fields_used.add("State")
+        return
+    field_name = "Region" if ftype == "outside-regions" else "Tags"
+    if field_name not in ALLOWED_RESOURCE_FIELDS[resource]:
+        raise PolicyRejectedError(f"{ftype} is not allowed on {resource}")
+    if ftype == "outside-regions" and not (
+        isinstance(flt["regions"], list)
+        and flt["regions"]
+        and all(isinstance(r, str) and r for r in flt["regions"])
+    ):
+        raise PolicyRejectedError("outside-regions needs a list of regions")
+    if ftype in ("missing-tag", "expired-tag") and not (
+        isinstance(flt["tag"], str) and 0 < len(flt["tag"]) <= 128
+    ):
+        raise PolicyRejectedError(f"{ftype} needs a tag name")
+    fields_used.add(field_name)
+
+
 def _validate_filter(
     flt: Any,
     resource: str,
@@ -190,6 +251,9 @@ def _validate_filter(
     if ftype is not None:
         if ftype not in ALLOWED_FILTER_TYPES:
             raise PolicyRejectedError(f"filter type not allowed: {ftype}")
+        if ftype in _EXTRA_FILTERS:
+            _validate_extra(flt, resource, fields_used)
+            return
         if ftype == "instance-age":
             if resource != "aws.ec2":
                 raise PolicyRejectedError("instance-age is only allowed on aws.ec2")

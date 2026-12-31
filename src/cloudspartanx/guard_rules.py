@@ -23,7 +23,7 @@ def prepare_rule(template: str, params: dict[str, Any]) -> dict[str, Any]:
     """Build a rule from a template and prove it on made-up cases. Raises ValueError if it fails."""
     if template not in TEMPLATE_PARAMS or not isinstance(params, dict):
         raise ValueError("unknown kind of rule")
-    if set(params) - {"only_ids"} != set(TEMPLATE_PARAMS[template]):
+    if set(params) - {"only_ids", "non_production"} != set(TEMPLATE_PARAMS[template]):
         needed = ", ".join(TEMPLATE_PARAMS[template]) or "no values"
         raise ValueError(f"this kind of rule needs: {needed}")
     if "only_ids" in params and not (

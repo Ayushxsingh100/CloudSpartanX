@@ -7,6 +7,7 @@ errors, or the SQLite state database.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import html
 import json
@@ -14,6 +15,7 @@ import os
 import re
 import smtplib
 import urllib.error
+import urllib.parse
 import urllib.request
 from abc import ABC, abstractmethod
 from collections.abc import Callable
@@ -81,6 +83,36 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         raise ValueError("webhook redirects are not allowed")
 
 
+_LOOPBACK: Final = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _local(host: str) -> bool:
+    """A server on this computer, and the user said that it may be used."""
+    return os.environ.get("CSX_NOTIFY_ALLOW_LOCAL", "") == "1" and host in _LOOPBACK
+
+
+def _opener(url: str) -> Any:
+    handlers: list[Any] = [_NoRedirect()]
+    if _local(urllib.parse.urlparse(url).hostname or ""):
+        handlers.append(urllib.request.ProxyHandler({}))
+    return urllib.request.build_opener(*handlers)
+
+
+def _no_secrets(send: Callable[..., None]) -> Callable[..., None]:
+    """Only our own sentences leave a channel. A library's text can quote a setting."""
+
+    @functools.wraps(send)
+    def safe(self: NotifierChannel, message: AlertMessage) -> None:
+        try:
+            send(self, message)
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            raise RuntimeError(f"{self.name} send failed ({type(exc).__name__})") from None
+
+    return safe
+
+
 class TelegramChannel(NotifierChannel):
     name = "telegram"
 
@@ -95,12 +127,17 @@ class TelegramChannel(NotifierChannel):
         self.chat_id_env = chat_id_env
         self._opener = opener
 
+    @_no_secrets
     def send(self, message: AlertMessage) -> None:
         token = os.environ.get(self.token_env, "").strip()
         chat_id = os.environ.get(self.chat_id_env, "").strip()
         if not token or not chat_id:
             raise RuntimeError("telegram credentials missing in environment")
-        url = f"https://api.telegram.org/bot{token}/sendMessage"
+        base = os.environ.get("CSX_TELEGRAM_API_URL", "").strip() or "https://api.telegram.org"
+        parsed = urllib.parse.urlparse(base)
+        if parsed.scheme != "https" and not _local(parsed.hostname or ""):
+            raise RuntimeError("telegram address must use https")
+        url = f"{base.rstrip('/')}/bot{token}/sendMessage"
         payload = {
             "chat_id": chat_id,
             "text": f"<b>{html.escape(message.subject)}</b>\n{html.escape(message.body)}",
@@ -113,7 +150,7 @@ class TelegramChannel(NotifierChannel):
             method="POST",
             headers={"Content-Type": "application/json"},
         )
-        client = self._opener or urllib.request.build_opener(_NoRedirect())
+        client = self._opener or _opener(url)
         try:
             with client.open(req, timeout=10.0) as resp:
                 status = int(getattr(resp, "status", 200))
@@ -138,11 +175,13 @@ class SlackWebhookChannel(NotifierChannel):
         self._opener = opener
         self._validate_url = validate_url
 
+    @_no_secrets
     def send(self, message: AlertMessage) -> None:
         url = os.environ.get(self.url_env, "").strip()
         if not url:
             raise RuntimeError("slack webhook URL missing in environment")
-        self._validate_url(url)
+        if not _local(urllib.parse.urlparse(url).hostname or ""):
+            self._validate_url(url)
         text = f"*{escape_markdown(message.subject)}*\n{escape_markdown(message.body)}"
         req = urllib.request.Request(
             url,
@@ -150,7 +189,7 @@ class SlackWebhookChannel(NotifierChannel):
             method="POST",
             headers={"Content-Type": "application/json"},
         )
-        client = self._opener or urllib.request.build_opener(_NoRedirect())
+        client = self._opener or _opener(url)
         try:
             with client.open(req, timeout=10.0) as resp:
                 status = int(getattr(resp, "status", 200))
@@ -176,12 +215,14 @@ class SignedWebhookChannel(NotifierChannel):
         self._opener = opener
         self._validate_url = validate_url
 
+    @_no_secrets
     def send(self, message: AlertMessage) -> None:
         url = os.environ.get(self.url_env, "").strip()
         secret = os.environ.get(self.secret_env, "").strip()
         if not url or not secret:
             raise RuntimeError("webhook URL or signing secret missing in environment")
-        self._validate_url(url)
+        if not _local(urllib.parse.urlparse(url).hostname or ""):
+            self._validate_url(url)
         body = json.dumps(
             {
                 "event_id": message.message_id,
@@ -204,7 +245,7 @@ class SignedWebhookChannel(NotifierChannel):
                 "X-CSX-Signature": sig,
             },
         )
-        client = self._opener or urllib.request.build_opener(_NoRedirect())
+        client = self._opener or _opener(url)
         try:
             with client.open(req, timeout=10.0) as resp:
                 status = int(getattr(resp, "status", 200))
@@ -236,6 +277,7 @@ class SmtpChannel(NotifierChannel):
         self.from_env = from_env
         self._smtp_factory = smtp_factory
 
+    @_no_secrets
     def send(self, message: AlertMessage) -> None:
         host = os.environ.get(self.host_env, "").strip()
         to_addr = os.environ.get(self.to_env, "").strip()
@@ -255,7 +297,11 @@ class SmtpChannel(NotifierChannel):
 
         try:
             with self._smtp_factory(host, port, timeout=10.0) as client:
-                client.starttls()
+                if _local(host):
+                    client.ehlo()
+                # A mail server on this computer may not offer TLS. Any other one must.
+                if not _local(host) or client.has_extn("starttls"):
+                    client.starttls()
                 if user and password:
                     client.login(user, password)
                 client.send_message(msg)

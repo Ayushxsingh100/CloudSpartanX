@@ -19,6 +19,7 @@ from core.terraform_model.hcl.ast import Block
 from core.terraform_model.normalization import normalize_directory
 from core.terraform_model.security_rules import ORIGIN_INLINE, index_rules
 
+from cloudspartanx.account_reads import GLOBAL_READS
 from cloudspartanx.aws_session import has_read_only_guard
 from cloudspartanx.expand import expand_folder
 from cloudspartanx.fake_aws import is_moto_active
@@ -64,6 +65,7 @@ class Inventory:
     s3_bucket_details: dict[str, dict[str, Any]] = field(default_factory=dict)
     nat_gateways: tuple[dict[str, Any], ...] = ()
     eips: tuple[dict[str, Any], ...] = ()
+    ebs_snapshots: tuple[dict[str, Any], ...] = ()
     ecs_clusters: tuple[dict[str, Any], ...] = ()
     ecs_services: tuple[dict[str, Any], ...] = ()
     ecs_task_definitions: tuple[dict[str, Any], ...] = ()
@@ -260,6 +262,8 @@ def scan_aws(
     *,
     allow_real_aws: bool = False,
     include_extended: bool = False,
+    global_services: bool = True,
+    extended_checks: bool = True,  # False: read everything, but report only the basic checks
 ) -> ScanResult:
     """Read-only scan of AWS resources using Describe/List/Get calls with paginators.
 
@@ -365,12 +369,12 @@ def scan_aws(
             )
         )
 
-    # Step 7c: S3 public access scan (List/Get only)
+    # Step 7c: S3 public access scan (List/Get only). One region of a scan set reads it.
     s3 = session.client("s3")
     bucket_names: list[str] = []
     s3_pab_map: dict[str, bool | None] = {}
     try:
-        resp = s3.list_buckets()
+        resp = s3.list_buckets() if global_services else {}
         bucket_names = [str(b["Name"]) for b in resp.get("Buckets") or [] if b.get("Name")]
         coverage["s3:buckets"] = "complete"
         coverage["s3:public_access"] = "complete"
@@ -446,12 +450,24 @@ def scan_aws(
     # Step 7c: IAM full-admin scan (List/Get only; customer-managed + inline only)
     iam = session.client("iam")
     coverage["iam:policies"] = "complete"
+    iam_reads = (
+        ("list_roles", "Roles", "RoleName", "list_role_policies", "RoleName", "get_role_policy"),
+        ("list_users", "Users", "UserName", "list_user_policies", "UserName", "get_user_policy"),
+        (
+            "list_groups",
+            "Groups",
+            "GroupName",
+            "list_group_policies",
+            "GroupName",
+            "get_group_policy",
+        ),
+    )
     iam_policy_arns: list[str] = []
     iam_inline_ids: list[str] = []
 
     try:
         paginator = iam.get_paginator("list_policies")
-        for page in paginator.paginate(Scope="Local"):
+        for page in paginator.paginate(Scope="Local") if global_services else ():
             for pol in page.get("Policies") or []:
                 arn = str(pol.get("Arn", ""))
                 ver = str(pol.get("DefaultVersionId", ""))
@@ -486,16 +502,7 @@ def scan_aws(
         _unread(f"iam:list_policies could not be read ({type(exc).__name__})", "iam:policies")
 
     for list_op, list_key, name_key, inline_op, inline_kw, get_op in (
-        ("list_roles", "Roles", "RoleName", "list_role_policies", "RoleName", "get_role_policy"),
-        ("list_users", "Users", "UserName", "list_user_policies", "UserName", "get_user_policy"),
-        (
-            "list_groups",
-            "Groups",
-            "GroupName",
-            "list_group_policies",
-            "GroupName",
-            "get_group_policy",
-        ),
+        iam_reads if global_services else ()
     ):
         try:
             owners = _paginate(iam, list_op, list_key)
@@ -558,14 +565,15 @@ def scan_aws(
             db_instances=dbs,
             s3_buckets=bucket_names,
             s3_pab_map=s3_pab_map,
+            global_services=global_services,
         )
         for read_name, read_state in ext.coverage.items():
             # A later check never turns a read that failed into a better state.
             if coverage.get(read_name, "complete") == "complete":
                 coverage[read_name] = read_state
-        extended_findings = ext.findings
+        extended_findings = list(ext.findings) if extended_checks else []
         not_checked.extend(ext.not_checked)
-        for ef in ext.findings:
+        for ef in extended_findings:
             findings.append(
                 Finding(
                     finding_type=ef.finding_type,
@@ -583,6 +591,35 @@ def scan_aws(
         kms_keys = ext.kms_keys
         cloudtrails = ext.cloudtrails
         s3_bucket_details = ext.s3_bucket_details
+
+        from cloudspartanx.account_reads import read_account_services
+        from cloudspartanx.phase15_checks import run_checks
+
+        services, service_coverage, service_problems = read_account_services(
+            session, global_services=global_services
+        )
+        coverage.update(service_coverage)
+        not_checked.extend(service_problems)
+        problems, unjudged = run_checks(services, coverage)
+        not_checked.extend(unjudged)
+        for found in problems if extended_checks else []:
+            extended_findings.append(found)
+            findings.append(
+                Finding(
+                    finding_type=found.finding_type,
+                    severity=found.severity,
+                    rule_id=found.aws_id,
+                    group_id=found.aws_id,
+                    instances=(),
+                    can_reach_db=False,
+                    description=found.description,
+                )
+            )
+    else:
+        services = {}
+
+    if not global_services:
+        coverage.update({read: "not_asked" for read in GLOBAL_READS})
 
     inventory = Inventory(
         vpcs=tuple(vpcs),
@@ -603,6 +640,7 @@ def scan_aws(
         kms_keys=kms_keys,
         cloudtrails=cloudtrails,
         s3_bucket_details=s3_bucket_details,
+        **{name: tuple(items) for name, items in services.items()},
     )
 
     return ScanResult(
