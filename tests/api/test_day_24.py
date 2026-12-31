@@ -271,10 +271,24 @@ def test_24_02_a_secret_is_nowhere(api, fake, monkeypatch, capsys, caplog):
         tool.url + "/services/" + uuid.uuid4().hex,
     ]
     _connect(api, monkeypatch, owner, pid, "webhook", {"url": tool.url + "/in"}, secrets[0])
-    _connect(api, monkeypatch, owner, pid, "jira",
-             {"base_url": tool.url, "project_key": "OPS"}, secrets[1])  # fmt: skip
-    _connect(api, monkeypatch, owner, pid, "github_issues",
-             {"repository": "a/b", "api_url": tool.url}, secrets[2])  # fmt: skip
+    _connect(
+        api,
+        monkeypatch,
+        owner,
+        pid,
+        "jira",
+        {"base_url": tool.url, "project_key": "OPS"},
+        secrets[1],
+    )
+    _connect(
+        api,
+        monkeypatch,
+        owner,
+        pid,
+        "github_issues",
+        {"repository": "a/b", "api_url": tool.url},
+        secrets[2],
+    )
     _connect(api, monkeypatch, owner, pid, "slack", secret=secrets[3])
     _scan(api, owner, pid, [_finding()])
     _send(api)
@@ -297,8 +311,15 @@ def test_24_02_a_secret_is_nowhere(api, fake, monkeypatch, capsys, caplog):
 def test_24_03_a_test_sends_one_marked_message_and_makes_nothing(api, fake, monkeypatch):
     pid, owner = _project(api)
     tool = fake()
-    made = _connect(api, monkeypatch, owner, pid, "jira",
-                    {"base_url": tool.url, "project_key": "OPS"}, "a@b.test:t")  # fmt: skip
+    made = _connect(
+        api,
+        monkeypatch,
+        owner,
+        pid,
+        "jira",
+        {"base_url": tool.url, "project_key": "OPS"},
+        "a@b.test:t",
+    )
     slack = _connect(api, monkeypatch, owner, pid, "slack", secret=tool.url + "/slack")
     base = f"/v1/projects/{pid}/connections"
     for one in (made, slack):
@@ -349,13 +370,33 @@ def test_24_05_filters_states_and_names(api, fake, monkeypatch):
     good, bad = fake(), fake()
     bad.status = 500
     broken = _connect(api, monkeypatch, owner, pid, "webhook", {"url": bad.url + "/in"}, KEY)
-    named = _connect(api, monkeypatch, owner, pid, "webhook", {"url": good.url + "/in"}, KEY,
-                     news=["problem.new"], send_names=True)  # fmt: skip
-    quiet = _connect(api, monkeypatch, owner, pid, "webhook", {"url": good.url + "/q"}, KEY,
-                     min_severity="Critical", environments=["production"])  # fmt: skip
+    named = _connect(
+        api,
+        monkeypatch,
+        owner,
+        pid,
+        "webhook",
+        {"url": good.url + "/in"},
+        KEY,
+        news=["problem.new"],
+        send_names=True,
+    )
+    quiet = _connect(
+        api,
+        monkeypatch,
+        owner,
+        pid,
+        "webhook",
+        {"url": good.url + "/q"},
+        KEY,
+        min_severity="Critical",
+        environments=["production"],
+    )
     _scan(api, owner, pid, [_finding(12345678, "High")])
     _send(api)
-    states = [_state(api, owner, pid, c["id"])["state"] for c in (broken, named, quiet)]
+    listed = api(owner, "GET", f"/v1/projects/{pid}/connections")[1]["items"]
+    by_id = {c["id"]: c["state"] for c in listed}
+    states = [by_id[c["id"]] for c in (broken, named, quiet)]
     assert states[0] == "broken" and states[1] == "works" and states[2] != "broken"
     messages = [json.loads(raw) for _, path, _, raw in good.seen if path == "/in"]
     assert [m["event"] for m in messages] == ["problem.new"]
@@ -370,8 +411,15 @@ def test_24_05_filters_states_and_names(api, fake, monkeypatch):
 def test_24_06_slack_new_solved_returned_and_no_tricks(api, fake, monkeypatch):
     pid, owner = _project(api)
     tool = fake()
-    _connect(api, monkeypatch, owner, pid, "slack", secret=tool.url + "/slack",
-             news=["problem.new", "problem.solved", "problem.returned"])  # fmt: skip
+    _connect(
+        api,
+        monkeypatch,
+        owner,
+        pid,
+        "slack",
+        secret=tool.url + "/slack",
+        news=["problem.new", "problem.solved", "problem.returned"],
+    )
     evil = "<!channel> @here <https://evil.test|click> *bold*"
     _scan(api, owner, pid, [_finding(1, cause=evil)])
     _send(api)
@@ -379,6 +427,9 @@ def test_24_06_slack_new_solved_returned_and_no_tricks(api, fake, monkeypatch):
     _send(api)
     _scan(api, owner, pid, [_finding(1, cause=evil)])
     _send(api)
+    cid = api(owner, "GET", f"/v1/projects/{pid}/connections")[1]["items"][0]["id"]
+    rows = api(owner, "GET", f"/v1/projects/{pid}/connections/{cid}/deliveries")[1]["items"]
+    assert [r["status"] for r in rows] == ["sent", "sent", "sent"]
     messages = [json.loads(body) for body in tool.bodies()]
     assert [m["text"] for m in messages] == ["New problem", "Solved problem", "Returned problem"]
     for message in messages:
@@ -423,8 +474,15 @@ def test_24_07_one_ticket_for_one_problem(api, fake, monkeypatch, kind):
 def test_24_08_github_issues_hold_text_as_code(api, fake, monkeypatch):
     pid, owner = _project(api)
     tool = fake()
-    _connect(api, monkeypatch, owner, pid, "github_issues",
-             {"repository": "acme/infra", "api_url": tool.url}, "ghp_token")  # fmt: skip
+    _connect(
+        api,
+        monkeypatch,
+        owner,
+        pid,
+        "github_issues",
+        {"repository": "acme/infra", "api_url": tool.url},
+        "ghp_token",
+    )
     _scan(api, owner, pid, [_finding(cause="@everyone ``` [x](https://evil.test)")])
     _send(api)
     _send(api)
@@ -435,6 +493,8 @@ def test_24_08_github_issues_hold_text_as_code(api, fake, monkeypatch):
     posts = [(path, head) for method, path, head, _ in tool.seen if method == "POST"]
     assert posts[0][0] == "/repos/acme/infra/issues"
     assert posts[0][1]["Authorization"] == "Bearer ghp_token"
+    listed = api(owner, "GET", f"/v1/projects/{pid}/connections")[1]["items"]
+    assert [(c["kind"], c["state"]) for c in listed] == [("github_issues", "works")]
 
 
 def test_24_09_siem_lines_in_order_signed_and_nothing_missing(api, fake, monkeypatch):
@@ -470,8 +530,9 @@ def test_24_09_siem_lines_in_order_signed_and_nothing_missing(api, fake, monkeyp
 def test_24_10_a_signed_event_of_github(api, monkeypatch, csx, tmp_path):
     pid, owner = _project(api)
     fix = _fix(api, owner, pid)
-    made = _connect(api, monkeypatch, owner, pid, "github_events",
-                    {"repository": "acme/infra"}, KEY)  # fmt: skip
+    made = _connect(
+        api, monkeypatch, owner, pid, "github_events", {"repository": "acme/infra"}, KEY
+    )
     assert _hook(api, made["id"], _merged()) == (202, {"received": True})
     _send(api)
     one = f"/v1/projects/{pid}/fixes/{fix['id']}"
@@ -520,8 +581,9 @@ def test_24_10_a_signed_event_of_github(api, monkeypatch, csx, tmp_path):
 
     monkeypatch.setattr(clock, "pause", pause)
     try:
-        code, text = csx("watch", "--fake", "--data", tmp_path / "w", "--every", "1h",
-                         "--project", pid)  # fmt: skip
+        code, text = csx(
+            "watch", "--fake", "--data", tmp_path / "w", "--every", "1h", "--project", pid
+        )
     finally:
         server.should_exit = True
         thread.join(10)
@@ -533,8 +595,9 @@ def test_24_10_a_signed_event_of_github(api, monkeypatch, csx, tmp_path):
 def test_24_11_twice_is_once_and_the_wrong_changes_nothing(api, monkeypatch):
     pid, owner = _project(api)
     fix = _fix(api, owner, pid)
-    made = _connect(api, monkeypatch, owner, pid, "github_events",
-                    {"repository": "acme/infra"}, KEY)  # fmt: skip
+    made = _connect(
+        api, monkeypatch, owner, pid, "github_events", {"repository": "acme/infra"}, KEY
+    )
     one = f"/v1/projects/{pid}/fixes/{fix['id']}"
     merged_audit = (
         "SELECT count(*) AS n FROM audit_events "
@@ -722,8 +785,16 @@ def test_24_13_export_data_as_csv_and_parquet(csx, tmp_path):
     big = tmp_path / "big.json"
     _snapshot_file(big, 100_000)
     done = subprocess.run(
-        [sys.executable, "-c", _PEAK, "export-data", "--snapshot", str(big),
-         "--out", str(tmp_path / "big")],  # fmt: skip
+        [
+            sys.executable,
+            "-c",
+            _PEAK,
+            "export-data",
+            "--snapshot",
+            str(big),
+            "--out",
+            str(tmp_path / "big"),
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -811,13 +882,20 @@ def test_24_14_the_other_tool_is_down_slow_busy_or_says_no(api, fake, monkeypatc
 def test_24_15_rights_audit_and_nothing_from_outside_decides(api, monkeypatch):
     pid, owner = _project(api)
     viewer_id, viewer = api.user("Viewer")
-    _ok(api(owner, "PUT", f"/v1/projects/{pid}/members/{viewer_id}",
-            {"user_id": viewer_id, "role": "approver"}))  # fmt: skip
+    _ok(
+        api(
+            owner,
+            "PUT",
+            f"/v1/projects/{pid}/members/{viewer_id}",
+            {"user_id": viewer_id, "role": "approver"},
+        )
+    )
     base = f"/v1/projects/{pid}/connections"
     assert api(viewer, "POST", base, {"kind": "slack", "name": "x"})[0] == 403
     fix = _fix(api, owner, pid)
-    made = _connect(api, monkeypatch, owner, pid, "github_events",
-                    {"repository": "acme/infra"}, KEY)  # fmt: skip
+    made = _connect(
+        api, monkeypatch, owner, pid, "github_events", {"repository": "acme/infra"}, KEY
+    )
     for action in ("test", "pause", "resume"):
         _ok(api(owner, "POST", f"{base}/{made['id']}/{action}"), (200, 202))
     approve = {**_merged(), "action": "submitted", "review": {"state": "approved"}}
