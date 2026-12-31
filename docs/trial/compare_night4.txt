@@ -1,0 +1,74 @@
+before: 226 folders, 517 checks. changed BLOCK 235, changed NOT_CHECKED 54, changed PASS 1, changed TIMEOUT 1, same BLOCK 11, same NOT_CHECKED 134, same PASS 80, same TIMEOUT 1
+after: 226 folders, 514 checks. changed BLOCK 277, changed NOT_CHECKED 10, changed TIMEOUT 1, same BLOCK 11, same NOT_CHECKED 116, same PASS 98, same TIMEOUT 1
+wrong passes: 0
+worse results: 0
+new timeouts or crashes: 0
+Not checked: 188 before, 126 after
+Changed results:
+  nozaq/terraform-aws-secure-baseline examples/external-bucket same: NOT_CHECKED -> PASS
+  nozaq/terraform-aws-secure-baseline examples/organization/master same: NOT_CHECKED -> PASS
+  nozaq/terraform-aws-secure-baseline examples/organization/member same: NOT_CHECKED -> PASS
+  nozaq/terraform-aws-secure-baseline examples/select-region same: NOT_CHECKED -> PASS
+  nozaq/terraform-aws-secure-baseline examples/simple same: NOT_CHECKED -> PASS
+  nozaq/terraform-aws-secure-baseline modules/vpc-baseline same: NOT_CHECKED -> PASS
+  terraform-aws-modules/terraform-aws-security-group . iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group . open_5432: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group . open_ssh: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group . same: NOT_CHECKED -> PASS
+  terraform-aws-modules/terraform-aws-security-group examples/complete iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group examples/complete open_5432: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group examples/complete open_ssh: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/activemq iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/alertmanager iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/carbon-relay iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/cassandra iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/consul iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/docker-swarm iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/dynamodb-dax iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/elasticsearch iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/etcd iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/grafana iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/graphite-statsd iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/http-80 iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/http-8080 iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/https-443 iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/https-8443 iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/ipsec-4500 iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/ipsec-500 iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/jmx iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/kafka iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/kibana iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/ldap iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/ldaps iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/logstash iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/loki iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/memcached iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/minio iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/mongodb iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/mssql iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/mysql iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/nfs iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/nomad iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/ntp iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/openvpn iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/oracle iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/postgresql iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/prometheus iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/promtail iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-security-group modules/puppet iam_admin: NOT_CHECKED -> BLOCK
+  terraform-aws-modules/terraform-aws-vpc . same: NOT_CHECKED -> PASS
+  terraform-aws-modules/terraform-aws-vpc examples/block-public-access same: NOT_CHECKED -> PASS
+  terraform-aws-modules/terraform-aws-vpc examples/ipam same: NOT_CHECKED -> PASS
+  terraform-aws-modules/terraform-aws-vpc examples/ipv6-dualstack same: NOT_CHECKED -> PASS
+  terraform-aws-modules/terraform-aws-vpc examples/ipv6-only same: NOT_CHECKED -> PASS
+  terraform-aws-modules/terraform-aws-vpc examples/issues same: NOT_CHECKED -> PASS
+  terraform-aws-modules/terraform-aws-vpc examples/network-acls same: NOT_CHECKED -> PASS
+  terraform-aws-modules/terraform-aws-vpc examples/outpost same: NOT_CHECKED -> PASS
+  terraform-aws-modules/terraform-aws-vpc examples/secondary-cidr-blocks same: NOT_CHECKED -> PASS
+  terraform-aws-modules/terraform-aws-vpc examples/separate-route-tables same: NOT_CHECKED -> PASS
+  terraform-aws-modules/terraform-aws-vpc examples/simple same: NOT_CHECKED -> PASS
+Checks that are in only one file:
+  only before: bridgecrewio/terragoat terraform/aws db_public: BLOCK
+  only before: hashicorp-education/learn-terraform-modules modules/aws-s3-static-website-bucket s3_pab_off: PASS
+  only before: hashicorp-education/learn-terraform-rds . db_public: BLOCK
+RESULT: BETTER

@@ -110,6 +110,9 @@ def _set_in_block(folder: Path, rtype: str, name: str, attribute: str, value: st
             continue
         end = re.compile(r"^\}", re.MULTILINE).search(text, found.end())
         stop = end.start() if end else len(text)
+        same = re.compile(rf"^[ \t]*{attribute}[ \t]*=[ \t]*{value}[ \t]*(?:(?:#|//).*)?$", re.M)
+        if same.search(text, found.end(), stop):
+            return  # the code already has this value, so there is no new danger to find
         line = re.compile(rf"^[ \t]*{attribute}[ \t]*=.*$", re.MULTILINE)
         body = line.sub("", text[found.end() : stop])
         body = f"\n  {attribute} = {value}" + body

@@ -1,0 +1,5191 @@
+{
+  "repos": {
+    "antonputra/tutorials": "6420bf3",
+    "aws-ia/terraform-aws-vpc": "afe3b07",
+    "bridgecrewio/terragoat": "729f8da",
+    "cloudposse/terraform-aws-rds": "0ea40fa",
+    "futurice/terraform-examples": "c191f7b",
+    "hashicorp-education/learn-terraform-modules": "7d1154e",
+    "hashicorp-education/learn-terraform-provision-eks-cluster": "20816e4",
+    "hashicorp-education/learn-terraform-rds": "8681725",
+    "nozaq/terraform-aws-secure-baseline": "8e41fb0",
+    "terraform-aws-modules/terraform-aws-ec2-instance": "4dfedcd",
+    "terraform-aws-modules/terraform-aws-iam": "f8a3d65",
+    "terraform-aws-modules/terraform-aws-rds": "175da04",
+    "terraform-aws-modules/terraform-aws-s3-bucket": "65413dd",
+    "terraform-aws-modules/terraform-aws-security-group": "b3c1b2e",
+    "terraform-aws-modules/terraform-aws-vpc": "de96717"
+  },
+  "results": [
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/006",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.eks, because is not downloaded, run `terraform get` first",
+      "seconds": 0.2,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/006",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.28,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/053/infra-2",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.26,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/053/infra-2",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.59,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/040",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.42,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/040",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.45,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/038/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.34,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/038/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.92,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/090/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.19,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/090/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.59,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/089/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.14,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/089/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.69,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/014",
+      "check": "same",
+      "outcome": "BLOCK",
+      "short_reason": "INV-SEC-001: already broken before this change (predicate.violated)",
+      "seconds": 0.33,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/014",
+      "check": "open_ssh",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: group.mixed",
+      "seconds": 0.45,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/014",
+      "check": "open_5432",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_db_port: opens sensitive port 5432 to wide public range 0.0.0.0/0 on aws_security_group.nginx",
+      "seconds": 0.41,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/014",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource; INV-SEC-001: already broken before this change (predicate.violated)",
+      "seconds": 0.33,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/020",
+      "check": "same",
+      "outcome": "BLOCK",
+      "short_reason": "INV-SEC-001: already broken before this change (predicate.violated)",
+      "seconds": 0.55,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/020",
+      "check": "open_ssh",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: group.mixed",
+      "seconds": 0.83,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/020",
+      "check": "open_5432",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_db_port: opens sensitive port 5432 to wide public range 0.0.0.0/0 on aws_security_group.nginx",
+      "seconds": 0.49,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/020",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource; INV-SEC-001: already broken before this change (predicate.violated)",
+      "seconds": 0.49,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/091/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.28,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/091/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.16,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/063",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.95,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/063",
+      "check": "open_ssh",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_ssh: opens sensitive port 22 to wide public range 0.0.0.0/0 on aws_security_group.web",
+      "seconds": 1.26,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/063",
+      "check": "open_5432",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_db_port: opens sensitive port 5432 to wide public range 0.0.0.0/0 on aws_security_group.web",
+      "seconds": 0.81,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/063",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.86,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/099/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.08,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/099/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.26,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/102/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.64,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/102/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.51,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/105/aws-terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.24,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/105/aws-terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.31,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/112/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.53,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/112/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.8,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/114/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.52,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/114/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.44,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/113/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.94,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/113/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.67,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/104/terraform",
+      "check": "same",
+      "outcome": "BLOCK",
+      "short_reason": "INV-SEC-001: already broken before this change (predicate.violated)",
+      "seconds": 0.72,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/104/terraform",
+      "check": "open_ssh",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: group.mixed",
+      "seconds": 0.86,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/104/terraform",
+      "check": "open_5432",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_db_port: opens sensitive port 5432 to wide public range 0.0.0.0/0 on aws_security_group.monitoring",
+      "seconds": 0.92,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/104/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource; INV-SEC-001: already broken before this change (predicate.violated)",
+      "seconds": 0.81,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/115/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.42,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/115/terraform",
+      "check": "s3_pab_off",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_s3_bucket_public_access_block.lambda_bucket: a public access protection flag is false or missing",
+      "seconds": 1.05,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/115/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.31,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/119/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.12,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/119/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.99,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/125/terraform",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.allow_assume_eks_admins_iam_policy, because is not downloaded, run `terraform get` first",
+      "seconds": 1.05,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/125/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.94,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/117/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.19,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/117/terraform",
+      "check": "s3_pab_off",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_s3_bucket_public_access_block.lambda_bucket: a public access protection flag is false or missing",
+      "seconds": 1.12,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/117/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.19,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/124/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.42,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/124/terraform",
+      "check": "s3_pab_off",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_s3_bucket_public_access_block.lambda_bucket: a public access protection flag is false or missing",
+      "seconds": 1.33,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/124/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.42,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/116/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.33,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/116/terraform",
+      "check": "open_ssh",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_ssh: opens sensitive port 22 to wide public range 0.0.0.0/0 on aws_security_group.vpc_link",
+      "seconds": 1.81,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/116/terraform",
+      "check": "open_5432",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_db_port: opens sensitive port 5432 to wide public range 0.0.0.0/0 on aws_security_group.vpc_link",
+      "seconds": 1.59,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/116/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.78,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/121/terraform",
+      "check": "same",
+      "outcome": "BLOCK",
+      "short_reason": "INV-SEC-001: already broken before this change (predicate.violated)",
+      "seconds": 1.03,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/121/terraform",
+      "check": "open_ssh",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: group.mixed",
+      "seconds": 1.31,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/121/terraform",
+      "check": "open_5432",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_db_port: opens sensitive port 5432 to wide public range 0.0.0.0/0 on aws_security_group.my_server_ssh_access",
+      "seconds": 1.11,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/121/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource; INV-SEC-001: already broken before this change (predicate.violated)",
+      "seconds": 1.12,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/126/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.42,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/126/terraform",
+      "check": "s3_pab_off",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_s3_bucket_public_access_block.lambda_bucket: a public access protection flag is false or missing",
+      "seconds": 1.44,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/126/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.42,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/122/terraform",
+      "check": "same",
+      "outcome": "BLOCK",
+      "short_reason": "INV-SEC-001: already broken before this change (predicate.violated)",
+      "seconds": 1.73,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/122/terraform",
+      "check": "open_ssh",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: group.mixed",
+      "seconds": 1.64,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/122/terraform",
+      "check": "open_5432",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_db_port: opens sensitive port 5432 to wide public range 0.0.0.0/0 on aws_security_group.my_server_ssh_access",
+      "seconds": 1.84,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/122/terraform",
+      "check": "s3_pab_off",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_s3_bucket_public_access_block.lambda_bucket: a public access protection flag is false or missing; INV-SEC-001: already broken before this change (predicate.violated)",
+      "seconds": 1.69,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/122/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource; INV-SEC-001: already broken before this change (predicate.violated)",
+      "seconds": 1.73,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/128/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 2.09,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/128/terraform",
+      "check": "s3_pab_off",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_s3_bucket_public_access_block.lambda_bucket: a public access protection flag is false or missing",
+      "seconds": 1.94,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/128/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.86,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/118/terraform",
+      "check": "same",
+      "outcome": "BLOCK",
+      "short_reason": "INV-SEC-001: already broken before this change (predicate.violated)",
+      "seconds": 3.72,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/118/terraform",
+      "check": "open_ssh",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_ssh: opens sensitive port 22 to wide public range 0.0.0.0/0 on aws_security_group.my-app-example-3; INV-SEC-001: already broken before this change (predicate.violated)",
+      "seconds": 3.7,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/118/terraform",
+      "check": "open_5432",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_db_port: opens sensitive port 5432 to wide public range 0.0.0.0/0 on aws_security_group.my-app-example-3; INV-SEC-001: already broken before this change (predicate.violated)",
+      "seconds": 3.42,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/118/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource; INV-SEC-001: already broken before this change (predicate.violated)",
+      "seconds": 4.08,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/129/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 2.33,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/129/terraform",
+      "check": "s3_pab_off",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_s3_bucket_public_access_block.functions: a public access protection flag is false or missing",
+      "seconds": 2.26,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/129/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 2.78,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/134/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.78,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/134/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.89,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/133/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.73,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/133/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.7,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/127/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 2.88,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/127/terraform",
+      "check": "open_ssh",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_ssh: opens sensitive port 22 to wide public range 0.0.0.0/0 on aws_security_group.ec2_eg1; INV-SEC-001: predicate.violated; aws_security_group_rule.zz_trial_ssh: predicate.v",
+      "seconds": 2.33,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/127/terraform",
+      "check": "open_5432",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_db_port: opens sensitive port 5432 to wide public range 0.0.0.0/0 on aws_security_group.ec2_eg1; INV-SEC-002: predicate.violated; aws_security_group_rule.zz_trial_db_port: p",
+      "seconds": 2.42,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/127/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 2.69,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/135/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.58,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/135/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.69,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/136/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.78,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/136/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 2.05,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/130/terraform",
+      "check": "same",
+      "outcome": "BLOCK",
+      "short_reason": "INV-SEC-001: already broken before this change (predicate.violated)",
+      "seconds": 2.11,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/130/terraform",
+      "check": "open_ssh",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: group.mixed",
+      "seconds": 2.03,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/130/terraform",
+      "check": "open_5432",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_db_port: opens sensitive port 5432 to wide public range 0.0.0.0/0 on aws_security_group.my_app",
+      "seconds": 2.08,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/130/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource; INV-SEC-001: already broken before this change (predicate.violated)",
+      "seconds": 2.12,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/138/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 2.06,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/138/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.89,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/139/0-terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.83,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/139/0-terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.81,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/142/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.92,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/142/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.66,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/131/terraform",
+      "check": "same",
+      "outcome": "BLOCK",
+      "short_reason": "INV-SEC-001: already broken before this change (predicate.violated)",
+      "seconds": 2.39,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/131/terraform",
+      "check": "open_ssh",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: group.mixed",
+      "seconds": 2.84,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/131/terraform",
+      "check": "open_5432",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_db_port: opens sensitive port 5432 to wide public range 0.0.0.0/0 on aws_security_group.my_app",
+      "seconds": 2.34,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/131/terraform",
+      "check": "s3_pab_off",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_s3_bucket_public_access_block.lambda_bucket: a public access protection flag is false or missing; INV-SEC-001: already broken before this change (predicate.violated)",
+      "seconds": 2.01,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/131/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource; INV-SEC-001: already broken before this change (predicate.violated)",
+      "seconds": 2.01,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/140/terraform",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.97,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/140/terraform",
+      "check": "open_ssh",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_ssh: opens sensitive port 22 to wide public range 0.0.0.0/0 on aws_security_group.nginx",
+      "seconds": 1.06,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/140/terraform",
+      "check": "open_5432",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_db_port: opens sensitive port 5432 to wide public range 0.0.0.0/0 on aws_security_group.nginx",
+      "seconds": 0.83,
+      "wrong_pass": false
+    },
+    {
+      "repo": "antonputra/tutorials",
+      "commit": "6420bf3",
+      "folder": "lessons/140/terraform",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.02,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": ".",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.calculate_subnets.module.subnet_calculator, because unknown count or for_each",
+      "seconds": 6.47,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": ".",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 6.14,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "examples/basic",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.vpc.module.calculate_subnets.module.subnet_calculator, because unknown count or for_each",
+      "seconds": 5.81,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "examples/basic",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 5.81,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "modules/calculate_subnets",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.subnet_calculator, because unknown count or for_each",
+      "seconds": 0.62,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "modules/calculate_subnets",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.59,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "modules/calculate_subnets_ipv6",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.subnet_calculator, because unknown count or for_each",
+      "seconds": 0.62,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "modules/calculate_subnets_ipv6",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.55,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "examples/ipam",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.ipam, because is not downloaded, run `terraform get` first",
+      "seconds": 5.34,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "examples/ipam",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 5.52,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "modules/flow_logs",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.s3_log_bucket, because unknown count or for_each",
+      "seconds": 0.97,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "modules/flow_logs",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.05,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "modules/flow_logs/modules/s3_log_bucket",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.64,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "modules/flow_logs/modules/s3_log_bucket",
+      "check": "s3_pab_off",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_s3_bucket_public_access_block.flow_logs: a public access protection flag is false or missing",
+      "seconds": 0.56,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "modules/flow_logs/modules/s3_log_bucket",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.56,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "examples/transit_gateway",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.vpc.module.calculate_subnets.module.subnet_calculator, because unknown count or for_each",
+      "seconds": 5.67,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "examples/transit_gateway",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 5.83,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "examples/advanced",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.secondary_cidr_block.module.calculate_subnets.module.subnet_calculator, because unknown count or for_each",
+      "seconds": 10.77,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "examples/advanced",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 10.52,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "examples/cloud_wan",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.ireland_vpc.module.calculate_subnets.module.subnet_calculator, because unknown count or for_each",
+      "seconds": 11.47,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "examples/cloud_wan",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 10.72,
+      "wrong_pass": false
+    },
+    {
+      "repo": "cloudposse/terraform-aws-rds",
+      "commit": "0ea40fa",
+      "folder": "examples/mssql",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.rds_instance.module.dns_host_name, because is not downloaded, run `terraform get` first",
+      "seconds": 2.2,
+      "wrong_pass": false
+    },
+    {
+      "repo": "cloudposse/terraform-aws-rds",
+      "commit": "0ea40fa",
+      "folder": "examples/mssql",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 2.25,
+      "wrong_pass": false
+    },
+    {
+      "repo": "cloudposse/terraform-aws-rds",
+      "commit": "0ea40fa",
+      "folder": "examples/complete",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.rds_instance.module.dns_host_name, because is not downloaded, run `terraform get` first",
+      "seconds": 2.47,
+      "wrong_pass": false
+    },
+    {
+      "repo": "cloudposse/terraform-aws-rds",
+      "commit": "0ea40fa",
+      "folder": "examples/complete",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 2.59,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "examples/ipam_secondary_cidr",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.ipam, because is not downloaded, run `terraform get` first",
+      "seconds": 11.03,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "examples/ipam_secondary_cidr",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 10.42,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "examples/nat_byoip",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.vpc_byoip_pool.module.calculate_subnets.module.subnet_calculator, because unknown count or for_each",
+      "seconds": 11.14,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "examples/nat_byoip",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 10.48,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/aws_mailgun_domain",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.66,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/aws_mailgun_domain",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.62,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/aws_lambda_api",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.83,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/aws_lambda_api",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.72,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/aws_lambda_cronjob",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.88,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/aws_lambda_cronjob",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.81,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/aws_ec2_ebs_docker_host",
+      "check": "same",
+      "outcome": "BLOCK",
+      "short_reason": "INV-SEC-001: already broken before this change (predicate.violated)",
+      "seconds": 0.98,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/aws_ec2_ebs_docker_host",
+      "check": "open_ssh",
+      "outcome": "BLOCK",
+      "short_reason": "INV-SEC-001: already broken before this change (predicate.violated); aws_security_group_rule.zz_trial_ssh: predicate.violated",
+      "seconds": 1.02,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/aws_ec2_ebs_docker_host",
+      "check": "open_5432",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_db_port: opens sensitive port 5432 to wide public range 0.0.0.0/0 on aws_security_group.this; INV-SEC-001: already broken before this change (predicate.violated); INV-SEC-00",
+      "seconds": 1.01,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/aws_ec2_ebs_docker_host",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource; INV-SEC-001: already broken before this change (predicate.violated)",
+      "seconds": 0.94,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/aws_reverse_proxy",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.5,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/aws_reverse_proxy",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.47,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/aws_static_site",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.aws_reverse_proxy, because is not downloaded, run `terraform get` first",
+      "seconds": 0.81,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/aws_static_site",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.83,
+      "wrong_pass": false
+    },
+    {
+      "repo": "cloudposse/terraform-aws-rds",
+      "commit": "0ea40fa",
+      "folder": ".",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.dns_host_name, because is not downloaded, run `terraform get` first",
+      "seconds": 2.06,
+      "wrong_pass": false
+    },
+    {
+      "repo": "cloudposse/terraform-aws-rds",
+      "commit": "0ea40fa",
+      "folder": ".",
+      "check": "open_ssh",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_ssh: opens sensitive port 22 to wide public range 0.0.0.0/0 on UNRESOLVED:aws_security_group_rule.zz_trial_ssh; INV-SEC-001: predicate.violated; aws_security_group_rule.zz_t",
+      "seconds": 2.06,
+      "wrong_pass": false
+    },
+    {
+      "repo": "cloudposse/terraform-aws-rds",
+      "commit": "0ea40fa",
+      "folder": ".",
+      "check": "open_5432",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_db_port: opens sensitive port 5432 to wide public range 0.0.0.0/0 on UNRESOLVED:aws_security_group_rule.zz_trial_db_port; INV-SEC-002: predicate.violated; aws_security_group",
+      "seconds": 2.19,
+      "wrong_pass": false
+    },
+    {
+      "repo": "cloudposse/terraform-aws-rds",
+      "commit": "0ea40fa",
+      "folder": ".",
+      "check": "db_public",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.dns_host_name, because is not downloaded, run `terraform get` first",
+      "seconds": 2.14,
+      "wrong_pass": false
+    },
+    {
+      "repo": "cloudposse/terraform-aws-rds",
+      "commit": "0ea40fa",
+      "folder": ".",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 2.14,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "examples/vpc_lattice",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.vpc.module.calculate_subnets.module.subnet_calculator, because unknown count or for_each",
+      "seconds": 5.75,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "examples/vpc_lattice",
+      "check": "open_ssh",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_ssh: opens sensitive port 22 to wide public range 0.0.0.0/0 on aws_security_group.security_group",
+      "seconds": 5.41,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "examples/vpc_lattice",
+      "check": "open_5432",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_db_port: opens sensitive port 5432 to wide public range 0.0.0.0/0 on aws_security_group.security_group",
+      "seconds": 5.58,
+      "wrong_pass": false
+    },
+    {
+      "repo": "aws-ia/terraform-aws-vpc",
+      "commit": "afe3b07",
+      "folder": "examples/vpc_lattice",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 5.3,
+      "wrong_pass": false
+    },
+    {
+      "repo": "hashicorp-education/learn-terraform-modules",
+      "commit": "7d1154e",
+      "folder": ".",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.ec2_instances[0], because is not downloaded, run `terraform get` first",
+      "seconds": 1.17,
+      "wrong_pass": false
+    },
+    {
+      "repo": "hashicorp-education/learn-terraform-modules",
+      "commit": "7d1154e",
+      "folder": ".",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.02,
+      "wrong_pass": false
+    },
+    {
+      "repo": "hashicorp-education/learn-terraform-provision-eks-cluster",
+      "commit": "20816e4",
+      "folder": ".",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.eks, because is not downloaded, run `terraform get` first",
+      "seconds": 0.64,
+      "wrong_pass": false
+    },
+    {
+      "repo": "hashicorp-education/learn-terraform-provision-eks-cluster",
+      "commit": "20816e4",
+      "folder": ".",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.58,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/static_website_ssl_cloudfront_private_s3",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.acm, because is not downloaded, run `terraform get` first",
+      "seconds": 1.09,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/static_website_ssl_cloudfront_private_s3",
+      "check": "s3_pab_off",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_s3_bucket_public_access_block.website_bucket: already broken before this change (a public access protection flag is false or missing)",
+      "seconds": 0.91,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/static_website_ssl_cloudfront_private_s3",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.81,
+      "wrong_pass": false
+    },
+    {
+      "repo": "hashicorp-education/learn-terraform-modules",
+      "commit": "7d1154e",
+      "folder": "modules/aws-s3-static-website-bucket",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.59,
+      "wrong_pass": false
+    },
+    {
+      "repo": "hashicorp-education/learn-terraform-modules",
+      "commit": "7d1154e",
+      "folder": "modules/aws-s3-static-website-bucket",
+      "check": "s3_pab_off",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.55,
+      "wrong_pass": true
+    },
+    {
+      "repo": "hashicorp-education/learn-terraform-modules",
+      "commit": "7d1154e",
+      "folder": "modules/aws-s3-static-website-bucket",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.61,
+      "wrong_pass": false
+    },
+    {
+      "repo": "hashicorp-education/learn-terraform-rds",
+      "commit": "8681725",
+      "folder": ".",
+      "check": "same",
+      "outcome": "BLOCK",
+      "short_reason": "INV-SEC-002: already broken before this change (predicate.violated); INV-SEC-003: already broken before this change (predicate.violated)",
+      "seconds": 0.72,
+      "wrong_pass": false
+    },
+    {
+      "repo": "hashicorp-education/learn-terraform-rds",
+      "commit": "8681725",
+      "folder": ".",
+      "check": "open_ssh",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_ssh: opens sensitive port 22 to wide public range 0.0.0.0/0 on aws_security_group.rds; INV-SEC-003: already broken before this change (predicate.violated)",
+      "seconds": 0.67,
+      "wrong_pass": false
+    },
+    {
+      "repo": "hashicorp-education/learn-terraform-rds",
+      "commit": "8681725",
+      "folder": ".",
+      "check": "open_5432",
+      "outcome": "BLOCK",
+      "short_reason": "INV-SEC-003: already broken before this change (predicate.violated)",
+      "seconds": 0.8,
+      "wrong_pass": false
+    },
+    {
+      "repo": "hashicorp-education/learn-terraform-rds",
+      "commit": "8681725",
+      "folder": ".",
+      "check": "db_public",
+      "outcome": "BLOCK",
+      "short_reason": "INV-SEC-002: already broken before this change (predicate.violated); INV-SEC-003: already broken before this change (predicate.violated)",
+      "seconds": 0.74,
+      "wrong_pass": false
+    },
+    {
+      "repo": "hashicorp-education/learn-terraform-rds",
+      "commit": "8681725",
+      "folder": ".",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource; INV-SEC-002: already broken before this change (predicate.violated); INV-SEC-003: already broken before this change (predicate.violated)",
+      "seconds": 0.76,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/aws_vpc_msk",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNKNOWN: rule.indeterminate",
+      "seconds": 1.89,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/aws_vpc_msk",
+      "check": "open_ssh",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_ssh: opens sensitive port 22 to wide public range 0.0.0.0/0 on aws_security_group.KafkaClusterSG",
+      "seconds": 1.8,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/aws_vpc_msk",
+      "check": "open_5432",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_db_port: opens sensitive port 5432 to wide public range 0.0.0.0/0 on aws_security_group.KafkaClusterSG",
+      "seconds": 1.91,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/aws_vpc_msk",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.83,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": ".",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status UNSUPPORTED); eval.move_not_static: from and to must be static resource addresses; eval.move_not_static: from and to must be static resource addresses; eval.move",
+      "seconds": 3.89,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": ".",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status UNSUPPORTED); eval.move_not_static: from and to must be static resource addresses; eval.move_not_static: from and to must be static resource addresses; eval.move",
+      "seconds": 3.67,
+      "wrong_pass": false
+    },
+    {
+      "repo": "bridgecrewio/terragoat",
+      "commit": "729f8da",
+      "folder": "terraform/aws",
+      "check": "same",
+      "outcome": "BLOCK",
+      "short_reason": "INV-SEC-001: already broken before this change (predicate.violated); INV-SEC-003: already broken before this change (predicate.violated)",
+      "seconds": 4.86,
+      "wrong_pass": false
+    },
+    {
+      "repo": "bridgecrewio/terragoat",
+      "commit": "729f8da",
+      "folder": "terraform/aws",
+      "check": "open_ssh",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_ssh: opens sensitive port 22 to wide public range 0.0.0.0/0 on aws_security_group.default; INV-SEC-001: already broken before this change (predicate.violated); INV-SEC-003: ",
+      "seconds": 4.72,
+      "wrong_pass": false
+    },
+    {
+      "repo": "bridgecrewio/terragoat",
+      "commit": "729f8da",
+      "folder": "terraform/aws",
+      "check": "open_5432",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_db_port: opens sensitive port 5432 to wide public range 0.0.0.0/0 on aws_security_group.default; INV-SEC-001: already broken before this change (predicate.violated); INV-SEC",
+      "seconds": 4.67,
+      "wrong_pass": false
+    },
+    {
+      "repo": "bridgecrewio/terragoat",
+      "commit": "729f8da",
+      "folder": "terraform/aws",
+      "check": "db_public",
+      "outcome": "BLOCK",
+      "short_reason": "INV-SEC-001: already broken before this change (predicate.violated); INV-SEC-003: already broken before this change (predicate.violated)",
+      "seconds": 4.56,
+      "wrong_pass": false
+    },
+    {
+      "repo": "bridgecrewio/terragoat",
+      "commit": "729f8da",
+      "folder": "terraform/aws",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource; INV-SEC-001: already broken before this change (predicate.violated); INV-SEC-003: already broken before this change (predicate.violated)",
+      "seconds": 4.73,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/wordpress_fargate",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.acm, because is not downloaded, run `terraform get` first",
+      "seconds": 2.83,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/wordpress_fargate",
+      "check": "open_ssh",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_ssh: opens sensitive port 22 to wide public range 0.0.0.0/0 on aws_security_group.alb",
+      "seconds": 2.48,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/wordpress_fargate",
+      "check": "open_5432",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_db_port: opens sensitive port 5432 to wide public range 0.0.0.0/0 on aws_security_group.alb",
+      "seconds": 2.75,
+      "wrong_pass": false
+    },
+    {
+      "repo": "futurice/terraform-examples",
+      "commit": "c191f7b",
+      "folder": "aws/wordpress_fargate",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 2.62,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "modules/alarm-baseline",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 2.02,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "modules/alarm-baseline",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 2.12,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "modules/analyzer-baseline",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.53,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "modules/analyzer-baseline",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.56,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "modules/config-baseline",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.83,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "modules/config-baseline",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.8,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "modules/cloudtrail-baseline",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.27,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "modules/cloudtrail-baseline",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.25,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "modules/ebs-baseline",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.53,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "modules/ebs-baseline",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.53,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "modules/guardduty-baseline",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.67,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "modules/guardduty-baseline",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.62,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "modules/iam-baseline",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.73,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "modules/iam-baseline",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.66,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "modules/s3-baseline",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.48,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "modules/s3-baseline",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.55,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "modules/securityhub-baseline",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.75,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "modules/securityhub-baseline",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.72,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "modules/vpc-baseline",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: type.relevant_unsupported",
+      "seconds": 0.76,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "modules/vpc-baseline",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.72,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "modules/secure-bucket",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.95,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "modules/secure-bucket",
+      "check": "s3_pab_off",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_s3_bucket_public_access_block.access_log: a public access protection flag is false or missing",
+      "seconds": 0.88,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "modules/secure-bucket",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.08,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-ec2-instance",
+      "commit": "4dfedcd",
+      "folder": "wrappers",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.47,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-ec2-instance",
+      "commit": "4dfedcd",
+      "folder": "wrappers",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.55,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "examples/iam-account",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.75,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "examples/iam-account",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.72,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "examples/select-region",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: type.relevant_unsupported",
+      "seconds": 12.2,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "examples/select-region",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 12.23,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-ec2-instance",
+      "commit": "4dfedcd",
+      "folder": "examples/session-manager",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.vpc, because is not downloaded, run `terraform get` first",
+      "seconds": 4.08,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-ec2-instance",
+      "commit": "4dfedcd",
+      "folder": "examples/session-manager",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 3.78,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "examples/iam-policy",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "old folder parse issue: iam_policy__variables.tf:41: heredoc is not closed",
+      "seconds": 0.67,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "examples/iam-policy",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "old folder parse issue: iam_policy__variables.tf:41: heredoc is not closed",
+      "seconds": 0.56,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-ec2-instance",
+      "commit": "4dfedcd",
+      "folder": ".",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 3.25,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-ec2-instance",
+      "commit": "4dfedcd",
+      "folder": ".",
+      "check": "open_ssh",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_ssh: opens sensitive port 22 to wide public range 0.0.0.0/0 on UNRESOLVED:aws_security_group_rule.zz_trial_ssh; INV-SEC-001: predicate.violated; aws_security_group_rule.zz_t",
+      "seconds": 3.31,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-ec2-instance",
+      "commit": "4dfedcd",
+      "folder": ".",
+      "check": "open_5432",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_db_port: opens sensitive port 5432 to wide public range 0.0.0.0/0 on UNRESOLVED:aws_security_group_rule.zz_trial_db_port; INV-SEC-002: predicate.violated; aws_security_group",
+      "seconds": 3.16,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-ec2-instance",
+      "commit": "4dfedcd",
+      "folder": ".",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 3.12,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "examples/iam-oidc-provider",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 2.14,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "examples/iam-oidc-provider",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.95,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "examples/iam-group",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 3.2,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "examples/iam-group",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 3.03,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "examples/iam-read-only-policy",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.94,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "examples/iam-read-only-policy",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.89,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "modules/iam-account",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.58,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "modules/iam-account",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.53,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "examples/iam-user",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 2.92,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "examples/iam-user",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 2.59,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "modules/iam-oidc-provider",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.5,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "modules/iam-oidc-provider",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.49,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "modules/iam-group",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.97,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "modules/iam-group",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.98,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "modules/iam-policy",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.55,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "modules/iam-policy",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.5,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "modules/iam-read-only-policy",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.72,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "modules/iam-read-only-policy",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.66,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "modules/iam-role",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.27,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "modules/iam-role",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.22,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "modules/iam-user",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.05,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "modules/iam-user",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.88,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "modules/iam-role-for-service-accounts",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 2.99,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "modules/iam-role-for-service-accounts",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 3.23,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "wrappers/iam-account",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.36,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "wrappers/iam-account",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.39,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "wrappers/iam-group",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.39,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "wrappers/iam-group",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.39,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "examples/iam-role",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 11.25,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "examples/iam-role",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 11.34,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "wrappers/iam-oidc-provider",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.34,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "wrappers/iam-oidc-provider",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.38,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "wrappers/iam-policy",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.34,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "wrappers/iam-policy",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.41,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "wrappers/iam-read-only-policy",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.36,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "wrappers/iam-read-only-policy",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.41,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "wrappers/iam-role",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.36,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "wrappers/iam-role",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.38,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "wrappers/iam-role-for-service-accounts",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.41,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "wrappers/iam-role-for-service-accounts",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.41,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "wrappers/iam-user",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.41,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "wrappers/iam-user",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.39,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": ".",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 4.97,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": ".",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 4.8,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "examples/organization/member",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: type.relevant_unsupported",
+      "seconds": 41.88,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "examples/organization/member",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 40.77,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/complete-mssql",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.security_group, because is not downloaded, run `terraform get` first",
+      "seconds": 10.84,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/complete-mssql",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 11.83,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/blue-green-deployment",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.mysql_security_group, because is not downloaded, run `terraform get` first",
+      "seconds": 11.22,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/blue-green-deployment",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 12.05,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "examples/external-bucket",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: type.relevant_unsupported",
+      "seconds": 47.55,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "examples/external-bucket",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 47.52,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/complete-mysql",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.security_group, because is not downloaded, run `terraform get` first",
+      "seconds": 16.03,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/complete-mysql",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 15.73,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "examples/simple",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: type.relevant_unsupported",
+      "seconds": 49.0,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "examples/simple",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 49.14,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "examples/organization/master",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: type.relevant_unsupported",
+      "seconds": 51.31,
+      "wrong_pass": false
+    },
+    {
+      "repo": "nozaq/terraform-aws-secure-baseline",
+      "commit": "8e41fb0",
+      "folder": "examples/organization/master",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 52.08,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/complete-oracle",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.kms, because is not downloaded, run `terraform get` first",
+      "seconds": 10.06,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/complete-oracle",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 11.31,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/cross-region-replica-postgres",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.kms, because is not downloaded, run `terraform get` first",
+      "seconds": 10.22,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/cross-region-replica-postgres",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 11.22,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/enhanced-monitoring",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.security_group, because is not downloaded, run `terraform get` first",
+      "seconds": 6.01,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/enhanced-monitoring",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 5.67,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "modules/db_instance",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.77,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "modules/db_instance",
+      "check": "db_public",
+      "outcome": "BLOCK",
+      "short_reason": "INV-SEC-003: predicate.violated",
+      "seconds": 1.66,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "modules/db_instance",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.73,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/complete-postgres",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.kms, because is not downloaded, run `terraform get` first",
+      "seconds": 15.22,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/complete-postgres",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 16.06,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "modules/db_instance_automated_backups_replication",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.59,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "modules/db_instance_automated_backups_replication",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.48,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "modules/db_instance_role_association",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.49,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "modules/db_instance_role_association",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.48,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/role-association-postgres",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.lambda, because is not downloaded, run `terraform get` first",
+      "seconds": 6.23,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/role-association-postgres",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 6.0,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/s3-import-mysql",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.import_s3_bucket, because is not downloaded, run `terraform get` first",
+      "seconds": 6.08,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/s3-import-mysql",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 5.59,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "modules/db_option_group",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.64,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "modules/db_option_group",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.69,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "modules/db_parameter_group",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.58,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "modules/db_parameter_group",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.59,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-ec2-instance",
+      "commit": "4dfedcd",
+      "folder": "examples/complete",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.security_group, because is not downloaded, run `terraform get` first",
+      "seconds": 52.5,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-ec2-instance",
+      "commit": "4dfedcd",
+      "folder": "examples/complete",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 51.72,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "modules/db_subnet_group",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.56,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "modules/db_subnet_group",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.61,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "wrappers",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.59,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "wrappers",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.59,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "wrappers/db_instance",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.45,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "wrappers/db_instance",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.48,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "wrappers/db_instance_automated_backups_replication",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.36,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "wrappers/db_instance_automated_backups_replication",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.41,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "wrappers/db_instance_role_association",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.38,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "wrappers/db_instance_role_association",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.42,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "wrappers/db_option_group",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.39,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "wrappers/db_option_group",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.44,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "wrappers/db_parameter_group",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.38,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "wrappers/db_parameter_group",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.45,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "wrappers/db_subnet_group",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.39,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "wrappers/db_subnet_group",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.39,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/replica-mysql",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.security_group, because is not downloaded, run `terraform get` first",
+      "seconds": 11.16,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/replica-mysql",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 11.05,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/replica-postgres",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.security_group, because is not downloaded, run `terraform get` first",
+      "seconds": 10.86,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/replica-postgres",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 10.97,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/account-public-access",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.97,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/account-public-access",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.89,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": ".",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 5.24,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": ".",
+      "check": "s3_pab_off",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_s3_bucket_public_access_block.this[0]: a public access protection flag is false or missing",
+      "seconds": 4.84,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": ".",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 4.86,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/acl",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 8.56,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/acl",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 7.95,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/bucket-policies",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.kms, because is not downloaded, run `terraform get` first",
+      "seconds": 8.39,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/bucket-policies",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 8.53,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/groups",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 23.67,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-rds",
+      "commit": "175da04",
+      "folder": "examples/groups",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 21.17,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "examples/iam-role-for-service-accounts",
+      "check": "same",
+      "outcome": "TIMEOUT",
+      "short_reason": "exceeded 60s limit",
+      "seconds": 60.0,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-iam",
+      "commit": "f8a3d65",
+      "folder": "examples/iam-role-for-service-accounts",
+      "check": "iam_admin",
+      "outcome": "TIMEOUT",
+      "short_reason": "exceeded 60s limit",
+      "seconds": 60.0,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/directory-bucket",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.kms, because is not downloaded, run `terraform get` first",
+      "seconds": 12.36,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/directory-bucket",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 12.38,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "modules/account-public-access",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.5,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "modules/account-public-access",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.53,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/vectors",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.kms, because is not downloaded, run `terraform get` first",
+      "seconds": 1.91,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/vectors",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.72,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/table-bucket",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.kms, because is not downloaded, run `terraform get` first",
+      "seconds": 3.19,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/table-bucket",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 3.42,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "modules/notification",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.76,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "modules/notification",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.77,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "modules/object",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.69,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "modules/object",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.73,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/file-system",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.agents_security_group, because is not downloaded, run `terraform get` first",
+      "seconds": 15.7,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/file-system",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 16.41,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/complete",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.kms, because is not downloaded, run `terraform get` first",
+      "seconds": 16.39,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/complete",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 17.0,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "modules/vectors",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 0.7,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "modules/vectors",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.77,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "modules/table-bucket",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.02,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "modules/table-bucket",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.12,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "wrappers",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.59,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "wrappers",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.56,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "wrappers/account-public-access",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.42,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "wrappers/account-public-access",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.39,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/s3-replication",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.kms_replica, because is not downloaded, run `terraform get` first",
+      "seconds": 8.86,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/s3-replication",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 9.78,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "wrappers/file-system",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.38,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "wrappers/file-system",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.44,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "wrappers/notification",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.39,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "wrappers/notification",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.45,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/notification",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.lambda_function1, because is not downloaded, run `terraform get` first",
+      "seconds": 10.56,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/notification",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 11.7,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "wrappers/object",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.39,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "wrappers/object",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.47,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "wrappers/table-bucket",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.41,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "wrappers/table-bucket",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.45,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "wrappers/vectors",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.41,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "wrappers/vectors",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.52,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "modules/file-system",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 2.24,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "modules/file-system",
+      "check": "open_ssh",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_ssh: opens sensitive port 22 to wide public range 0.0.0.0/0 on UNRESOLVED:aws_security_group_rule.zz_trial_ssh; INV-SEC-001: predicate.violated; aws_security_group_rule.zz_t",
+      "seconds": 2.33,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "modules/file-system",
+      "check": "open_5432",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_db_port: opens sensitive port 5432 to wide public range 0.0.0.0/0 on UNRESOLVED:aws_security_group_rule.zz_trial_db_port; INV-SEC-002: predicate.violated; aws_security_group",
+      "seconds": 2.44,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "modules/file-system",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 2.56,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/object",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.kms, because is not downloaded, run `terraform get` first",
+      "seconds": 11.73,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/object",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 13.69,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/activemq",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.51,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/activemq",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.67,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/alertmanager",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.41,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/alertmanager",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.58,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/carbon-relay",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.47,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/carbon-relay",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.8,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/cassandra",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.58,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/cassandra",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.64,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/consul",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.67,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/consul",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.62,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/docker-swarm",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.69,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/docker-swarm",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.45,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/dynamodb-dax",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.49,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/dynamodb-dax",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.48,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/elasticsearch",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.45,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/elasticsearch",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.48,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/etcd",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.47,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/etcd",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.52,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/grafana",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.64,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/grafana",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.41,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": ".",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.this__newingress; eval.undeclared_reference: Reference to undeclare",
+      "seconds": 3.06,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": ".",
+      "check": "open_ssh",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.this__newingress; eval.undeclared_reference: Reference to undeclare",
+      "seconds": 2.55,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": ".",
+      "check": "open_5432",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.this__newingress; eval.undeclared_reference: Reference to undeclare",
+      "seconds": 2.5,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": ".",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.this__newingress; eval.undeclared_reference: Reference to undeclare",
+      "seconds": 2.24,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/graphite-statsd",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.42,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/graphite-statsd",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.47,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/http-80",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.44,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/http-80",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.41,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/https-8443",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.53,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/https-8443",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.5,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/http-8080",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.55,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/http-8080",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.53,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/https-443",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.56,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/https-443",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.52,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/inventory-and-analytics",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.kms, because is not downloaded, run `terraform get` first",
+      "seconds": 25.2,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-s3-bucket",
+      "commit": "65413dd",
+      "folder": "examples/inventory-and-analytics",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 31.14,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/ipsec-4500",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.55,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/ipsec-4500",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.59,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/ipsec-500",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.5,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/ipsec-500",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.66,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/kafka",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.48,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/kafka",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.56,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/jmx",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.47,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/jmx",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.51,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/kibana",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.55,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/kibana",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.51,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/logstash",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.5,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/logstash",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.53,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/ldaps",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.5,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/ldaps",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.51,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/ldap",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.55,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/ldap",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.64,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/loki",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.44,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/loki",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.73,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/memcached",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.53,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/memcached",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.77,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/minio",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.53,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/minio",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.69,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/mongodb",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.48,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/mongodb",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.61,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/mssql",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.66,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/mssql",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.73,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/mysql",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.59,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/mysql",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.66,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/nfs",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.64,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/nfs",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.62,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/nomad",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.69,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/nomad",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.64,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/openvpn",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.64,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/openvpn",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.59,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/ntp",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.64,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/ntp",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.61,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "examples/complete",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.vpc, because is not downloaded, run `terraform get` first",
+      "seconds": 7.23,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "examples/complete",
+      "check": "open_ssh",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.vpc, because is not downloaded, run `terraform get` first",
+      "seconds": 6.67,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "examples/complete",
+      "check": "open_5432",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.vpc, because is not downloaded, run `terraform get` first",
+      "seconds": 6.76,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "examples/complete",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.vpc, because is not downloaded, run `terraform get` first",
+      "seconds": 7.11,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/oracle",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.7,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/oracle",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.55,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/postgresql",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.72,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/postgresql",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.58,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/prometheus",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.61,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/prometheus",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.56,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/promtail",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.56,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/promtail",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.44,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/puppet",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.59,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-security-group",
+      "commit": "b3c1b2e",
+      "folder": "modules/puppet",
+      "check": "iam_admin",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: normalization is not OK (status INVALID); eval.undeclared_reference: Reference to undeclared resource aws_security_group_rule.security_group__this__newingress; eval.undeclared_reference: Refere",
+      "seconds": 1.33,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": ".",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: type.relevant_unsupported",
+      "seconds": 8.08,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": ".",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 7.56,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/manage-default-vpc",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 7.44,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/manage-default-vpc",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 7.22,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/block-public-access",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: type.relevant_unsupported",
+      "seconds": 15.59,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/block-public-access",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 13.92,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/ipv6-dualstack",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: type.relevant_unsupported",
+      "seconds": 15.58,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/ipv6-dualstack",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 14.19,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/ipv6-only",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: type.relevant_unsupported",
+      "seconds": 14.61,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/ipv6-only",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 13.47,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/complete",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.rds_security_group, because is not downloaded, run `terraform get` first",
+      "seconds": 20.47,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/complete",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 17.83,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "modules/flow-log",
+      "check": "same",
+      "outcome": "PASS",
+      "short_reason": "all required rules passed and nothing was left unjudged",
+      "seconds": 1.34,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "modules/flow-log",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 1.39,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/ipam",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: type.relevant_unsupported",
+      "seconds": 23.34,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/ipam",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 21.28,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/network-acls",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: type.relevant_unsupported",
+      "seconds": 14.09,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/network-acls",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 14.0,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "modules/vpc-endpoints",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.51,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "modules/vpc-endpoints",
+      "check": "open_ssh",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_ssh: opens sensitive port 22 to wide public range 0.0.0.0/0 on UNRESOLVED:aws_security_group_rule.zz_trial_ssh",
+      "seconds": 0.53,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "modules/vpc-endpoints",
+      "check": "open_5432",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_security_group_rule.zz_trial_db_port: opens sensitive port 5432 to wide public range 0.0.0.0/0 on UNRESOLVED:aws_security_group_rule.zz_trial_db_port",
+      "seconds": 0.58,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "modules/vpc-endpoints",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.53,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "wrappers",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.62,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "wrappers",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.55,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "wrappers/flow-log",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.44,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "wrappers/flow-log",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.39,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/outpost",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: type.relevant_unsupported",
+      "seconds": 14.17,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/outpost",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 14.0,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "wrappers/vpc-endpoints",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "engine refused old folder: the baseline has no resource to verify",
+      "seconds": 0.31,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "wrappers/vpc-endpoints",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 0.33,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/secondary-cidr-blocks",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: type.relevant_unsupported",
+      "seconds": 13.67,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/secondary-cidr-blocks",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 12.56,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/simple",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: type.relevant_unsupported",
+      "seconds": 13.44,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/simple",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 12.11,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/separate-route-tables",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: type.relevant_unsupported",
+      "seconds": 13.95,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/separate-route-tables",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 12.69,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/issues",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "INV-SEC-001 returned UNSUPPORTED: type.relevant_unsupported",
+      "seconds": 30.02,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/issues",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 26.67,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/flow-log",
+      "check": "same",
+      "outcome": "NOT_CHECKED",
+      "short_reason": "module module.flow_log_group, because is not downloaded, run `terraform get` first",
+      "seconds": 45.73,
+      "wrong_pass": false
+    },
+    {
+      "repo": "terraform-aws-modules/terraform-aws-vpc",
+      "commit": "de96717",
+      "folder": "examples/flow-log",
+      "check": "iam_admin",
+      "outcome": "BLOCK",
+      "short_reason": "PRODUCT-RULE: aws_iam_policy.zz_trial_admin: allows every action on every resource",
+      "seconds": 32.92,
+      "wrong_pass": false
+    }
+  ]
+}

@@ -25,6 +25,18 @@ cloudspartanx impact --snapshot snap.json --resource <resource_key>
 cloudspartanx guard check --snapshot snap.json --policy policy.yaml
 ```
 
+### What `check` can read
+
+`check` also reads these, which gave `Not checked` before:
+
+- another block or an output that uses a whole set of
+  `aws_vpc_security_group_ingress_rule` resources made with `for_each` or `count`;
+- an unchanged `aws_vpc_security_group_rules_exclusive` block;
+- `aws_default_security_group`, judged like any security group.
+
+A value that is not known stays `Not checked`. No rule judges outbound (`egress`) traffic, so an
+unknown number of outbound rules does not change the result.
+
 ## The whole AWS account
 
 Try it first with the simulated AWS (`--fake`). No AWS account and no AWS login are used.
@@ -286,6 +298,27 @@ cloudspartanx cost --code terraform
 You can ask for more servers, another server type, a larger main disk or one more disk. One sentence is one change. If it is not clear, you get a question. The cost is an estimate for `us-east-1`. Traffic, public IP addresses, backups and taxes are not in it.
 
 A higher limit than 5 new servers or 500 GB needs `CSX_MAX_NEW_SERVERS` or `CSX_MAX_STORAGE_GB`. Other server types need `CSX_ALLOWED_SERVER_TYPES`.
+
+A server inside a module of your repository also works. Its name is then like
+`module.web.aws_instance.app`. The program changes the value where it is written: in the `module`
+block that calls the module, or in the `default` of the module's variable. It asks, and changes
+nothing, when two places use the same module, when the module block has `count` or `for_each`, or
+when the value comes from outside (a variable of your top folder).
+
+## Where is this resource in the code?
+
+```powershell
+# Every resource of the state file, with its file and line
+cloudspartanx impact --state terraform.tfstate --code terraform
+
+# What depends on one resource, and where each of them is written
+cloudspartanx impact --snapshot snap.json --resource <resource_key> --state terraform.tfstate --code terraform
+```
+
+From the state file the program takes only addresses, types and IDs, and it prints no value of it.
+`not in the code` means that no block in this folder or its modules writes the resource.
+`Not checked` means that it cannot be said: two addresses have the same ID, or the code of a module
+is not in the repository. The state file stays on your computer.
 
 ## Find changes made outside Terraform
 
