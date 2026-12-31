@@ -753,8 +753,10 @@ if sys.platform == "win32":
     assert kernel.K32GetProcessMemoryInfo(kernel.GetCurrentProcess(), ctypes.byref(c), c.cb)
     peak = c.peak
 else:
-    import resource
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
+    # VmHWM is the peak of this program alone. On Linux ru_maxrss also keeps the memory of the
+    # test program that started this one.
+    with open("/proc/self/status", encoding="ascii") as status:
+        peak = next(int(line.split()[1]) * 1024 for line in status if line.startswith("VmHWM:"))
 print("PEAK", peak, "CODE", code)
 """
 

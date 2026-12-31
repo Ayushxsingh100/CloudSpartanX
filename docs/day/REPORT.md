@@ -87,6 +87,13 @@ To say honestly:
 - Older code changed for this: `tools/keycloak_check.py` is new and the job `containers` has three
   more steps. No older test changed.
 
+## Phase 24, after the first GitHub run
+
+Two checks were red after the first push (run 53021720821).
+
+- `api`: `test_24_13` measured 598 MB where the limit is 500 MB. The export of 100,000 resources peaks at 194 MB on Windows. On Linux `ru_maxrss` of a started program also keeps the memory of the program that started it, and the test builds the 100,000 resources there. The test now reads `VmHWM` of the export program itself on Linux. The limit and the assertions are the same.
+- `secrets`: gitleaks took the made-up test signing key in `tests/api/test_day_24.py` line 28 for a secret. It is not one. The scan reads every commit of the pull request and history is not rewritten, so `.gitleaksignore` names this one finding (one commit, one file, one line). **Please check this: it is an exception in a security check.**
+
 ## Phase 24: connections to other tools
 
 What works: connections of seven kinds with their states, test, pause, resume, send again, filters,
