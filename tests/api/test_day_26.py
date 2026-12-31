@@ -349,6 +349,9 @@ def test_26_02_the_numbers_are_what_was_counted_by_hand(api, programs):
     )
     api.sql("UPDATE jobs SET status = 'queued' WHERE id = %s", (bad,))
     _until(lambda: _job_state(api, bad) == "failed")
+    # What the owner reads about the two jobs agrees with what is counted.
+    seen = {j: api(owner, "GET", f"/v1/projects/{pid}/jobs/{j}")[1]["status"] for j in (good, bad)}
+    assert seen == {good: "done", bad: "failed"}
     after_api = programs.numbers("api")
     after = _until(
         lambda: (n := programs.numbers("worker"))['csx_jobs_processed_total{result="failed"}'] and n
@@ -438,6 +441,8 @@ def test_26_04_traces_join_the_programs_and_a_dead_collector_breaks_nothing(api,
 def test_26_05_seven_dashboards_use_only_numbers_that_exist(api, programs):
     pid, owner, _, _ = _team(api)
     _scan(api, owner, pid, [_finding()])
+    status = _ok(api(owner, "GET", f"/v1/projects/{pid}/status"))
+    assert status["parts"]["database"] == "working" and status["data"], status
     _start_all(programs)
     _get(f"{programs.url}/v1/me", "csx_wrong")
     exist = set()
