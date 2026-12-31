@@ -36,6 +36,59 @@ def _cmd_check(args: argparse.Namespace) -> int:
         return 3
 
 
+def _cmd_guardian(args: argparse.Namespace) -> int:
+    try:
+        from cloudspartanx.guardian import run_guardian_checks, weekly_top_three
+
+        if args.scan_set:
+            from cloudspartanx.scan_set import load_scan_set
+
+            _idx, snaps = load_scan_set(Path(args.scan_set))
+            all_findings: list[dict[str, Any]] = []
+            all_nc: list[dict[str, str]] = []
+            for s in snaps:
+                res = run_guardian_checks(s)
+                all_findings.extend(res["findings"])
+                all_nc.extend(res["not_checked"])
+            out: dict[str, Any] = {"findings": all_findings, "not_checked": all_nc}
+        elif args.snapshot:
+            snap = json.loads(Path(args.snapshot).read_text(encoding="utf-8"))
+            out = run_guardian_checks(snap)
+        else:
+            raise ValueError("give --snapshot or --scan-set")
+        if args.weekly:
+            out = weekly_top_three(out["findings"])
+        print(json.dumps(out, indent=2))
+        return 0
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
+def _cmd_architect(args: argparse.Namespace) -> int:
+    try:
+        from decimal import Decimal
+
+        from cloudspartanx.architect import recommend_setup
+
+        budget = Decimal(args.budget) if args.budget is not None else None
+        needs_db = True if args.db else (False if args.no_db else None)
+        ha = True if args.ha else None
+        out = recommend_setup(
+            kind=args.kind,
+            needs_db=needs_db,
+            ha=ha,
+            budget_usd=budget,
+            region=args.region,
+            users=args.users,
+        )
+        print(json.dumps(out, indent=2))
+        return 0
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
 def _cmd_money(args: argparse.Namespace) -> int:
     try:
         from decimal import Decimal
@@ -1387,6 +1440,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_mb.add_argument("--profile")
     p_mb.add_argument("--region", default="us-east-1")
     p_mb.set_defaults(func=_cmd_money)
+
+    p_grd = sub.add_parser("guardian", help="Run waste/settings checks and weekly top 3")
+    p_grd.add_argument("--snapshot", help="Snapshot JSON file")
+    p_grd.add_argument("--scan-set", help="Scan set folder or scan-set.json")
+    p_grd.add_argument("--weekly", action="store_true", help="Show immediate + top 3 digest")
+    p_grd.set_defaults(func=_cmd_guardian)
+
+    p_arc = sub.add_parser("architect", help="Recommend a tested AWS setup (no Terraform output)")
+    p_arc.add_argument("--kind", help="App kind (static, web, container, serverless, job, etc.)")
+    p_arc.add_argument("--db", action="store_true", help="Needs a relational database")
+    p_arc.add_argument("--no-db", action="store_true", help="Does not need a database")
+    p_arc.add_argument("--ha", action="store_true", help="Needs high availability")
+    p_arc.add_argument("--budget", help="Monthly budget in USD")
+    p_arc.add_argument("--region", help="Target AWS region")
+    p_arc.add_argument("--users", type=int, help="Expected users")
+    p_arc.set_defaults(func=_cmd_architect)
 
     p_ask = sub.add_parser("ask", help="Ask a question about findings, impact, rules or cost")
     p_ask.add_argument("question")
