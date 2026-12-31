@@ -1,3 +1,5 @@
 # False positives, one finding in each line. Never add a folder, a rule or a wildcard.
 # A made-up signing key that the tests of point 24 use. It opens nothing.
 c3319d751997da22cd0690d52ff858eda75d0ab8:tests/api/test_day_24.py:generic-api-key:28
+# A made-up signing key that the tests of point 26 use. It opens nothing.
+d50e789ef619e10ca757856ea36a91f8c616842c:tests/api/test_day_26.py:generic-api-key:35

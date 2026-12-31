@@ -191,3 +191,6 @@ To say honestly:
   ones; an incident of no project is closed by the program after a quiet day, because no owner can.
 - In one of two full runs on this computer `test_25_17` (keyboard) did not reach a link; alone and
   in the next full run it passed.
+- **Please check this:** the secret scan on GitHub flagged the made-up signing key in
+  `tests/api/test_day_26.py` line 35. It opens nothing. I added that one finding to
+  `.gitleaksignore`, as in Phase 24.
