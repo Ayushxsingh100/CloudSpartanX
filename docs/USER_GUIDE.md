@@ -364,6 +364,50 @@ cloudspartanx ask "what depends on sg-0123456789" --snapshot snap.json
 cloudspartanx ask "which guard rules are broken" --snapshot snap.json --guard-rules guard-rules.json
 ```
 
+## AI tasks, chat and search
+
+```
+cloudspartanx ai tasks
+cloudspartanx ai search "what does an m5.large cost in Mumbai"
+cloudspartanx ai search --measure evals/search.json
+cloudspartanx eval compare evals/results/A.json evals/results/B.json
+```
+
+`ai tasks` lists the eight tasks. No other task can run. `ai search` finds the notes, the price
+tables and the notes about lines of an AWS bill, each with its date. `eval compare` shows two
+result files of the same cases side by side, and refuses two files with different cases.
+
+With the API, a task is `POST /v1/projects/{id}/ai/tasks/{task}` and a question is
+`POST /v1/projects/{id}/chat` with `{"question": "what depends on vpc-1"}`. The program writes the
+answer from the stored facts, with the ID of its sources. It works with AI off.
+
+The chat only reads. "warn me when a server runs at night" gives a draft of a rule that is off.
+"add 2 servers to web" gives the `change` command that you run yourself. A wish to delete, open or
+switch off something is refused. A talk is visible only to you, you can delete it, and it ends
+after 30 days.
+
+### A model that adds words
+
+No model is asked until you set one. The model runs next to the worker on your own computer
+(Ollama), and the AI worker is a separate process with its own database role:
+
+```
+CSX_AI_MODEL=<model name>          # also set it for the API
+CSX_DATABASE_URL=postgresql://csx_ai:<password>@127.0.0.1:5432/cloudspartanx
+python -m cloudspartanx_api.ai_worker
+```
+
+Its text is read at `GET /v1/projects/{id}/ai/runs/{run_id}` and is marked "Written by AI, may
+contain mistakes". A check throws it away when it claims something is safe or approved, gives
+advice to delete or open something, holds a link or a secret, or names something that is not in
+the facts. `CSX_AI_CHECK_MODEL` names a second model that can only refuse.
+`CSX_AI_SETTINGS` names a JSON file with limits and prices:
+`{"limits": {"requests_per_day": 100}, "prices": {"<model>": {"input_usd_per_1k": "0.001",
+"output_usd_per_1k": "0.002"}}}`. A model without a price has an unknown cost. Owners switch AI off
+with `PUT /v1/projects/{id}/ai/switch` `{"task": "*", "on": false}`.
+
+A real model was NOT RUN for this: the tests use a local server that acts like Ollama.
+
 ## Use it from an AI tool (MCP)
 
 ```powershell

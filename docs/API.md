@@ -77,6 +77,20 @@ Invoke-RestMethod -Method Post -Uri "$url/guard/rules/$($saved.id)/on" -Headers 
 
 From then on the rule runs on every snapshot that you upload, and what breaks it becomes a finding. Other calls: `POST .../guard/read` (only look), `GET .../guard/rules`, `PUT` and `DELETE .../guard/rules/{id}`, `POST .../off`, `GET .../try`, `GET .../replay`, `GET .../guard/conflicts`. An unclear sentence answers with `422` and a question.
 
+## AI tasks and chat
+
+| Request | Who | What |
+|---|---|---|
+| `GET /v1/projects/{id}/ai` | member | tasks, on or off, use of today, model |
+| `PUT /v1/projects/{id}/ai/switch` `{task, on}` | owner | `task` is a task name or `*` |
+| `POST /v1/projects/{id}/ai/tasks/{task}` | member | `finding_id`, `resource`, `rule_id`, `day`, `month`, `compare`, `timezone` as the task needs |
+| `GET /v1/projects/{id}/ai/runs/{run_id}` | the asker | the text of the model, or why there is none |
+| `POST /v1/projects/{id}/chat` `{question, talk_id?, timezone?}` | member | answer with sources |
+| `GET`, `GET /{talk_id}`, `DELETE /{talk_id}` under `/chat` | the asker | own talks |
+
+A read-only token gets the answer of the program, asks no model and deletes no talk. Requests with
+no token at all have their own limit of 600 a minute for each address; wrong tokens stay at 60.
+
 ## Approvals
 
 ```powershell

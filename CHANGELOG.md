@@ -4,6 +4,8 @@ All notable changes are recorded here. No `1.0` tag or release has been publishe
 
 ## Unreleased
 
+- **Day run, Phase 21:** eight AI tasks and a chat that only reads, answers from facts with their sources, an AI worker with its own database role, limits and switches, a second model that can only refuse, search over notes, price tables and bill lines, `eval compare`. Tested with a fake model; no real model was run.
+
 - **Day run, Phase 0:** `check` no longer passes a change that no rule judges (database engine, port, identifier, subnet group; server address, subnet, public address; security groups that let in somebody new; adding encryption to a database that is there). Repaired: the checker on the website did not start since modules were added that its build did not pack.
 
 - **Phase 16 finished (31 December 2026):** `check` reads whole sets of the newer rule resources, unchanged exclusive rule lists and the default security group. `change` works for a server inside a module of the repository, and asks when the module is shared or the value comes from outside. `impact --state --code` shows address, file and line. Repaired: inbound and outbound rules with the same name shared one list, so inbound rules could be left out of a check; the trial counted a change that changed nothing as a wrong Pass.

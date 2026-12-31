@@ -85,6 +85,7 @@ def _queue(
     task: Task,
     facts: dict[str, Any],
     *,
+    read_only: bool,
     question: str = "",
     talk_id: str | None = None,
 ) -> dict[str, Any]:
@@ -101,6 +102,8 @@ def _queue(
     reason = ""
     if not cfg.model_on:
         reason = "AI is off on this server"
+    elif read_only:
+        reason = "a read-only token does not ask a model"
     elif off & {"*", task.name}:
         reason = "AI is switched off for this task"
     else:
@@ -249,7 +252,15 @@ def add_ai_routes(
             facts = _gather(lambda: _facts_of(cur, pid, task.name, body))
             answer = ANSWERS[task.name](facts)
             model_facts = {"answer": answer.text, "sources": list(answer.sources)}
-            ai = _queue(cur, cfg, pid, principal.user_id, task, model_facts)
+            ai = _queue(
+                cur,
+                cfg,
+                pid,
+                principal.user_id,
+                task,
+                model_facts,
+                read_only=principal.read_only,
+            )
         return {
             "task": task.name,
             "id": task.task_id,
@@ -481,6 +492,8 @@ def add_chat_routes(
                 )
                 talk_id = str(cur.fetchone()["id"])
             intent = read_question(body.question)
+            if "rest" in intent.params:  # it is kept in the draft, so without secrets
+                intent.params["rest"] = str(redact_and_scrub(intent.params["rest"]))
             try:
                 answer, extra = _chat_answer(cur, pid, intent, body.timezone)
             except ValueError as exc:
@@ -504,6 +517,7 @@ def add_chat_routes(
                     principal.user_id,
                     TASKS["chat"],
                     facts,
+                    read_only=principal.read_only,
                     question=question,
                     talk_id=talk_id,
                 )
@@ -611,6 +625,8 @@ def add_chat_routes(
         pid, tid = _parse_uuid(project_id), _parse_uuid(talk_id)
         with connect(require_db()) as conn, user_tx(conn, principal.user_id) as cur:
             _require_project_access(cur, principal, pid, action="read")
+            if principal.read_only:
+                raise ApiError(403, "forbidden", "Forbidden")
             _talk(cur, pid, tid)
             cur.execute("DELETE FROM chat_talks WHERE project_id = %s AND id = %s", (pid, tid))
         return Response(status_code=204)

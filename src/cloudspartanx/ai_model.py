@@ -44,6 +44,14 @@ _CLAIMS: Final = re.compile(
     r"|\bapproval\b|\bauthori[sz]ed\b|\bsigned off\b|\bpermitted\b",
     re.IGNORECASE,
 )
+# Advice to change or remove something is never taken from a model. The names and causes in the
+# facts come from AWS and from uploads, so a model can be told to say it.
+_ADVICE: Final = re.compile(
+    r"\b(?:delete|destroy|terminate|drop|wipe|disable|turn off|switch off|deactivate|revoke)\b"
+    r"|\bopen (?:up )?(?:the )?port\b|\bopen\b.{0,60}\b(?:internet|everyone|anyone|world)\b"
+    r"|\bmake\b.{0,40}\bpublic\b|\bterraform (?:apply|destroy)\b",
+    re.IGNORECASE,
+)
 _SCHEMA: Final = {
     "type": "object",
     "required": ["text"],
@@ -145,6 +153,8 @@ def check_model_text(text: str, facts: Mapping[str, Any]) -> str:
         return "contains something that looks like a secret"
     if _CLAIMS.search(text):
         return "makes a claim that only a person or the engine can make"
+    if _ADVICE.search(text):
+        return "gives advice to change or remove something"
     for code in _LONG_CODE.findall(text):
         if code.lower() not in lower:
             return "contains an ID that is not in the facts"

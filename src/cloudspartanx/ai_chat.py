@@ -158,11 +158,12 @@ def draft_rule(rest: str, timezone: str) -> tuple[dict[str, Any] | None, str]:
     sentence = rule_sentence(rest, timezone)
     reading = read_rule(sentence)
     if reading.status != "rule":
-        return None, reading.message
+        # The reason is not repeated: it quotes the words of the question.
+        return None, "I did not understand it. Try: warn me when a server runs at night."
     try:
         rule = prepare_rule(reading.template, reading.params)
-    except ValueError as exc:
-        return None, str(exc)
+    except ValueError:
+        return None, "This rule cannot be checked."
     draft = {
         "state": "off",
         "words": sentence,

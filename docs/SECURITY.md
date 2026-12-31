@@ -22,6 +22,14 @@
 A change of a setting that no rule judges is `Not checked`, never `Pass`. The list of changes that
 may pass is in `src/cloudspartanx/pass_table.py`, and a test changes each known argument once.
 
+## AI tasks
+
+- The program writes every answer. A model may only add text next to it, which is checked and
+  thrown away on any doubt. The check is a list of patterns: it cannot prove that a sentence is true.
+- The API never calls a model. `ai_worker` does, only at a loopback address, with the database role
+  `csx_ai`, which reads and finishes AI requests and nothing else.
+- A talk belongs to one person. Deleting it removes its texts; the counts of use stay.
+
 ## Packages
 
 Checked on 30 December 2026: `pip-audit` for `requirements-api.lock` and `npm audit` for `web/` found no known problem. All versions of the API image are fixed with hashes. See [PACKAGES.md](PACKAGES.md).
