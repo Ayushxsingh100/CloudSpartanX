@@ -17,6 +17,11 @@
 - **Containers:** no root user, a read-only file system, no extra rights, a memory limit. The worker has no internet. GitHub tries this in every pull request.
 - **Backup:** a restore keeps row level security, the rights of each role and the audit chain. `admin check-audit` finds a changed event, also after a restore.
 
+## What a Pass means
+
+A change of a setting that no rule judges is `Not checked`, never `Pass`. The list of changes that
+may pass is in `src/cloudspartanx/pass_table.py`, and a test changes each known argument once.
+
 ## Packages
 
 Checked on 30 December 2026: `pip-audit` for `requirements-api.lock` and `npm audit` for `web/` found no known problem. All versions of the API image are fixed with hashes. See [PACKAGES.md](PACKAGES.md).

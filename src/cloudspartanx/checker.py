@@ -55,6 +55,7 @@ from cloudspartanx.capacity import CapacityReport, judge_capacity, still_open
 from cloudspartanx.direction_rules import DirectionReport, judge_directions
 from cloudspartanx.engine_view import engine_view, real_names
 from cloudspartanx.expand import ExpandedFolder, expand_folder
+from cloudspartanx.pass_table import judge_pass_table
 from cloudspartanx.rules import (
     allowed_attrs_for_product_type,
     evaluate_product_rules,
@@ -1160,6 +1161,14 @@ def _check_effective_folders(old_path: Path, new_path: Path, report: CheckReport
         touched_network = not moved <= directions.quiet
     report.not_checked.extend(unjudged)
     report.warnings.extend(capacity.warnings)
+    if not old_source[4] and not new_source[4]:
+        report.not_checked.extend(
+            item
+            for item in judge_pass_table(
+                old_source[0], new_source[0], old_path, new_path, _allowed_attrs_for
+            )
+            if item not in report.not_checked
+        )
 
     # Step 7b: product rules for S3, IAM, RDS storage_encrypted, and wide sensitive ingress ports
     product_report = evaluate_product_rules(old_path, new_path)

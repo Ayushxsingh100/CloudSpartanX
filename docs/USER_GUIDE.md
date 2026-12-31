@@ -37,6 +37,28 @@ cloudspartanx guard check --snapshot snap.json --policy policy.yaml
 A value that is not known stays `Not checked`. No rule judges outbound (`egress`) traffic, so an
 unknown number of outbound rules does not change the result.
 
+### Which changes may be a Pass
+
+On a resource of the 9 types of the engine that was there before, only these changes may be a Pass:
+
+| Resource | Changes that may be a Pass |
+|---|---|
+| Server (`aws_instance`) | `count`, `instance_type`, `root_block_device`, security groups |
+| Database (`aws_db_instance`) | `publicly_accessible`, `backup_retention_period`, `deletion_protection`, security groups |
+| Security group and rule | the rules themselves (`ingress`, `egress`, ports, sources) |
+| All 9 types | `tags` |
+
+Everything else is `Not checked` or `Block`, for example `engine`, `port` and `identifier` of a
+database, and `private_ip`, `subnet_id` and `associate_public_ip_address` of a server. The answer
+says when AWS would replace the resource.
+
+A change of security groups is a Pass only when every group before and after is written in the
+code, all their rules are known, and the new groups let in nobody who was not let in before. Else
+the answer names the new ports and sources.
+
+Known limits: outbound (`egress`) rules are not judged. A change that only removes or renames a
+block is judged by the four rules and the arguments that no rule reads.
+
 ## The whole AWS account
 
 Try it first with the simulated AWS (`--fake`). No AWS account and no AWS login are used.

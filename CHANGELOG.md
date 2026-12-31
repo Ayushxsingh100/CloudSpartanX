@@ -4,6 +4,8 @@ All notable changes are recorded here. No `1.0` tag or release has been publishe
 
 ## Unreleased
 
+- **Day run, Phase 0:** `check` no longer passes a change that no rule judges (database engine, port, identifier, subnet group; server address, subnet, public address; security groups that let in somebody new; adding encryption to a database that is there). Repaired: the checker on the website did not start since modules were added that its build did not pack.
+
 - **Phase 16 finished (31 December 2026):** `check` reads whole sets of the newer rule resources, unchanged exclusive rule lists and the default security group. `change` works for a server inside a module of the repository, and asks when the module is shared or the value comes from outside. `impact --state --code` shows address, file and line. Repaired: inbound and outbound rules with the same name shared one list, so inbound rules could be left out of a check; the trial counted a change that changed nothing as a wrong Pass.
 
 - **Phase 15 finished (31 December 2026):** `scan` now reads ECS, both kinds of load balancer, server groups, alarms, NAT gateways, public addresses, instance profiles and roles, and runs the four checks for them. A scan of several regions or of `connections.toml` keeps all findings, and `findings`, `guard check`, `ask`, `impact`, `snapshot diff`, `guardian` and `upload` take it. Snapshots keep four tags and hide account numbers. Repaired: a region outside the home region was never fresh; `impact` did not name load balancers; a half-read list of listener rules counted as read; a set with nothing read showed `0`.
