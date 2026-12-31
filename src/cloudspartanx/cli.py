@@ -1136,23 +1136,80 @@ def _cmd_impact(args: argparse.Namespace) -> int:
         from cloudspartanx.dep_graph import build_graph, compute_impact, format_what_this_touches
         from cloudspartanx.snapshot import load_snapshot
 
+        if bool(args.state) != bool(args.code):
+            raise ValueError("give --state and --code together")
+        source = args.snapshot or args.scan_set
+        if bool(source) != bool(args.resource):
+            raise ValueError("give --resource together with --snapshot or --scan-set")
+        if not source:
+            if not args.state:
+                raise ValueError("give --snapshot or --scan-set, or --state with --code")
+            return _impact_code(args)
         if args.scan_set:
             from cloudspartanx.set_views import ScanSet, impact_in_set
 
             scan = ScanSet(Path(args.scan_set))
             impact = impact_in_set(scan, args.resource, now=clock.utc_now())
+            resources = [r for s in scan.snapshots for r in s.get("resources") or []]
         else:
             snap = load_snapshot(Path(args.snapshot))
             graph = build_graph(snap)
             impact = compute_impact(graph, args.resource, snapshot=snap, now=clock.utc_now())
+            resources = snap.get("resources") or []
+        if args.state:
+            from cloudspartanx.code_map import read_code
+            from cloudspartanx.state_links import link_resources_to_code
+            from cloudspartanx.state_map import load_state_map
+
+            keys = {args.resource} | {
+                str(i["key"])
+                for group in ("direct", "indirect", "unknown")
+                for i in impact.get(group) or []
+            }
+            impact["code"] = link_resources_to_code(
+                [r for r in resources if r.get("key") in keys],
+                load_state_map(Path(args.state)),
+                read_code(_code_folder(args.code)),
+            )
         if args.json:
             print(json.dumps(impact, indent=2))
         else:
             print(format_what_this_touches(impact))
+            if args.state:
+                from cloudspartanx.state_links import format_code_line
+
+                print("Where it is in the code:")
+                for row in impact["code"]:
+                    print(format_code_line(row))
         return 0
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 3
+
+
+def _code_folder(name: str) -> Path:
+    if not Path(name).is_dir():
+        raise ValueError(f"folder not found: {name}")
+    return Path(name)
+
+
+def _impact_code(args: argparse.Namespace) -> int:
+    """``impact --state S --code C``: each resource of the state, with its file and line."""
+    from cloudspartanx.code_map import read_code
+    from cloudspartanx.state_links import format_code_line, link_state_to_code
+    from cloudspartanx.state_map import load_state_map
+
+    state = load_state_map(Path(args.state))
+    rows = link_state_to_code(state, read_code(_code_folder(args.code)))
+    if args.json:
+        print(json.dumps(rows, indent=2))
+    else:
+        print("Resources in the state and where each one is in the code:")
+        for row in rows:
+            print(format_code_line(row))
+        if not rows:
+            print("  The state lists no AWS resource.")
+    return 0
 
 
 def _cmd_guard(args: argparse.Namespace) -> int:
@@ -1605,12 +1662,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_find.set_defaults(func=_cmd_findings)
 
     p_imp = sub.add_parser("impact", help="Show what depends on a resource in a snapshot")
-    source = p_imp.add_mutually_exclusive_group(required=True)
+    source = p_imp.add_mutually_exclusive_group()
     source.add_argument("--snapshot", help="Path to cloudspartanx-snapshot-1 JSON")
     source.add_argument("--scan-set", help="Scan set folder or scan-set.json")
-    p_imp.add_argument(
-        "--resource", required=True, help="Resource key (with --scan-set also an ID or name)"
-    )
+    p_imp.add_argument("--resource", help="Resource key (with --scan-set also an ID or name)")
+    p_imp.add_argument("--state", help="Terraform state file (only addresses and IDs are read)")
+    p_imp.add_argument("--code", help="Folder with the Terraform code, to show file and line")
     p_imp.add_argument("--json", action="store_true", help="Output JSON")
     p_imp.set_defaults(func=_cmd_impact)
 
