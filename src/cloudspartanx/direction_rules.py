@@ -34,6 +34,15 @@ _PLAIN_ENCRYPTION: Final = re.compile(
 )
 _UNKNOWN: Final = object()
 _WEB_PORTS: Final = (80, 443)
+_COMMENT: Final = re.compile(r"/\*.*?\*/|(?:#|//)[^\n]*", re.DOTALL)
+_IGNORED: Final = re.compile(r"\bignore_changes\s*=\s*(all\b|\[[^\]]*\])")
+# AWS turns rotation on only for its ordinary keys. These settings can make a key a special one.
+_ORDINARY_KEY: Final = {
+    "customer_master_key_spec": '"SYMMETRIC_DEFAULT"',
+    "key_usage": '"ENCRYPT_DECRYPT"',
+    "custom_key_store_id": None,
+    "xks_key_id": None,
+}
 _NO_CONNECTION: Final = frozenset({"backup_retention_period", "deletion_protection"})
 
 Source = Mapping[str, tuple[str, dict[str, str], str, int]]
@@ -55,6 +64,30 @@ def _value(text: str | None, default: Any) -> Any:
     if text.isdigit():
         return int(text)
     return _UNKNOWN
+
+
+def _ignored_changes(old: Source, new: Source, report: DirectionReport) -> None:
+    """Terraform does not apply a change that ``ignore_changes`` names, so it repairs nothing."""
+    for addr in sorted(set(old) & set(new)):
+        before, after = old[addr][1], new[addr][1]
+        changed = {
+            k.split("[")[0] for k in set(before) | set(after) if before.get(k) != after.get(k)
+        }
+        changed -= {"lifecycle", "tags", "tags_all"}
+        text = " ".join(v for k, v in after.items() if k.startswith("lifecycle"))
+        found = _IGNORED.search(_COMMENT.sub(" ", text))
+        if not found:
+            continue
+        names = set(re.findall(r"[A-Za-z_]\w*", found.group(1)))
+        ignored = changed if "all" in names else changed & names
+        for name in sorted(ignored):
+            report.results.append(
+                (addr, NOT_CHECKED, f"{name}: Terraform ignores this change (ignore_changes)")
+            )
+
+
+def _special_key(attrs: Mapping[str, str]) -> bool:
+    return any(attrs.get(name, usual) != usual for name, usual in _ORDINARY_KEY.items())
 
 
 def _settings(old: Source, new: Source, report: DirectionReport) -> None:
@@ -83,6 +116,8 @@ def _settings(old: Source, new: Source, report: DirectionReport) -> None:
                 outcome = judge_direction(rtype, name, old_value, new_value)
                 if outcome == PASS and spec.replaces:
                     outcome = NOT_CHECKED  # AWS would replace the resource and its data
+            if outcome == PASS and name == "enable_key_rotation" and _special_key(new_attrs):
+                outcome = NOT_CHECKED  # AWS refuses rotation for such a key
             was = str(old_value).lower() + ("" if before is not None else " (provider default)")
             now = str(new_value).lower() + ("" if after is not None else " (provider default)")
             report.results.append((addr, outcome, f"{name}: {was} to {now}"))
@@ -182,6 +217,7 @@ def _opened_ports(old_dir: Path, new_dir: Path, report: DirectionReport) -> None
 
 def judge_directions(old: Source, new: Source, old_dir: Path, new_dir: Path) -> DirectionReport:
     report = DirectionReport()
+    _ignored_changes(old, new, report)
     _settings(old, new, report)
     _bucket_encryption(old, new, report)
     _opened_ports(old_dir, new_dir, report)

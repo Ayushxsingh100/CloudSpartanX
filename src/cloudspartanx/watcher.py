@@ -17,6 +17,7 @@ import json
 import os
 import sqlite3
 import sys
+import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -265,6 +266,15 @@ class WatchStore:
                 self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
         self.conn.commit()
 
+    @staticmethod
+    def _packed(snapshot: dict[str, Any]) -> bytes:
+        return zlib.compress(json.dumps(snapshot, sort_keys=True).encode("utf-8"))
+
+    @staticmethod
+    def _unpacked(value: str | bytes) -> str:
+        """The snapshot text. Folders of an older watcher hold it as plain text."""
+        return zlib.decompress(value).decode("utf-8") if isinstance(value, bytes) else value
+
     def set_snooze(
         self,
         *,
@@ -315,7 +325,7 @@ class WatchStore:
                 str(snapshot.get("account_hash") or ""),
                 str(snapshot.get("region") or ""),
                 complete,
-                json.dumps(snapshot, sort_keys=True),
+                self._packed(snapshot),
                 json.dumps(cost_record(snapshot), sort_keys=True),
             ),
         )
@@ -340,14 +350,17 @@ class WatchStore:
             "ORDER BY captured_at DESC, id DESC LIMIT 1",
             (account_hash, region),
         ).fetchone()
-        return json.loads(str(row["snapshot_json"])) if row else None
+        return json.loads(self._unpacked(row["snapshot_json"])) if row else None
 
-    def money_rows(self) -> list[tuple[str, str, str, str, str]]:
+    def money_rows(self, *, only_cost: bool = False) -> list[tuple[str, str, str, str, str]]:
+        """The saved rounds. ``only_cost`` leaves out the snapshots, which are large."""
+        wanted = "CASE WHEN cost_json = '' THEN snapshot_json ELSE '{}' END"
         rows = self.conn.execute(
-            "SELECT captured_at, account_hash, region, snapshot_json, cost_json "
+            f"SELECT captured_at, account_hash, region, "
+            f"{wanted if only_cost else 'snapshot_json'}, cost_json "
             "FROM snapshots ORDER BY captured_at ASC, id ASC"
-        ).fetchall()
-        return [tuple(row) for row in rows]
+        )
+        return [(at, acc, reg, self._unpacked(snap), cost) for at, acc, reg, snap, cost in rows]
 
     def save_forecast(self, month: str, result: dict[str, Any]) -> None:
         """The newest forecast of a month replaces the one before."""
@@ -655,7 +668,7 @@ class WatchStore:
         open_now: dict[tuple[str, str, str], set[str]] = {}
         events: list[dict[str, str]] = []
         for row in rows:
-            snap = json.loads(str(row["snapshot_json"]))
+            snap = json.loads(self._unpacked(row["snapshot_json"]))
             taken = _parse_iso(str(snap.get("captured_at")))
             if taken is None:
                 continue

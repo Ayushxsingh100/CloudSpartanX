@@ -9,7 +9,7 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from statistics import median
@@ -225,22 +225,31 @@ class Day:
     at_least: bool
 
 
-def days_of(history: History) -> list[Day]:
-    """Every UTC day that has data."""
+def days_of(history: History, only: date | None = None) -> list[Day]:
+    """Every UTC day that has data, or only one of them."""
     if not history.spans:
         return []
     first = min(s.start for s in history.spans).date()
     last = max(s.end for s in history.spans).date()
+    if only is not None:
+        first, last = max(first, only), min(last, only)
+    by_day: dict[date, list[Span]] = {}
+    for span in history.spans:
+        on = span.start.date()
+        while on <= span.end.date():
+            by_day.setdefault(on, []).append(span)
+            on += _DAY
     out = []
     day = datetime.combine(first, time(), UTC)
     while day.date() <= last:
-        used, _ = usage(history, day, day + _DAY)
+        spans = by_day.get(day.date(), [])
+        used, _ = usage(History(spans=spans), day, day + _DAY)
         complete, any_data = True, False
         for part, points in history.parts.items():
             if not points[0].at.date() <= day.date() <= points[-1].at.date():
                 continue
             covered = _ZERO
-            for span in history.spans:
+            for span in spans:
                 if span.part != part:
                     continue
                 begin, stop = max(span.start, day), min(span.end, day + _DAY)

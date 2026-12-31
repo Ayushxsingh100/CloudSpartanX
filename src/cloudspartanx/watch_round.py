@@ -309,7 +309,7 @@ def budget_messages(
     """ "forecast over budget" once a month, "one day used more than 20%" once a day."""
     if settings.budget is None:
         return 0
-    history = make_history(store.money_rows())
+    history = make_history(store.money_rows(only_cost=True))
     result = forecast(history, now, settings.budget)
     budget = q2(settings.budget)
     queued = 0
@@ -324,7 +324,7 @@ def budget_messages(
             channels=channels,
         )
     today = now.astimezone(UTC).date()
-    spent = next((d.cost for d in days_of(history) if d.start.date() == today), None)
+    spent = next((d.cost for d in days_of(history, only=today) if d.start.date() == today), None)
     if spent is not None and spent > settings.budget / 5:
         queued += store.once(
             "day_over_20_percent",
