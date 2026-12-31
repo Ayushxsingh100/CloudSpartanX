@@ -138,11 +138,21 @@ def _decode_cursor(cursor: str | None) -> tuple[datetime, str] | None:
         raise ApiError(400, "invalid_cursor", "Invalid pagination cursor") from exc
 
 
-# A suppression that has ended counts as reopened, also before the next upload.
-_FINDING_STATE_SQL = """CASE WHEN f.state = 'suppressed' AND NOT EXISTS (
+# A fix is alive while it waits, while its approval runs, and after somebody merged it.
+_NO_LIVE_FIX_SQL = """NOT EXISTS (
+                     SELECT 1 FROM fixes x WHERE x.finding_id = f.id AND (
+                       x.merged_at IS NOT NULL OR x.state = 'waiting'
+                       OR (x.state = 'approved' AND (x.expires_at IS NULL OR x.expires_at > now()))
+                     ))"""
+
+# A suppression that has ended counts as reopened, also before the next upload. A finding whose
+# fix was refused or has expired is open again.
+_FINDING_STATE_SQL = f"""CASE WHEN f.state = 'suppressed' AND NOT EXISTS (
                      SELECT 1 FROM suppressions s
                      WHERE s.finding_id = f.id AND s.ended_at IS NULL AND s.expires_at > now()
-                   ) THEN 'reopened' ELSE f.state END"""
+                   ) THEN 'reopened'
+                   WHEN f.state = 'in_repair' AND {_NO_LIVE_FIX_SQL} THEN 'open'
+                   ELSE f.state END"""
 
 
 def _encode_finding_cursor(score: int, seen: datetime, item_id: str) -> str:
@@ -1601,9 +1611,11 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
 
             # Update finding lifecycle from observed findings.
             cur.execute(
-                """
+                f"""
                 SELECT f.id, f.fingerprint, f.resource_key, f.rule, f.cause, f.severity,
-                       f.state, f.required_reads, f.first_seen_at, f.last_seen_at, f.last_scan_at,
+                       CASE WHEN f.state = 'in_repair' AND {_NO_LIVE_FIX_SQL}
+                         THEN 'open' ELSE f.state END AS state,
+                       f.required_reads, f.first_seen_at, f.last_seen_at, f.last_scan_at,
                        s.reason AS sup_reason, s.expires_at AS sup_expires,
                        s.created_at AS sup_created, s.created_by AS sup_actor
                 FROM findings f
@@ -2256,6 +2268,53 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             "reason": srow["reason"],
             "expires_at": srow["expires_at"].isoformat(),
         }
+
+    @app.post("/v1/projects/{project_id}/findings/{finding_id}/acknowledge")
+    def acknowledge_finding(
+        project_id: str,
+        finding_id: str,
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        """A person has seen it. It stays in every list and is still a problem."""
+        pid = _parse_uuid(project_id)
+        fid = _parse_uuid(finding_id)
+        db_url = _require_db()
+        with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="write_ops")
+            tx_lock(cur, "snapshots", pid)
+            cur.execute(
+                f"SELECT {_FINDING_STATE_SQL} AS state FROM findings f "
+                "WHERE f.project_id = %s AND f.id = %s",
+                (pid, fid),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise ApiError(404, "not_found", "Not found")
+            prev_state = str(row["state"])
+            if prev_state not in ("open", "reopened"):
+                raise ApiError(
+                    409, "not_open", "Conflict", "Only an open finding can be acknowledged."
+                )
+            cur.execute(
+                "UPDATE findings SET state = 'acknowledged', updated_at = now() WHERE id = %s",
+                (fid,),
+            )
+            cur.execute(
+                """
+                INSERT INTO finding_events
+                  (project_id, finding_id, event_type, from_state, to_state, reason, actor_id)
+                VALUES (%s, %s, 'acknowledged', %s, 'acknowledged', 'a person has seen it', %s)
+                """,
+                (pid, fid, prev_state, principal.user_id),
+            )
+            append_audit_event(
+                cur,
+                project_id=pid,
+                actor_id=principal.user_id,
+                action="finding.acknowledged",
+                target_id=fid,
+            )
+        return {"finding_id": fid, "state": "acknowledged"}
 
     @app.delete("/v1/projects/{project_id}/findings/{finding_id}/suppress", status_code=204)
     def end_suppression(

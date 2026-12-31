@@ -221,6 +221,47 @@ def test_merged_is_not_trusted_until_a_complete_scan(env: dict[str, Any]) -> Non
     upload(4, [])
     assert client.get(one, headers=ann).json()["trusted"] is True
 
+    # Phase 17: "acknowledged" and "in_repair" are states of the server too.
+    upload(4.5, [{**ssh, "cause": "10.0.0.0/8"}])
+    url = f"{env['base']}/findings?state=open"
+    seen = client.get(url, headers=ann).json()["items"][0]["id"]
+
+    def state() -> str:
+        return client.get(f"{env['base']}/findings/{seen}", headers=ann).json()["state"]
+
+    acknowledge = f"{env['base']}/findings/{seen}/acknowledge"
+    _role(env, "viewer")
+    assert client.post(acknowledge, headers=env["bob"]).status_code == 403
+    assert client.post(acknowledge, headers=ann).json()["state"] == "acknowledged"
+    assert state() == "acknowledged" and client.post(acknowledge, headers=ann).status_code == 409
+    actions = [e["action"] for e in client.get(f"{env['base']}/audit", headers=ann).json()["items"]]
+    assert "finding.acknowledged" in actions
+
+    _role(env, "approver")
+    for decision in ("rejected", "approved"):
+        body = _fix_body(_checked(env), finding_id=seen)
+        fix = client.post(f"{env['base']}/fixes", json=body, headers=ann).json()
+        assert state() == "in_repair"
+        said = {"version_hash": fix["version_hash"], "decision": decision, "reason": "seen"}
+        where = f"{env['base']}/fixes/{fix['id']}/decision"
+        assert client.post(where, json=said, headers=env["bob"]).status_code == 200
+        if decision == "rejected":
+            assert state() == "open"  # a refused fix opens it again
+    assert state() == "in_repair"
+    with connect(env["owner_url"], autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute("ALTER TABLE fixes DISABLE TRIGGER fixes_guard")
+        cur.execute("UPDATE fixes SET expires_at = now() WHERE id = %s", (fix["id"],))
+        cur.execute("ALTER TABLE fixes ENABLE TRIGGER fixes_guard")
+    assert state() == "open"  # so does one that has expired
+
+    # Migration 0006 goes down and up, and keeps both as open problems.
+    _run_alembic(env["owner_url"], "downgrade", "0005_fixes_and_outbox")
+    with connect(env["owner_url"], autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute("SELECT state FROM findings WHERE id = %s", (seen,))
+        assert cur.fetchone()["state"] == "open"
+    _run_alembic(env["owner_url"], "upgrade", "head")
+    assert state() == "open"
+
 
 class _Hook(http.server.BaseHTTPRequestHandler):
     seen: list[tuple[str, dict[str, str], bytes]] = []

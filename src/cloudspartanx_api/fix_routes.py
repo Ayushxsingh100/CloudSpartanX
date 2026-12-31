@@ -100,6 +100,30 @@ def end_approvals_of(cur: psycopg.Cursor[Any], pid: str, user_id: str) -> None:
     )
 
 
+def _repair_state(
+    cur: psycopg.Cursor[Any], pid: str, finding: str, state: str, event: str, user_id: str
+) -> None:
+    """Move a finding into repair, or back to open, and write it into its history."""
+    before = ("open", "reopened", "acknowledged") if state == "in_repair" else ("in_repair",)
+    cur.execute(
+        "SELECT state FROM findings WHERE project_id = %s AND id = %s FOR UPDATE", (pid, finding)
+    )
+    row = cur.fetchone()
+    if row is None or row["state"] not in before:
+        return
+    cur.execute(
+        "UPDATE findings SET state = %s, updated_at = now() WHERE id = %s", (state, finding)
+    )
+    cur.execute(
+        """
+        INSERT INTO finding_events
+          (project_id, finding_id, event_type, from_state, to_state, reason, actor_id)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        """,
+        (pid, finding, event, row["state"], state, event.replace("_", " "), user_id),
+    )
+
+
 def prove_after_merge(
     cur: psycopg.Cursor[Any],
     pid: str,
@@ -115,7 +139,8 @@ def prove_after_merge(
         SELECT x.id, x.merged_at, f.state AS finding_state, f.required_reads,
           EXISTS (
             SELECT 1 FROM findings n WHERE n.project_id = x.project_id
-              AND n.id <> f.id AND n.state IN ('open', 'reopened')
+              AND n.id <> f.id
+              AND n.state IN ('open', 'reopened', 'acknowledged', 'in_repair')
               AND (n.first_seen_at > x.merged_at OR EXISTS (
                 SELECT 1 FROM finding_events e WHERE e.finding_id = n.id
                   AND e.to_state = 'reopened' AND e.created_at > x.merged_at))
@@ -287,6 +312,8 @@ def add_fix_routes(
             created = cur.fetchone()
             assert created is not None
             fid = str(created["id"])
+            if finding is not None:
+                _repair_state(cur, pid, finding, "in_repair", "fix_registered", principal.user_id)
             append_audit_event(
                 cur,
                 project_id=pid,
@@ -382,6 +409,9 @@ def add_fix_routes(
                     fid,
                 ),
             )
+            if new.state == "rejected" and row["finding_id"] is not None:
+                finding = str(row["finding_id"])
+                _repair_state(cur, pid, finding, "open", "fix_refused", principal.user_id)
             alone = "_by_same_person" if new.self_approved else ""
             append_audit_event(
                 cur,
