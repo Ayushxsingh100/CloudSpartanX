@@ -123,9 +123,9 @@ def _set(text: str, address: str, name: str, value: str) -> str:
     return text[:start] + "\n".join([f"  {name} = {value}", *kept]) + text[end:]
 
 
-def _check(csx, tmp_path, old, new, name="c"):
+def _args(tmp_path: Path, old: str, new: str, name: str = "c") -> list[object]:
     before, after = _folders(tmp_path, old, new, name)
-    return csx("check", "--old", before, "--new", after)
+    return ["--old", before, "--new", after]
 
 
 def test_0_01_database_settings_that_nothing_judges(csx, tmp_path):
@@ -136,9 +136,8 @@ def test_0_01_database_settings_that_nothing_judges(csx, tmp_path):
         "port": "6000",
     }
     for name, value in changes.items():
-        code, text = _check(
-            csx, tmp_path, BASE, _set(BASE, "aws_db_instance.db", name, value), name
-        )
+        new = _set(BASE, "aws_db_instance.db", name, value)
+        code, text = csx("check", *_args(tmp_path, BASE, new, name))
         assert code in (1, 2), text
         assert "Result: PASS" not in text
         assert code == 1 or f"aws_db_instance.db.{name}" in text
@@ -147,7 +146,7 @@ def test_0_01_database_settings_that_nothing_judges(csx, tmp_path):
 def test_0_02_database_security_groups(csx, tmp_path):
     def moved(groups, name):
         new = BASE.replace(DB_GROUPS, f"vpc_security_group_ids = {groups}")
-        return _check(csx, tmp_path, BASE, new, name)
+        return csx("check", *_args(tmp_path, BASE, new, name))
 
     code, text = moved("[aws_security_group.db.id, aws_security_group.spare.id]", "wider")
     assert code == 2 and "aws_db_instance.db.vpc_security_group_ids" in text
@@ -163,7 +162,7 @@ resource "aws_security_group" "none" {
 }
 """
     new = narrow.replace(DB_GROUPS, "vpc_security_group_ids = [aws_security_group.none.id]")
-    code, text = _check(csx, tmp_path, narrow, new, "narrow")
+    code, text = csx("check", *_args(tmp_path, narrow, new, "narrow"))
     assert "vpc_security_group_ids" not in text, text
     assert code == 1, "the app loses its database, so the connection rule blocks"
     same = BASE.replace(
@@ -171,18 +170,18 @@ resource "aws_security_group" "none" {
         "vpc_security_group_ids = [aws_security_group.db.id, aws_security_group.none2.id]",
     )
     extra = 'resource "aws_security_group" "none2" {\n  vpc_id = aws_vpc.main.id\n}\n'
-    code, text = _check(csx, tmp_path, BASE + extra, same + extra, "same")
+    code, text = csx("check", *_args(tmp_path, BASE + extra, same + extra, "same"))
     assert code == 0 and "Result: PASS" in text, text
 
 
 def test_0_03_server_moved_into_other_groups(csx, tmp_path):
     new = BASE.replace(WEB_GROUPS, "vpc_security_group_ids = [aws_security_group.admin.id]")
-    code, text = _check(csx, tmp_path, BASE, new)
+    code, text = csx("check", *_args(tmp_path, BASE, new))
     assert code != 0 and "Result: PASS" not in text
     assert "port 3389 from 0.0.0.0/0" in text
     both = "[aws_security_group.app.id, aws_security_group.spare.id]"
     new = BASE.replace(WEB_GROUPS, f"vpc_security_group_ids = {both}")
-    code, text = _check(csx, tmp_path, BASE, new, "spare")
+    code, text = csx("check", *_args(tmp_path, BASE, new, "spare"))
     assert code == 2 and "port 443 from 192.168.0.0/16" in text
 
 
@@ -197,7 +196,7 @@ def test_0_04_server_address_subnet_and_public_address(csx, tmp_path):
     )
     for name, value in changes.items():
         new = _set(BASE + subnet, "aws_instance.web", name, value)
-        code, text = _check(csx, tmp_path, BASE + subnet, new, name)
+        code, text = csx("check", *_args(tmp_path, BASE + subnet, new, name))
         assert code != 0 and f"aws_instance.web.{name}" in text, text
         assert "AWS would replace the server" in text
 
@@ -220,24 +219,26 @@ def test_0_05_every_pass_is_in_the_table(csx, tmp_path):
         for name in sorted(_allowed_attrs_for(kind) | {"tags"}):
             value = '{ Name = "x" }' if name == "tags" else '"changed-value"'
             new = _set(BASE, address, name, value)
-            code, text = _check(csx, tmp_path, BASE, new, f"{kind}-{name}")
+            code, text = csx("check", *_args(tmp_path, BASE, new, f"{kind}-{name}"))
             if code == 0 and name not in PASS_CHANGES[kind]:
                 wrong.append(f"{kind}.{name}")
     assert wrong == []
     for kind, address in examples.items():
         inbound = _set(BASE, address, "route", "[]")
-        code, text = _check(csx, tmp_path, BASE, inbound, f"{kind}-route-list")
+        code, text = csx("check", *_args(tmp_path, BASE, inbound, f"{kind}-route-list"))
         assert code != 0 or "route" in PASS_CHANGES[kind], text
 
 
 def test_0_06_nothing_good_is_lost(csx, tmp_path):
     public = BASE.replace("publicly_accessible    = false", "publicly_accessible    = true")
-    code, text = _check(csx, tmp_path, public, BASE, "repair")
+    code, text = csx("check", *_args(tmp_path, public, BASE, "repair"))
     assert code == 0 and "publicly_accessible: true to false" in text, text
-    code, text = _check(csx, tmp_path, BASE, BASE.replace('"t3.micro"', '"t3.small"'), "type")
+    code, text = csx(
+        "check", *_args(tmp_path, BASE, BASE.replace('"t3.micro"', '"t3.small"'), "type")
+    )
     assert code == 0 and "t3.micro to t3.small" in text, text
     one, two = (_set(BASE, "aws_instance.web", "count", n) for n in ("1", "2"))
-    code, text = _check(csx, tmp_path, one, two, "count")
+    code, text = csx("check", *_args(tmp_path, one, two, "count"))
     assert code == 0 and "servers 1 to 2" in text, text
     guide = (ROOT / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
     assert "private_ip" in guide and "may be a Pass" in guide

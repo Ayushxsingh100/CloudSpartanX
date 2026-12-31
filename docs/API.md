@@ -59,6 +59,9 @@ After a failed job, `POST .../jobs/{id}/retry` needs the same two sets of files 
 
 To try everything at once, run `py -3.12 tools/compose_smoke.py`. It adds one user and one project.
 
+A check answers `NOT_CHECKED` for a change that no rule judges, also when the engine reads the
+argument. See "Which changes may be a Pass" in [USER_GUIDE.md](USER_GUIDE.md).
+
 ## Guard rules
 
 ```powershell
