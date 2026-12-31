@@ -94,12 +94,26 @@ jobs:
           docker compose -p csx-phase6 up --build -d --wait --wait-timeout 180
       - name: Send a safe and a dangerous check
         run: python3 tools/compose_smoke.py
+      - name: Prove the alert rules with promtool
+        run: >-
+          docker run --rm -v "$PWD/ops/prometheus:/rules:ro" --entrypoint promtool
+          prom/prometheus:v3.7.3@sha256:49214755b6153f90a597adcbff0252cc61069f8ab69ce8411285cd4a560e8038
+          test rules /rules/alerts_test.yml
+      - name: Start the monitoring profile and read it
+        env:
+          CSX_METRICS_PORT: "9100"
+          CSX_METRICS_ADDRESS: "0.0.0.0"
+          CSX_AI_MODEL: "ci-no-model-is-asked"
+          CSX_GRAFANA_PASSWORD: "ci-only-not-a-secret"
+        run: |
+          docker compose -p csx-phase6 --profile monitoring up -d --wait --wait-timeout 240
+          python3 tools/monitoring_check.py
       - name: Show the logs
         if: failure()
-        run: docker compose -p csx-phase6 logs --tail 50
+        run: docker compose -p csx-phase6 --profile monitoring logs --tail 50
       - name: Stop and remove
         if: always()
-        run: docker compose -p csx-phase6 down -v
+        run: docker compose -p csx-phase6 --profile monitoring down -v
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"

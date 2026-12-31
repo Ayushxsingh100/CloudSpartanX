@@ -1,0 +1,98 @@
+{
+  "uid": "csx-ai",
+  "title": "CloudSpartanX: AI",
+  "schemaVersion": 39,
+  "tags": [
+    "cloudspartanx"
+  ],
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Requests to the AI by state",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "csx-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "csx_ai_runs"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Answered by the worker",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "csx-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "increase(csx_ai_requests_total[1h])"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Model failures in 10 minutes",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "csx-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "csx_ai_model_failures"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Tokens",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "csx-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "csx_ai_tokens"
+        }
+      ]
+    }
+  ]
+}

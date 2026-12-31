@@ -7,9 +7,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import logging
 import re
-import sys
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final, Literal
@@ -22,6 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from cloudspartanx_api import observe
 from cloudspartanx_api.ai_routes import add_ai_routes
 from cloudspartanx_api.auth import (
     RIGHTS,
@@ -62,17 +61,11 @@ from cloudspartanx_api.schemas import (
     redact_and_scrub,
 )
 from cloudspartanx_api.team_routes import add_team_routes
+from cloudspartanx_api.watch_routes import add_watch_routes
 
 # The requests that may be larger: a snapshot, and a file of findings of another tool.
 _SNAPSHOT_PATH_RE: Final = re.compile(r"/v1/projects/[^/]+/(snapshots|connections/[^/]+/findings)")
 _REQUEST_ID_RE: Final = re.compile(r"[A-Za-z0-9._-]{1,64}")
-
-logger = logging.getLogger("cloudspartanx_api")
-if not logger.handlers:
-    _handler = logging.StreamHandler(sys.stdout)
-    _handler.setFormatter(logging.Formatter("%(message)s"))
-    logger.addHandler(_handler)
-    logger.setLevel(logging.INFO)
 
 
 class ApiError(Exception):
@@ -90,11 +83,11 @@ class ApiError(Exception):
         self.title = title
         self.detail = detail
         self.headers = headers or {}
+        self.foreign: tuple[str, str] | None = None  # (user, project) of a stranger
 
 
 def _log_json(event: str, **fields: Any) -> None:
-    payload = {"ts": datetime.now(UTC).isoformat(), "event": event, **fields}
-    logger.info(json.dumps(payload, separators=(",", ":"), default=str))
+    observe.log("api", event, **fields)
 
 
 def _problem(
@@ -273,7 +266,9 @@ def _require_project_access(
     """Return member role, raising 404 for non-members and 403 for insufficient role."""
     roles = _get_roles(cur, project_id, principal.user_id)
     if not roles:
-        raise ApiError(404, "not_found", "Not found")
+        error = ApiError(404, "not_found", "Not found")
+        error.foreign = (principal.user_id, project_id)
+        raise error
     if principal.scoped_project_id is not None and principal.scoped_project_id != project_id:
         raise ApiError(404, "not_found", "Not found")
     if not can_perform(principal, roles, action=action, project_id=project_id):
@@ -397,6 +392,38 @@ def _format_job(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _security_event(
+    database_url: str, kind: str, project: str | None, user: str | None, subject: str
+) -> None:
+    """Note something that may be misuse. A problem here never changes the answer."""
+    try:
+        with connect(database_url) as conn, conn.transaction(), conn.cursor() as cur:
+            cur.execute(
+                "SELECT csx_security_event(%s, %s::uuid, %s::uuid, %s)",
+                (kind, project, user, subject),
+            )
+    except psycopg.Error as exc:
+        _log_json("security_event_lost", level="ERROR", error_type=type(exc).__name__)
+
+
+def _refused_sign_in(database_url: str, client_ip: str) -> None:
+    observe.NUMBERS.count("csx_sign_in_failures_total")
+    _security_event(database_url, "bad_token", None, None, observe.ref(client_ip))
+
+
+_NUMBERS_SERVER: list[Any] = []  # one server for one process
+
+
+def _start_numbers(database_url: str) -> None:
+    observe.NUMBERS.count("csx_sign_in_failures_total", 0)
+    observe.NUMBERS.count("csx_audit_write_failures_total", 0)
+    observe.NUMBERS.count("csx_http_errors_total", 0, route="unmatched")
+    if not _NUMBERS_SERVER:
+        server = observe.serve_program(database_url, ())
+        if server is not None:
+            _NUMBERS_SERVER.append(server)
+
+
 def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = None) -> FastAPI:
     cfg = settings or Settings.from_env()
     app = FastAPI(
@@ -406,6 +433,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         redoc_url=None,
     )
     app.state.settings = cfg
+    _start_numbers(cfg.database_url)
 
     if cfg.cors_origins:
         app.add_middleware(
@@ -422,6 +450,8 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         if not _REQUEST_ID_RE.fullmatch(req_id):
             req_id = str(uuid.uuid4())
         request.state.request_id = req_id
+        observe.request_id.set(req_id)
+        observe.trace_parent.set("")  # a trace of a caller is not taken over
 
         # Streaming body size limit before parsing: 1 MB, and more only for a snapshot
         if request.method in ("POST", "PUT", "PATCH"):
@@ -460,27 +490,45 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             request._body = body  # noqa: SLF001
 
         start = datetime.now(UTC)
-        try:
-            response = await call_next(request)
-        except Exception as exc:
-            # Never let the server print the error: a database error can hold the sent content.
-            _log_json("unhandled_error", request_id=req_id, error_type=type(exc).__name__)
-            response = _problem(500, "internal_error", "Internal server error", "", req_id)
+        with observe.span("api", request.method) as attributes:
+            try:
+                response = await call_next(request)
+            except Exception as exc:
+                # Never let the server print the error: a database error can hold the sent content.
+                _log_json("unhandled_error", level="ERROR", error_type=type(exc).__name__)
+                response = _problem(500, "internal_error", "Internal server error", "", req_id)
+            route = getattr(request.scope.get("route"), "path", "unmatched")
+            attributes.update({"http.route": route, "http.status_code": response.status_code})
+            trace = observe.trace_parent.get()
         elapsed_ms = int((datetime.now(UTC) - start).total_seconds() * 1000)
         response.headers["X-Request-Id"] = req_id
         _log_json(
             "http_request",
-            request_id=req_id,
             method=request.method,
-            path=getattr(request.scope.get("route"), "path", "unmatched"),
+            path=route,
+            operation=f"{request.method} {route}",
             status=response.status_code,
             ms=elapsed_ms,
+            duration_ms=elapsed_ms,
+            trace_id=trace.split("-")[1] if trace else "",
         )
+        observe.NUMBERS.count(
+            "csx_http_requests_total",
+            method=request.method,
+            route=route,
+            status=str(response.status_code),
+        )
+        if response.status_code >= 500:
+            observe.NUMBERS.count("csx_http_errors_total", route=route)
+        observe.NUMBERS.took(elapsed_ms / 1000, route=route)
         return response
 
     @app.exception_handler(ApiError)
     async def handle_api_error(request: Request, exc: ApiError) -> JSONResponse:
         req_id = getattr(request.state, "request_id", str(uuid.uuid4()))
+        if exc.foreign and cfg.database_url:
+            user, pid = exc.foreign
+            _security_event(cfg.database_url, "foreign_project", pid, user, observe.ref(user))
         return _problem(exc.status_code, exc.code, exc.title, exc.detail, req_id, exc.headers)
 
     @app.exception_handler(RequestValidationError)
@@ -508,6 +556,9 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
     async def handle_database_error(request: Request, exc: psycopg.Error) -> JSONResponse:
         req_id = getattr(request.state, "request_id", str(uuid.uuid4()))
         _log_json("database_error", request_id=req_id, error_type=type(exc).__name__)
+        if str(exc).startswith("approvals are stopped"):
+            detail = "An owner stopped approvals in this project."
+            return _problem(409, "approvals_stopped", "Conflict", detail, req_id)
         if isinstance(exc, psycopg.OperationalError):
             return _problem(503, "unavailable", "Service unavailable", "", req_id)
         return _problem(500, "internal_error", "Internal server error", "", req_id)
@@ -541,6 +592,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 or row["revoked_at"] is not None
                 or row["expires_at"] <= datetime.now(UTC)
             ):
+                _refused_sign_in(db_url, client_ip)
                 _check_rate_limit(db_url, f"ip:{client_ip}", limit=RATE_LIMIT_PER_IP)
                 raise ApiError(401, "invalid_token", "Invalid or expired token")
             _check_rate_limit(db_url, f"tok:{row['id']}", limit=RATE_LIMIT_PER_TOKEN)
@@ -555,12 +607,17 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         # A token of a sign-in provider.
         _check_rate_limit(db_url, f"ip:{client_ip}", limit=RATE_LIMIT_PER_IP)
         if cfg.oidc:
-            found = _oidc_principal(db_url, raw_token)
+            try:
+                found = _oidc_principal(db_url, raw_token)
+            except ApiError:
+                _refused_sign_in(db_url, client_ip)
+                raise
             if found is not None:
                 return found
         try:
             claims = verify_supabase_jwt(raw_token, cfg, jwks_key=jwt_test_key)
         except jwt.PyJWTError as exc:
+            _refused_sign_in(db_url, client_ip)
             raise ApiError(401, "invalid_token", "Invalid or expired token") from exc
         sub = str(claims.get("sub", "")).strip()
         if not sub:
@@ -2447,6 +2504,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
     from cloudspartanx_api.web_routes import add_web_routes
 
     add_web_routes(app, get_principal, _require_db)
+    add_watch_routes(app, get_principal, _require_db)
 
     # --- /v1/projects/{id}/graph & /impact (Phase 8D) ---
     @app.get("/v1/projects/{project_id}/graph")

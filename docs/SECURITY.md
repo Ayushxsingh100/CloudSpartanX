@@ -66,6 +66,20 @@ may pass is in `src/cloudspartanx/pass_table.py`, and a test changes each known 
 - Notes are redacted before they are saved. A removed note is hidden; its versions stay in the
   database.
 
+## Watching the product
+
+- Numbers carry no name, ID or organisation. They are served on their own address, not by the API.
+  The database gives the programs totals only.
+- Log lines hold IDs and short references, no names, secrets, account numbers or content of
+  requests. Traces hold route templates and results, no content and no SQL values.
+- Audit events are never changed. They are removed only together with their whole organisation,
+  when its owner deletes it.
+- Retention never removes the audit or findings.
+- Known weak points: an owner of a project can end all tokens of a person who has done something in
+  that project, also tokens that the person uses elsewhere. Every program computes the audit chains
+  again when asked for numbers; with a very large audit this gets slow. An address of
+  `CSX_METRICS_ADDRESS` that others can reach shows the totals to them.
+
 ## Packages
 
 Checked on 30 December 2026: `pip-audit` for `requirements-api.lock` and `npm audit` for `web/` found no known problem. All versions of the API image are fixed with hashes. See [PACKAGES.md](PACKAGES.md).

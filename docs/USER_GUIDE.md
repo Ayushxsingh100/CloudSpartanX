@@ -500,6 +500,20 @@ With your own data, start the API and follow "Website with your own data" in `do
 - A guard rule written in words shows, before you save it, what it would find in your newest scan.
   If the scan did not read all that the rule needs, it says "not checked".
 
+## Watching the product itself
+
+For people who run the API. The requests and the settings are in `docs/API.md`.
+
+- The website page "Status" shows if the parts work, how old the data is and which alerts are open.
+- The program opens an incident when it notices misuse or a broken safety rule, for example many
+  wrong tokens, a broken audit chain or an approval faster than a person can read.
+- An owner moves an incident from open to contained, solved and looked back at. Closing needs a
+  result. In an incident an owner can end a person's tokens, pause a connection, switch AI off and
+  stop approvals. Each step asks again and is in the audit. Nothing touches AWS.
+- An owner sets how long each kind of data is kept, can try it first, and then remove.
+- An owner of an organisation can take out all its data as one file, and delete it.
+- What to do for each alert is in `docs/guides/`.
+
 ## Use it from an AI tool (MCP)
 
 ```powershell

@@ -1,0 +1,98 @@
+{
+  "uid": "csx-security",
+  "title": "CloudSpartanX: Security",
+  "schemaVersion": 39,
+  "tags": [
+    "cloudspartanx"
+  ],
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Refused sign-ins",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "csx-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "increase(csx_sign_in_failures_total[10m])"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Audit events not saved",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "csx-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "increase(csx_audit_write_failures_total[10m])"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Broken audit chains",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "csx-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "csx_audit_chain_broken"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Open incidents by kind",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "csx-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (kind) (csx_incidents_open)"
+        }
+      ]
+    }
+  ]
+}

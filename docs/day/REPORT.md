@@ -155,3 +155,39 @@ To say honestly:
   fast gets the "too many requests" message. The test that opens all pages resets the counter.
 - The browser tests use a test server of the frozen fixture. Once in a while it refused one file of
   the website, and the test that was running failed for that.
+
+## Phase 26: watching the product itself
+
+Works: the 13 points, each with a test in `tests/api/test_day_26.py` that starts the real programs
+against PostgreSQL where the point needs them. The collector and the other tools were local fakes.
+Prometheus and Grafana do not run on this computer: the job `containers` runs them on GitHub.
+
+```
+GET <metrics of the worker>
+  csx_jobs{status="done"} 2
+  csx_jobs_oldest_age_seconds 0
+POST /v1/projects/{id}/incidents/{iid}/actions {"action": "end_tokens", "target": "...", "confirm": "yes"}
+  409 confirm_needed "All tokens of this person stop working. This cannot be taken back. ..."
+POST /v1/projects/{id}/fixes/{fix}/decision, after "stop_approvals"
+  409 approvals_stopped
+```
+
+To say honestly:
+
+- The code was written before its tests, and the points are in one commit.
+- Older tests changed: `tests/api/test_day_22.py` got one row for each new route. No new package.
+- `audit_events` stays append-only for every living project. Point 26-12 asks that nothing of a
+  deleted organisation is left, so the database now allows deleting audit events only inside the
+  function that deletes a whole organisation, and only for projects that are gone.
+- Retention never removes audit events, so "at least 365 days" and "the chain can be checked" hold
+  because nothing of the chain is removed.
+- An owner can only end the tokens of a person who has done something in the project. Without this
+  an owner of any project could add a stranger by their ID and sign them out everywhere.
+- The old test `test_24_14` reads a delivery without `ORDER BY`. It failed on a database that
+  earlier tests had used, also with the code of Phase 25 (6 of 6 tries). The test is unchanged.
+  The product now gives the messages queued behind a failed one the same waiting time, so both rows
+  answer the same, and the whole suite passed (120 tests, none skipped).
+- Found in my own review and changed: retention keeps the check of every fix, not only of trusted
+  ones; an incident of no project is closed by the program after a quiet day, because no owner can.
+- In one of two full runs on this computer `test_25_17` (keyboard) did not reach a link; alone and
+  in the next full run it passed.

@@ -17,6 +17,7 @@ from typing import Any, Final
 import psycopg
 
 from cloudspartanx.code_bundle import bundle_hash
+from cloudspartanx_api import observe
 from cloudspartanx_api.config import (
     JOB_CLEANUP_INTERVAL_SECONDS,
     JOB_LEASE_SECONDS,
@@ -132,7 +133,7 @@ def claim_next_job(database_url: str) -> dict[str, Any] | None:
     lease_expires = datetime.now(UTC) + timedelta(seconds=JOB_LEASE_SECONDS)
     with connect(database_url) as conn, conn.transaction(), conn.cursor() as cur:
         cur.execute("""
-            SELECT id, project_id, attempts, max_attempts
+            SELECT id, project_id, attempts, max_attempts, request_id, trace_parent
             FROM jobs
             WHERE (status = 'queued')
                OR (status = 'running' AND lease_expires_at < now())
@@ -198,6 +199,8 @@ def claim_next_job(database_url: str) -> dict[str, Any] | None:
             "attempts": attempts,
             "max_attempts": max_attempts,
             "lease_token": lease_token,
+            "request_id": row["request_id"],
+            "trace_parent": row["trace_parent"],
             "old_files": dict(inp["old_files"]),
             "new_files": dict(inp["new_files"]),
         }
@@ -355,8 +358,39 @@ def run_once(database_url: str, *, timeout_seconds: int = JOB_TIMEOUT_SECONDS) -
     job = claim_next_job(database_url)
     if job is None:
         return False
-    process_job(database_url, job, timeout_seconds=timeout_seconds)
+    with observe.following(job.get("request_id"), job.get("trace_parent")):
+        with observe.span("worker", "check job") as attributes:
+            started = time.monotonic()
+            process_job(database_url, job, timeout_seconds=timeout_seconds)
+            result = _result_of(database_url, job["id"])
+            attributes["csx.result"] = result
+        observe.NUMBERS.count("csx_jobs_processed_total", result=result)
+        observe.log(
+            "worker",
+            "job_processed",
+            level="INFO" if result == "done" else "WARN",
+            status=result,
+            resource_type="job",
+            resource_id=job["id"],
+            tenant_ref=observe.ref(job["project_id"]),
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
     return True
+
+
+def _result_of(database_url: str, job_id: str) -> str:
+    with connect(database_url) as conn, conn.cursor() as cur:
+        cur.execute("SELECT status FROM jobs WHERE id = %s", (job_id,))
+        row = cur.fetchone()
+    return str(row["status"]) if row else "gone"
+
+
+def detect(database_url: str) -> int:
+    """Look for misuse and open the incidents."""
+    with connect(database_url) as conn, conn.transaction(), conn.cursor() as cur:
+        cur.execute("SELECT csx_detect() AS n")
+        row = cur.fetchone()
+    return int(row["n"]) if row else 0
 
 
 def main() -> int:
@@ -365,6 +399,14 @@ def main() -> int:
         print("Error: CSX_DATABASE_URL is required", file=sys.stderr)
         return 1
     last_cleanup: float | None = None
+    last_look: float | None = None
+    for result in ("done", "queued", "failed"):
+        observe.NUMBERS.count("csx_jobs_processed_total", 0, result=result)
+    observe.NUMBERS.count("csx_database_errors_total", 0)
+    observe.serve_program(
+        db_url,
+        ("csx_jobs", "csx_checks", "csx_scan", "csx_audit_chain", "csx_incidents"),
+    )
     while True:
         try:
             if last_cleanup is None or (
@@ -373,11 +415,22 @@ def main() -> int:
                 cleanup_expired_inputs(db_url)
                 make_due_reports(db_url)
                 last_cleanup = time.monotonic()
+            if last_look is None or time.monotonic() - last_look >= 60:
+                detect(db_url)
+                last_look = time.monotonic()
             worked = run_once(db_url)
             HEARTBEAT_FILE.touch()
         except psycopg.Error as exc:
             # The database may restart. The lease gives an open job back after a minute.
-            print(json.dumps({"event": "worker_error", "type": type(exc).__name__}), flush=True)
+            observe.NUMBERS.count("csx_database_errors_total")
+            observe.log(
+                "worker",
+                "worker_error",
+                level="ERROR",
+                type=type(exc).__name__,
+                error_code=type(exc).__name__,
+                retryable=True,
+            )
             worked = False
             time.sleep(4.0)
         if not worked:

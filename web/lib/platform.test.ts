@@ -33,6 +33,7 @@ const SHAPES: [RegExp, Read<unknown>][] = [
   [/\/dashboard$/, w.readTiles],
   [/\/accounts$/, items(w.readAccount)],
   [/\/reports$/, w.readReports],
+  [/\/status$/, w.readStatus],
   [/\/reports\/month\?/, w.readMonth],
   [/^\/v1\/messages$/, w.readMessages],
   [/\/jobs\?/, page(w.readJob)],

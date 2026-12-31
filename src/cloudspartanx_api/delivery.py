@@ -15,7 +15,7 @@ from datetime import timedelta
 from typing import Any, Final
 
 from cloudspartanx.clock import utc_now
-from cloudspartanx_api import connectors
+from cloudspartanx_api import connectors, observe
 from cloudspartanx_api.db import connect
 
 BACKOFF_SECONDS: Final = (5, 15, 60, 300, 900, 3600)
@@ -25,7 +25,7 @@ SENDS: Final = ("slack", "jira", "github_issues", "webhook", "siem")
 
 def _log(**fields: Any) -> None:
     # IDs and our own words only: never an address, a secret or a text of another server.
-    print(json.dumps({"event": "connection", **fields}), flush=True)
+    observe.log("sender", "connection", resource_type="connection", **fields)
 
 
 def _set(cur: Any, cid: Any, **values: Any) -> None:
@@ -113,6 +113,16 @@ def _ticket(cur: Any, connection: Mapping[str, Any], delivery: Mapping[str, Any]
     return "sent"
 
 
+def _wait_behind(cur: Any, connection: Mapping[str, Any], seq: int, wait: float) -> None:
+    """What is queued behind a message that waits cannot go out earlier, and says so."""
+    until = utc_now() + timedelta(seconds=wait)
+    cur.execute(
+        "UPDATE connection_deliveries SET next_try_at = %s WHERE connection_id = %s "
+        "AND status = 'waiting' AND seq > %s AND next_try_at < %s",
+        (until, connection["id"], seq, until),
+    )
+
+
 def _take(cur: Any, connection: Mapping[str, Any]) -> list[dict[str, Any]]:
     """The oldest waiting news of one connection, in order. A later one never passes it."""
     cur.execute(
@@ -136,6 +146,15 @@ def _deliver(cur: Any, connection: Mapping[str, Any]) -> bool:
     deliveries = _take(cur, connection)
     if not deliveries:
         return False
+    first = deliveries[0]
+    with (
+        observe.following(first.get("request_id"), first.get("trace_parent")),
+        observe.span("sender", "send message", **{"csx.kind": connection["kind"]}),
+    ):
+        return _send(cur, connection, deliveries)
+
+
+def _send(cur: Any, connection: Mapping[str, Any], deliveries: list[dict[str, Any]]) -> bool:
     cid = str(connection["id"])
     try:
         if connection["kind"] in ("jira", "github_issues"):
@@ -155,6 +174,8 @@ def _deliver(cur: Any, connection: Mapping[str, Any]) -> bool:
                 "next_try_at = %s WHERE seq = %s",
                 (error.reason, utc_now() + timedelta(seconds=wait), deliveries[0]["seq"]),
             )
+            _wait_behind(cur, connection, deliveries[0]["seq"], wait)
+        observe.NUMBERS.count("csx_messages_processed_total", result="waiting")
         _log(id=cid, result="not sent", reason=error.reason)
         return True
     except (KeyError, TypeError, ValueError, IndexError) as exc:
@@ -169,6 +190,7 @@ def _deliver(cur: Any, connection: Mapping[str, Any]) -> bool:
     _finish(cur, deliveries, status)
     if status == "sent":
         _set(cur, connection["id"], status="works", reason="", last_success_at=utc_now())
+    observe.NUMBERS.count("csx_messages_processed_total", result=status)
     _log(id=cid, result=status, count=len(deliveries))
     return True
 

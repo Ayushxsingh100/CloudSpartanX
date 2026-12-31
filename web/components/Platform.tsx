@@ -168,7 +168,7 @@ export const MENU: readonly (readonly [string, readonly (readonly [string, strin
   ["Money", [["/money", "Spending"]]],
   ["Assistant", [["/chat", "Chat"]]],
   ["Evidence", [["/history", "History"], ["/reports", "Reports"]]],
-  ["Operations", [["/jobs", "Jobs"], ["/connections", "Connections"]]],
+  ["Operations", [["/jobs", "Jobs"], ["/connections", "Connections"], ["/status", "Status"]]],
   ["Settings", [["/settings", "Settings"]]],
 ];
 

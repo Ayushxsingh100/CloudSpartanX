@@ -1,0 +1,56 @@
+{
+  "uid": "csx-cloud-scans",
+  "title": "CloudSpartanX: Cloud scans",
+  "schemaVersion": 39,
+  "tags": [
+    "cloudspartanx"
+  ],
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Age of the oldest newest scan, seconds",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "csx-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "csx_scan_age_oldest_seconds"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Snapshot uploads",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "csx-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(csx_http_requests_total{route=\"/v1/projects/{project_id}/snapshots\",method=\"POST\"}[1h]))"
+        }
+      ]
+    }
+  ]
+}

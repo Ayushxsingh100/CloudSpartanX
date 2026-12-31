@@ -424,6 +424,16 @@ TABLE = [
     ("GET", _P + "/reports", "read", None),
     ("POST", _P + "/report-plans", "write_ops", {"every": "weekly"}),
     ("DELETE", _P + "/report-plans/{plan_id}", "write_ops", None),
+    ("GET", _P + "/status", "read", None),
+    ("GET", _P + "/incidents", "audit", None),
+    ("GET", _P + "/incidents/{incident_id}", "audit", None),
+    ("POST", _P + "/incidents/{incident_id}/state", "admin", {"state": "contained"}),
+    ("POST", _P + "/incidents/{incident_id}/actions", "admin", {"action": "ai_on"}),
+    ("GET", _P + "/retention", "read", None),
+    ("PUT", _P + "/retention", "admin", {"days": {}}),
+    ("POST", _P + "/retention/run", "admin", {"trial": True}),
+    ("GET", _O + "/export", "org", None),
+    ("DELETE", _O, "org", {"name": "not its name"}),
     ("DELETE", _P, "admin", None),  # last: it takes the project away
 ]
 # The rights of the roles, written by hand from the table of the phase.

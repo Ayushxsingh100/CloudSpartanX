@@ -298,3 +298,10 @@ export const readTalk = shape({
   ),
 });
 export const readAnswer = shape({ talk_id: text, answer: text });
+
+export const readStatus = shape({
+  parts: shape({ api: text, database: text, background_jobs: text, messages: text }),
+  data: list(shape({ region: text, captured_at: time, state: text })),
+  alerts: list(shape({ severity: text, title: text, since: time })),
+  approvals_stopped: flag,
+});

@@ -11,12 +11,18 @@ from typing import Any, Final
 import psycopg
 from psycopg.rows import dict_row
 
+from cloudspartanx_api import observe
+
 GENESIS_HASH: Final = "0" * 64
 
 
 @contextmanager
 def connect(database_url: str, *, autocommit: bool = False) -> Iterator[psycopg.Connection[Any]]:
-    with psycopg.connect(database_url, row_factory=dict_row, autocommit=autocommit) as conn:
+    options = observe.connect_options()
+    extra: dict[str, Any] = {"options": options} if options else {}
+    with psycopg.connect(
+        database_url, row_factory=dict_row, autocommit=autocommit, **extra
+    ) as conn:
         yield conn
 
 
@@ -42,10 +48,14 @@ def append_audit_event(
     target_id: str = "",
 ) -> None:
     """Add one event. The database function takes the lock and builds the hash chain."""
-    cur.execute(
-        "SELECT csx_append_audit(%s::uuid, %s::uuid, %s, %s)",
-        (project_id, actor_id, action, target_id),
-    )
+    try:
+        cur.execute(
+            "SELECT csx_append_audit(%s::uuid, %s::uuid, %s, %s)",
+            (project_id, actor_id, action, target_id),
+        )
+    except psycopg.Error:
+        observe.NUMBERS.count("csx_audit_write_failures_total")
+        raise
 
 
 def verify_audit_chain(cur: psycopg.Cursor[Any], project_id: str | None) -> bool:

@@ -442,3 +442,38 @@ class NoteRequest(NoteTextRequest):
 class ReportPlanRequest(StrictModel):
     every: Literal["weekly", "monthly"]
     timezone: str = Field(default="UTC", min_length=1, max_length=64)
+
+
+class IncidentStateRequest(StrictModel):
+    state: Literal["open", "contained", "solved", "reviewed"]
+    result: str = Field(default="", max_length=2000)
+    note: str = Field(default="", max_length=500)
+
+
+class IncidentActionRequest(StrictModel):
+    action: Literal[
+        "end_tokens",
+        "pause_connection",
+        "resume_connection",
+        "ai_off",
+        "ai_on",
+        "stop_approvals",
+        "allow_approvals",
+    ]
+    target: str = Field(default="", max_length=40)
+    confirm: str = Field(default="", max_length=40)
+
+
+class RetentionRequest(StrictModel):
+    days: dict[
+        Literal["snapshots", "runs", "jobs", "chat", "ai", "messages", "audit"],
+        int | None,
+    ]
+
+
+class RetentionRunRequest(StrictModel):
+    trial: bool = True
+
+
+class DeleteOrganisationRequest(StrictModel):
+    name: str = Field(min_length=1, max_length=120)

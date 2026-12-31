@@ -255,6 +255,49 @@ All take a token. A project of somebody else answers `404`.
 `GET /v1/messages` and `POST /v1/messages/read` `{"ids", "read"}` give the news of your projects.
 A token of one project sees only that project.
 
+## Status, incidents and data
+
+| Route (under `/v1`) | Who | What |
+|---|---|---|
+| `GET /projects/{id}/status` | every role | Parts, data freshness, open alerts |
+| `GET /projects/{id}/incidents`, `GET .../incidents/{iid}` | roles that may read the audit | Incidents with their line of time |
+| `POST .../incidents/{iid}/state` | owner | `{"state", "result", "note"}`; `solved` needs a result |
+| `POST .../incidents/{iid}/actions` | owner | `{"action", "target", "confirm"}`; `confirm` repeats the action |
+| `GET/PUT /projects/{id}/retention`, `POST .../retention/run` | owner to change | `{"days": {"snapshots": 90}}`, `{"trial": true}` |
+| `GET /organisations/{oid}/export` | owner of the organisation | ZIP with one JSON-lines file for each table and `SHA256SUMS` |
+| `DELETE /organisations/{oid}` | owner of the organisation | `{"name": "<its name>"}` |
+
+Actions: `end_tokens` (target: person), `pause_connection` and `resume_connection` (target:
+connection), `ai_off`, `ai_on`, `stop_approvals`, `allow_approvals`.
+
+Retention kinds: `snapshots`, `runs`, `jobs`, `chat`, `ai`, `messages`, `audit` (at least 365).
+The program never removes audit events or findings. While an incident is open nothing is removed.
+
+## Numbers, traces and dashboards
+
+All are off at first.
+
+| Setting | What |
+|---|---|
+| `CSX_METRICS_PORT` | Each program (API, worker, sender, AI worker) gives its numbers at `/metrics` on this port |
+| `CSX_METRICS_ADDRESS` | Where it listens. Without it `127.0.0.1`. Never a public address |
+| `CSX_OTLP_ENDPOINT` | An OpenTelemetry collector, for example `http://127.0.0.1:4318` |
+
+Prometheus and Grafana with seven dashboards and the alert rules (PowerShell, after the steps of
+"Start locally with Docker Compose"):
+
+```powershell
+$env:CSX_METRICS_PORT = "9100"
+$env:CSX_METRICS_ADDRESS = "0.0.0.0"   # inside the internal network of Compose only
+$env:CSX_GRAFANA_PASSWORD = "<choose one>"
+$env:CSX_AI_MODEL = "<a model, or any word if no AI is used>"
+docker compose -p csx-phase6 --profile monitoring up -d --wait
+# Prometheus: http://127.0.0.1:9090   Grafana: http://127.0.0.1:3001 (user admin)
+```
+
+Send a request with the header `X-Request-Id` to follow it: the same ID is in the log lines of the
+API, the worker, the sender and the AI worker.
+
 ## Messages to a webhook
 
 Off by default. Set `CSX_WEBHOOK_URL` in `.env` and start it with `docker compose -p csx-phase6 --profile webhook up -d`. An `.env` file from before this version also needs `CSX_DB_SENDER_PASSWORD` and `CSX_WEBHOOK_SECRET`, each a long random text.

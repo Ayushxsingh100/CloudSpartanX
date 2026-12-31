@@ -1,0 +1,77 @@
+{
+  "uid": "csx-checks-and-approvals",
+  "title": "CloudSpartanX: Checks and approvals",
+  "schemaVersion": 39,
+  "tags": [
+    "cloudspartanx"
+  ],
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Checks by result",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "csx-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "csx_checks"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Approval decisions",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "csx-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (status) (increase(csx_http_requests_total{route=\"/v1/projects/{project_id}/fixes/{fix_id}/decision\"}[1h]))"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Incidents of approvals",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "csx-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "csx_incidents_open{kind=~\"new_role_approved|fast_approval|emergency_path\"}"
+        }
+      ]
+    }
+  ]
+}

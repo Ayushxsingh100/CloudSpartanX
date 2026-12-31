@@ -226,7 +226,7 @@ def _quote(text: str) -> str:
 
 def _record_pages(rec: _Recorder, base: str, page: str, snaps: list[dict[str, Any]]) -> None:
     month = datetime.now(UTC).strftime("%Y-%m")
-    for name in ("money", "money/whatif", "guardian", "dashboard", "accounts", "reports"):
+    for name in ("money", "money/whatif", "guardian", "dashboard", "accounts", "reports", "status"):
         rec.get(f"{base}/{name}")
     rec.get(f"{base}/reports/month?month={month}")
     rec.get("/v1/messages")

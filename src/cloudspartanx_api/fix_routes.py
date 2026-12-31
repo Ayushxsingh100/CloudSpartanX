@@ -398,6 +398,9 @@ def add_fix_routes(
         # What the server saw decides, not the name that the request gave the change.
         if auto is None or not kinds or not set(kinds) <= set(auto["kinds"]):
             return False
+        cur.execute("SELECT 1 FROM approval_stops WHERE project_id = %s", (pid,))
+        if cur.fetchone() is not None:
+            return False
         if re.search(r"(^|\.)aws_(db|rds|dynamodb)_", row["resource"]):
             return False
         rule = governance.rule_of(cur, pid, row["environment"])

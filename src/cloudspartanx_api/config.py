@@ -19,6 +19,9 @@ JOB_TIMEOUT_SECONDS: Final = 120
 JOB_LEASE_SECONDS: Final = 60
 JOB_MAX_ATTEMPTS: Final = 3
 
+# An export with more rows than this is noted as misuse to look at.
+LARGE_EXPORT_ROWS: Final = 10_000
+
 TOKEN_PREFIX: Final = "csx_"
 TOKEN_MAX_DAYS: Final = 90
 IDEMPOTENCY_TTL_SECONDS: Final = 86_400  # 24 hours

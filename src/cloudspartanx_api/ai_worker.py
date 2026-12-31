@@ -6,7 +6,6 @@ Settings: ``CSX_DATABASE_URL``, ``CSX_AI_MODEL``, and see ``ai_config.py``.
 
 from __future__ import annotations
 
-import json
 import os
 import sys
 import time
@@ -14,6 +13,7 @@ from typing import Any, Final
 
 from cloudspartanx.ai_model import CappedOllama, model_text
 from cloudspartanx.ai_tasks import task_named
+from cloudspartanx_api import observe
 from cloudspartanx_api.ai_config import AiConfig, load_ai_config
 from cloudspartanx_api.db import connect
 
@@ -31,7 +31,7 @@ def _claim(database_url: str, lease: float) -> dict[str, Any] | None:
               SELECT id FROM ai_runs
               WHERE state = 'waiting' OR (state = 'running' AND lease_expires_at < now())
               ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-            RETURNING id, project_id, task, facts, question, attempts
+            RETURNING id, project_id, task, facts, question, attempts, request_id, trace_parent
             """,
             (lease,),
         )
@@ -79,6 +79,24 @@ def run_once(database_url: str, cfg: AiConfig | None = None) -> str | None:
     row = _claim(database_url, cfg.seconds + 30)
     if row is None:
         return None
+    with observe.following(row.get("request_id"), row.get("trace_parent")):
+        with observe.span("ai-worker", "ai run", **{"csx.task": row["task"]}):
+            _answer(database_url, cfg, row)
+        observe.NUMBERS.count("csx_ai_requests_total")
+        observe.log(
+            "ai-worker",
+            "ai_run",
+            id=str(row["id"]),
+            task=row["task"],
+            resource_type="ai_run",
+            resource_id=str(row["id"]),
+            tenant_ref=observe.ref(row["project_id"]),
+        )
+    return "done"
+
+
+def _answer(database_url: str, cfg: AiConfig, row: dict[str, Any]) -> None:
+    """Ask the model, or say why not, and keep the result."""
     if not cfg.model_on:
         _finish(database_url, row, text=None, reason="AI is off on this server")
     elif _off(database_url, row):
@@ -99,7 +117,7 @@ def run_once(database_url: str, cfg: AiConfig | None = None) -> str | None:
             )
         except Exception as exc:  # one bad request must not stop the worker
             _finish(database_url, row, text=None, reason=f"the model failed ({type(exc).__name__})")
-            return "done"
+            return
         cost = cfg.cost(
             cfg.model, result.tokens_in - result.check_in, result.tokens_out - result.check_out
         )
@@ -115,8 +133,6 @@ def run_once(database_url: str, cfg: AiConfig | None = None) -> str | None:
             tokens=(result.tokens_in, result.tokens_out),
             cost=cost,
         )
-    print(json.dumps({"event": "ai_run", "id": str(row["id"]), "task": row["task"]}), flush=True)
-    return "done"
 
 
 def main() -> int:
@@ -129,6 +145,8 @@ def main() -> int:
         print("AI worker is off: set CSX_AI_MODEL, and do not set CSX_AI_ENABLED=false")
         return 2
     database_url = os.environ.get("CSX_DATABASE_URL", "").strip()
+    observe.NUMBERS.count("csx_ai_requests_total", 0)
+    observe.serve_program(database_url, ("csx_ai",))
     while True:
         try:
             if run_once(database_url, cfg) is None:
@@ -136,7 +154,7 @@ def main() -> int:
         except KeyboardInterrupt:
             return 0
         except Exception as exc:
-            print(json.dumps({"event": "ai_error", "type": type(exc).__name__}), flush=True)
+            observe.log("ai-worker", "ai_error", level="ERROR", type=type(exc).__name__)
             time.sleep(POLL_SECONDS)
 
 
