@@ -183,6 +183,8 @@ def _pods(objects):
 
 def test_B_02_kubernetes_files_give_no_extra_rights_and_hold_no_secret(csx):
     objects = _rendered(csx, "production")
+    code, shown = csx("stages", "show", "production", "--root", ROOT / "deploy" / "kubernetes")
+    assert code == 0 and len(json.loads(shown)["items"]) == len(objects), shown[:300]
     assert sorted(name for name, _ in _pods(objects)) == [
         "cloudspartanx-ai-worker",
         "cloudspartanx-api",
@@ -277,6 +279,8 @@ def test_B_04_one_api_program_ends_hard_and_no_request_is_lost(api, tmp_path):
             copy.start("api")
         copies[0].start("worker")
         assert send_checks(copies[1].url, token, pid) == {"safe": "PASS", "dangerous": "BLOCK"}
+        status, runs = api(token, "GET", f"/v1/projects/{pid}/runs")
+        assert status == 200 and len(runs["items"]) == 2, runs
         addresses = [copy.url for copy in copies]
         ended = []
 
@@ -364,6 +368,9 @@ def test_B_05_the_version_before_works_on_the_new_database(api, tmp_path, capsys
                 old.stop()
     finally:
         new.stop()
+    status, seen = api(token, "GET", "/v1/projects")
+    made = sorted(p["name"] for p in seen["items"])
+    assert status == 200 and made == ["made by no-migration", "made by previous"], seen
 
     # CI refuses a migration that would break this.
     capsys.readouterr()
@@ -617,8 +624,9 @@ def test_B_09_each_command_has_a_trial_says_what_it_did_and_is_audited(
         status, told = run("restore", saved)
         assert status == 1 and "never writes over data" in told, told
         status, told = run("restore", saved, "--trial", at=other)
-        assert status == 0 and _on(other, "SELECT count(*) AS n FROM pg_tables "
-                                   "WHERE schemaname = 'public'") == [{"n": 0}]  # fmt: skip
+        assert status == 0 and _on(
+            other, "SELECT count(*) AS n FROM pg_tables " "WHERE schemaname = 'public'"
+        ) == [{"n": 0}]
         status, told = run("restore", saved, at=other)
         assert status == 0 and told.startswith("Restored "), told
         assert _on(other, "SELECT display_name FROM users") == [{"display_name": "Olga Operator"}]
@@ -646,11 +654,18 @@ def test_B_09_keys_change_without_losing_a_message(
         api, monkeypatch, owner, pid, "webhook", {"url": receiver.url + "/in"}, secret=old
     )
     events = _connect(
-        api, monkeypatch, owner, pid, "github_events", {"repository": "acme/infra"},
+        api,
+        monkeypatch,
+        owner,
+        pid,
+        "github_events",
+        {"repository": "acme/infra"},
         secret=github_old,
-    )  # fmt: skip
+    )
     env = tmp_path / "connections.env"
     env.write_text("", encoding="utf-8")
+    status, listed = api(owner, "GET", f"/v1/projects/{pid}/connections")
+    assert status == 200 and len(listed["items"]) == 2, listed
 
     def run(*args):
         capsys.readouterr()
@@ -845,8 +860,15 @@ def test_B_09_odd_settings_files_and_addresses_do_no_harm(api, monkeypatch, tmp_
     pid, owner = _project(api)
     kinds = {}
     for kind, settings in (("slack", {}), ("webhook", {"url": "https://hooks.acme.io/x"})):
-        made = _ok(api(owner, "POST", f"/v1/projects/{pid}/connections",
-                       {"kind": kind, "name": kind, "settings": settings}), 201)  # fmt: skip
+        made = _ok(
+            api(
+                owner,
+                "POST",
+                f"/v1/projects/{pid}/connections",
+                {"kind": kind, "name": kind, "settings": settings},
+            ),
+            201,
+        )
         kinds[kind] = made["id"]
     env = tmp_path / "connections.env"
     # A byte order mark, Windows line ends, and one name twice: the last line is the one used.
