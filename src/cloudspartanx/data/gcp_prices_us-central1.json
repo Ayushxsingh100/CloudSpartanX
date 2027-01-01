@@ -1,0 +1,17 @@
+{
+  "schema": "cloudspartanx-gcp-prices-1",
+  "region": "us-central1",
+  "price_date": "2027-01-01",
+  "source": [
+    "https://cloud.google.com/compute/disks-image-pricing",
+    "https://cloud.google.com/vpc/network-pricing"
+  ],
+  "basis": "Read from the public pages on the price date. The pages print one rate for each of these and do not name the region it is for; it is taken as us-central1. Disk prices are the printed price of one GiB for one hour, times 730. Server prices could not be read from the pages, so there is none.",
+  "vm_hourly_usd": {},
+  "disk_gb_month_usd": {
+    "pd-standard": "0.040000",
+    "pd-balanced": "0.100000",
+    "pd-ssd": "0.170000"
+  },
+  "external_ip_hourly_usd": {"in_use": "0.005", "unused": "0.01"}
+}

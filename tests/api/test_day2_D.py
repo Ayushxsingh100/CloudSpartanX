@@ -4,6 +4,7 @@ import json
 import re
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
@@ -800,3 +801,77 @@ def test_D_09_google_findings_live_the_whole_life_everywhere(
     assert len(said[3]) == 2 and said[3][-1] == "0 open problem(s).", said
     status, told = csx(*watch, "--rules", out)
     assert status == 3 and "AWS" in told, told
+
+
+DATA = Path(__file__).resolve().parents[2] / "src" / "cloudspartanx" / "data"
+
+
+def test_D_10_costs_come_from_a_dated_file_and_unknown_prices_and_discounts_are_said(
+    csx, server, monkeypatch, tmp_path
+):
+    fake = server()
+    monkeypatch.setenv("CSX_GCP_SIMULATE", fake.url)
+    _estate(fake)
+    disk = f"{BASE}/zones/{ZONE}/diskTypes/"
+    spot = {"provisioningModel": "SPOT"}
+    _zoned(
+        fake,
+        "compute:instances",
+        "instances",
+        zones__europe_west1_b=[
+            _vm("run"),
+            _vm("off", status="TERMINATED", public=None),
+            _vm("paused", status="SUSPENDED", public=None),
+            _vm("spot", public=None, scheduling=spot),
+            _vm("rare", public=None, machineType=f"{BASE}/zones/{ZONE}/machineTypes/z9-huge"),
+        ],
+    )
+    _zoned(
+        fake,
+        "compute:disks",
+        "disks",
+        zones__europe_west1_b=[
+            {"name": "small", "sizeGb": "100", "type": disk + "pd-balanced"},
+            {"name": "odd", "sizeGb": "10", "type": disk + "hyperdisk-x"},
+            {"name": "blank", "sizeGb": "10"},
+        ],
+    )
+    idle = {"name": "idle", "address": "198.51.100.7", "status": "RESERVED"}
+    _zoned(fake, "compute:addresses", "addresses", regions__europe_west1=[idle])
+    _say(fake, "sql:instances", {})
+    prices = tmp_path / "prices"
+    prices.mkdir()
+    made_up = {
+        "region": "europe-west1",
+        "price_date": "2026-12-01",
+        "vm_hourly_usd": {"e2-medium": "0.04"},
+        "disk_gb_month_usd": {"pd-balanced": "0.10"},
+        "external_ip_hourly_usd": {"in_use": "0.005", "unused": "0.01"},
+    }
+    file = prices / "gcp_prices_europe-west1.json"
+    file.write_text(json.dumps(made_up), encoding="utf-8")
+    monkeypatch.setenv("CSX_PRICE_DIR", str(prices))
+    out = tmp_path / "gcp.json"
+    csx("scan", "--gcp", "--project", PROJECT, "--snapshot-out", out)
+    status, told = csx("money", "today", "--snapshot", out)
+    assert status == 0, told
+    cost = json.loads(told[told.index("{") :])
+    # By hand, by the hour: run 0.04 + its address 0.005 + off 0 + small disk 100*0.10/730
+    # + idle address 0.01 = 0.0687
+    assert cost["hourly_usd"] == "0.0687" and cost["price_date"] == "2026-12-01", cost
+    assert cost["at_least"] is True and cost["monthly_label"] == "at least $50.15/month", cost
+    unknown = sorted(u["name"] for u in cost["unknown"])
+    assert unknown == ["blank", "odd", "paused", "rare", "shop-files", "spot"], unknown
+    for words in ("Google", "sustained use", "committed use", "not known"):
+        assert words in cost["note"], cost["note"]
+    assert "AWS" not in cost["note"] and "Azure" not in cost["note"], cost["note"]
+    file.unlink()  # no price file for the region: unknown, not nothing
+    status, told = csx("money", "today", "--snapshot", out)
+    cost = json.loads(told[told.index("{") :])
+    assert cost["price_date"] == "unknown" and cost["hourly_usd"] == "0.0000", cost
+    assert cost["at_least"] is True and len(cost["unknown"]) >= 9, cost
+    # The one shipped file says where it is from, when, and holds no server price.
+    monkeypatch.delenv("CSX_PRICE_DIR")
+    shipped = json.loads((DATA / "gcp_prices_us-central1.json").read_text(encoding="utf-8"))
+    assert shipped["source"][0].startswith("https://cloud.google.com/") and shipped["price_date"]
+    assert shipped["vm_hourly_usd"] == {} and "region" in shipped["basis"], shipped
