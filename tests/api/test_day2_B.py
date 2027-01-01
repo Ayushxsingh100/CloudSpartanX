@@ -1,5 +1,6 @@
 """Second day, phase B: ready to run on servers."""
 
+import hashlib
 import io
 import json
 import os
@@ -25,6 +26,8 @@ from kind_check import send_checks, stream  # noqa: E402
 from migration_check import main as migration_check  # noqa: E402
 from platform_review import main as platform_review  # noqa: E402
 from platform_review import review  # noqa: E402
+from release import IMAGE  # noqa: E402
+from release import main as release  # noqa: E402
 
 # Made in the test, so no key is written down anywhere.
 PASSWORD = uuid.uuid4().hex
@@ -453,3 +456,39 @@ def test_B_07_our_check_and_guardian_look_at_the_platform_code(csx, tmp_path):
     assert status == 0 and "No price for" in told and "aws_eks_cluster.this" in told, told
     job = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "python tools/platform_review.py" in job
+
+
+def test_B_08_a_release_is_started_by_hand_and_a_pull_request_publishes_nothing(
+    csx, tmp_path, capsys
+):
+    workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    triggers = workflow.split("\non:\n")[1].split("\npermissions:")[0]
+    assert "workflow_dispatch:" in triggers
+    assert not re.search(r"^  (push|pull_request|schedule|release)\b", triggers, flags=re.M)
+    # GitHub's own identity signs: no saved key, and every action is pinned by its commit.
+    assert set(re.findall(r"secrets\.(\w+)", workflow)) == {"GITHUB_TOKEN"}
+    used = re.findall(r"uses: (\S+)", workflow)
+    assert used and all(re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", name) for name in used), used
+    for needed in ("attest-build-provenance@", "attest-sbom@", "id-token: write"):
+        assert needed in workflow, needed
+    # A pull request runs the same build, and nothing that publishes.
+    checked = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "python3 tools/release.py build --version 0.0.0-check" in checked
+    for publishing in ("docker push", "docker login", "attest-", "packages: write"):
+        assert publishing not in checked, publishing
+    # The list names the digest of every list of parts, and no list means no release.
+    parts = tmp_path / "dist"
+    parts.mkdir()
+    capsys.readouterr()
+    assert release(["manifest", "--version", "1.2.3", "--out", str(parts)]) == 1
+    assert "no list of parts" in capsys.readouterr().out
+    (parts / "python.cdx.json").write_bytes(b'{"bomFormat": "CycloneDX"}\n')
+    assert release(["manifest", "--version", "1.2.3", "--out", str(parts)]) == 0
+    told = json.loads((parts / "release.json").read_text(encoding="utf-8"))
+    expected = hashlib.sha256(b'{"bomFormat": "CycloneDX"}\n').hexdigest()
+    assert told["lists_of_parts"] == {"python.cdx.json": expected}
+    assert told["commit"] == _git("rev-parse", "HEAD").decode().strip()
+    assert release(["build", "--version", "1.2.3; docker push x"]) == 2
+    # The image that is released is the one the Kubernetes files run.
+    status, stage = csx("stages", "show", "production", "--root", ROOT / "deploy" / "kubernetes")
+    assert status == 0 and f'"image": "{IMAGE}"' in stage, stage[:500]
