@@ -194,3 +194,176 @@ def test_D_02_the_role_the_check_of_each_read_and_no_key_files(csx, server, monk
     path.write_text(json.dumps({**short, "refresh_" + "token": "r"}), encoding="utf-8")
     monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(path))
     assert gcp_client.client_for(PROJECT).project == PROJECT
+
+
+NUMBER = "4" * 12  # a made-up project number
+PERSON = "pat.person@" + "gmail.com"
+ROBOT = f"{NUMBER}-compute@developer.gserviceaccount.com"
+BASE = f"https://www.googleapis.com/compute/v1/projects/{PROJECT}"
+ZONE, FAR = "europe-west1-b", "us-central1-a"
+
+
+def _ok(answer, status=(200, 201)):
+    code, body = answer
+    assert code in status, (code, body)
+    return body
+
+
+def _say(fake, read, body, **names):
+    fake.answers[_path(read, **names)] = (200, {}, body)
+
+
+def _zoned(fake, read, inside, **scopes):
+    items = {k.replace("__", "/").replace("_", "-"): {inside: v} for k, v in scopes.items()}
+    _say(fake, read, {"items": items})
+
+
+def _fw(name, ports, ranges=("0.0.0.0/0",), **more):
+    return {
+        "name": name,
+        "network": f"{BASE}/global/networks/main",
+        "direction": "INGRESS",
+        "priority": 1000,
+        "sourceRanges": list(ranges),
+        "allowed": [{"IPProtocol": "tcp", "ports": ports}],
+        **more,
+    }
+
+
+def _vm(name, zone=ZONE, public="203.0.113.9", tags=("web",), **more):
+    card = {
+        "name": "nic0",
+        "network": f"{BASE}/global/networks/main",
+        "subnetwork": f"{BASE}/regions/europe-west1/subnetworks/a",
+        "networkIP": "10.0.1.4",
+        "accessConfigs": [{"natIP": public}] if public else [],
+    }
+    return {
+        "name": name,
+        "machineType": f"{BASE}/zones/{zone}/machineTypes/e2-medium",
+        "status": "RUNNING",
+        "tags": {"items": list(tags)},
+        "labels": {"Owner": "ana", "note": "x"},
+        "serviceAccounts": [{"email": ROBOT, "scopes": ["https://www.googleapis.com/auth/x"]}],
+        "networkInterfaces": [card],
+        "disks": [{"source": f"{BASE}/zones/{zone}/disks/{name}"}],
+        **more,
+    }
+
+
+def _binding(role, *members):
+    return {"role": role, "members": list(members)}
+
+
+def _rights(fake, *bindings, **more):
+    resource = f"//cloudresourcemanager.googleapis.com/projects/{PROJECT}"
+    result = {"resource": resource, "project": f"projects/{NUMBER}", **more}
+    _say(fake, "project:rights", {"results": [{**result, "policy": {"bindings": list(bindings)}}]})
+
+
+def _estate(fake):
+    """A small made-up estate, in the form Google answers."""
+    _say(fake, "compute:networks", {"items": [{"name": "main", "autoCreateSubnetworks": False}]})
+    subnet = {"name": "a", "network": f"{BASE}/global/networks/main", "ipCidrRange": "10.0.1.0/24"}
+    _zoned(fake, "compute:subnetworks", "subnetworks", regions__europe_west1=[subnet])
+    # Firewall rules come on two pages.
+    path = _path("compute:firewalls")
+    fake.answers[path] = [
+        (200, {}, {"items": [_fw("admin", ["22", "3389"])], "nextPageToken": "two"}),
+        (200, {}, {"items": [_fw("inside", ["5432"], ("10.0.0.0/8",))]}),
+    ]
+    _zoned(
+        fake,
+        "compute:instances",
+        "instances",
+        zones__europe_west1_b=[_vm("web-1")],
+        zones__us_central1_a=[_vm("job-1", FAR, public=None)],
+    )
+    for zone, name in ((ZONE, "web-1"), (FAR, "job-1")):
+        _say(fake, "compute:effective_firewalls", {}, zone=zone, instance=name)
+    _zoned(
+        fake,
+        "compute:disks",
+        "disks",
+        zones__europe_west1_b=[
+            {"name": "web-1", "sizeGb": "30", "type": f"{BASE}/zones/{ZONE}/diskTypes/pd-ssd"}
+        ],
+        zones__us_central1_a=[{"name": "spare", "sizeGb": "512"}],
+    )
+    address = {"name": "front", "address": "203.0.113.9", "status": "IN_USE"}
+    _zoned(fake, "compute:addresses", "addresses", regions__europe_west1=[address])
+    bucket = {"name": "shop-files", "location": "EU", "iamConfiguration": {}, "acl": []}
+    _say(fake, "storage:buckets", {"items": [bucket]})
+    public = {"bindings": [_binding("roles/storage.objectViewer", "allUsers")]}
+    _say(fake, "storage:bucket_rights", public, bucket="shop-files")
+    wide = {"authorizedNetworks": [{"value": "0.0.0.0/0"}], "ipv4Enabled": True}
+    wide["sslMode"] = "ALLOW_UNENCRYPTED_AND_ENCRYPTED"
+    database = {"name": "orders", "databaseVersion": "POSTGRES_16", "region": "europe-west1"}
+    _say(fake, "sql:instances", {"items": [{**database, "settings": {"ipConfiguration": wide}}]})
+    _say(fake, "iam:service_accounts", {"accounts": [{"email": ROBOT}]})
+    _rights(
+        fake,
+        _binding("roles/editor", f"serviceAccount:{ROBOT}"),
+        _binding("roles/owner", f"user:{PERSON}"),
+    )
+
+
+def _scan(csx, tmp_path, *more):
+    out = tmp_path / "gcp.json"
+    status, told = csx("scan", "--gcp", "--project", PROJECT, "--snapshot-out", out, *more)
+    assert out.is_file(), told
+    return status, told, json.loads(out.read_text(encoding="utf-8"))
+
+
+def test_D_03_a_scan_reads_every_kind_all_pages_and_all_zones(
+    api, csx, server, monkeypatch, tmp_path
+):
+    fake = server()
+    monkeypatch.setenv("CSX_GCP_SIMULATE", fake.url)
+    _estate(fake)
+    status, told, snap = _scan(csx, tmp_path)
+    assert "Simulated Google Cloud, project shop-web-1" in told, told
+    assert snap["cloud"] == "gcp" and snap["account_last4"] == "eb-1" and snap["region"] == "all"
+    got = sorted((f"{r['service']}:{r['resource_type']}", r["name"]) for r in snap["resources"])
+    # Counted by hand from the estate.
+    assert got == [
+        ("compute:address", "front"),
+        ("compute:disk", "spare"),
+        ("compute:disk", "web-1"),
+        ("compute:firewall", "admin"),
+        ("compute:firewall", "inside"),
+        ("compute:instance", "job-1"),
+        ("compute:instance", "web-1"),
+        ("compute:network", "main"),
+        ("compute:subnetwork", "a"),
+        ("iam:service_account", "default compute account"),
+        ("project:binding", "roles/editor"),
+        ("project:binding", "roles/owner"),
+        ("sql:instance", "orders"),
+        ("storage:bucket", "shop-files"),
+    ], got
+    by = {r["aws_id"]: r["attributes"] for r in snap["resources"]}
+    web = by[f"zones/{ZONE}/instances/web-1"]
+    assert web["network_ids"] == ["global/networks/main"] and web["tags"] == ["web"], web
+    assert web["public_addresses"] == ["203.0.113.9"] and web["machine_type"] == "e2-medium"
+    assert by[f"zones/{FAR}/disks/spare"]["size_gb"] == 512
+    assert by[f"zones/{FAR}/disks/spare"]["type"] is None, "not told, not guessed"
+    assert by["buckets/shop-files"]["public_roles"] == ["roles/storage.objectViewer"]
+    regions = {r["name"]: r["region"] for r in snap["resources"]}
+    assert regions["job-1"] == "us-central1" and regions["spare"] == "us-central1", regions
+    assert regions["web-1"] == "europe-west1" and regions["a"] == "europe-west1", regions
+    text = json.dumps(snap)
+    for hidden in (ROBOT, PERSON, NUMBER):
+        assert hidden not in text and hidden not in told, "a number or an address was written"
+    assert all(method == "GET" for method, _, _ in fake.seen)
+    # The server takes the file as it is.
+    _, token = api.user("Gus Google")
+    pid = api.project(token, "gcp")
+    answer = _ok(api(token, "POST", f"/v1/projects/{pid}/snapshots", snap))
+    assert answer["cloud"] == "gcp" and answer["resource_count"] == 14, answer
+    status, told = csx("scan", "--gcp")
+    assert status == 3 and "--project" in told, told
+    status, told = csx("scan", "--gcp", "--project", PROJECT, "--out", "x", "--region", "y")
+    assert status == 3 and "--region" in told, told
+    status, told = csx("scan", "--fake", "--code", ".", "--project", PROJECT)
+    assert status == 3 and "--gcp" in told, told

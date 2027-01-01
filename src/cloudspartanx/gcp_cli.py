@@ -5,8 +5,11 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 from typing import Any
 
+from cloudspartanx.azure_cli import report
+from cloudspartanx.finding_states import Store
 from cloudspartanx.gcp_client import (
     READS,
     GcpClient,
@@ -14,9 +17,12 @@ from cloudspartanx.gcp_client import (
     GcpOffError,
     GcpRefusedError,
     client_for,
+    project_id,
     simulated_server,
     url_of,
 )
+from cloudspartanx.gcp_scan import scan_gcp
+from cloudspartanx.snapshot import write_snapshot
 
 _ROLE = "cloudspartanxReader"
 
@@ -137,3 +143,48 @@ def run_gcp(args: argparse.Namespace) -> int:
         return 0
     print("Next: switch on what is off, give the role of `gcp connect template`, then check again.")
     return 2
+
+
+def run_scan(args: argparse.Namespace) -> int:
+    """``scan --gcp``: read each project and write what is there."""
+    # Options of the other scans. Taking one and doing nothing with it would mislead.
+    of_others = "code profile region all_regions connections state state_s3 findings_out json"
+    for name in [*of_others.split(), "guard_rules", "tags", "subscription", "disks_need_own_key"]:
+        if getattr(args, name):
+            option = "--" + name.replace("_", "-")
+            print(f"Error: {option} is not for --gcp", file=sys.stderr)
+            return 3
+    asked = list(dict.fromkeys(args.project or []))
+    if not asked or not (args.out or args.snapshot_out):
+        print("Error: --gcp needs --project, and --snapshot-out or --out", file=sys.stderr)
+        return 3
+    if len(asked) > 1 and not args.out:
+        print("Error: with more than one project give --out FOLDER", file=sys.stderr)
+        return 3
+    try:  # every id is looked at before the first request
+        for value in asked:
+            project_id(value)
+        clients = [client_for(value) for value in asked]
+    except (GcpError, GcpRefusedError) as exc:
+        text = str(exc) if "Next:" in str(exc) else f"{exc} Next: gcp connect check."
+        print(f"Error: {text}", file=sys.stderr)
+        return 3
+    complete = True
+    for client in clients:
+        snapshot = scan_gcp(client)  # a read that fails is said in the snapshot, not raised
+        if args.out:
+            name = f"gcp-{snapshot['account_last4']}-{snapshot['account_hash'][:8]}.json"
+            path = Path(args.out) / name
+        else:
+            path = Path(args.snapshot_out)
+        write_snapshot(snapshot, path)
+        if args.data:  # the states of findings on this computer
+            store = Store(Path(args.data))
+            store.apply_scan(snapshot)
+            store.save()
+        where = "Simulated Google Cloud" if simulated_server() else "Google Cloud"
+        complete = report(snapshot, path, f"{where}, project {client.project}") and complete
+    if not complete:
+        print("Next: look at what was not checked. `gcp connect check` tries every read.")
+        return 2
+    return 0

@@ -432,11 +432,16 @@ def _scan_connections(args: argparse.Namespace) -> int:
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
-    if sum((bool(args.fake), bool(args.aws), bool(args.azure))) != 1:
-        print("Error: give exactly one of --fake, --aws or --azure", file=sys.stderr)
+    if sum((bool(args.fake), bool(args.aws), bool(args.azure), bool(args.gcp))) != 1:
+        print("Error: give exactly one of --fake, --aws, --azure or --gcp", file=sys.stderr)
         return 3
     if args.azure:
         return azure_cli.run_scan(args)
+    if args.gcp:
+        return gcp_cli.run_scan(args)
+    if args.project:
+        print("Error: --project needs --gcp", file=sys.stderr)
+        return 3
     if args.subscription or args.disks_need_own_key:
         print("Error: --subscription and --disks-need-own-key need --azure", file=sys.stderr)
         return 3
@@ -1699,6 +1704,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--azure", action="store_true", help="Read-only scan of Azure")
     p_scan.add_argument(
         "--subscription", action="append", help="Azure subscription id (may be repeated)"
+    )
+    p_scan.add_argument("--gcp", action="store_true", help="Read-only scan of Google Cloud")
+    p_scan.add_argument(
+        "--project", action="append", help="Google Cloud project id (may be repeated)"
     )
     p_scan.add_argument("--profile", help="AWS profile name for --aws")
     p_scan.add_argument(

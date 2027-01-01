@@ -1874,6 +1874,8 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
 
             if body.cloud == "azure":  # the rules of a project are about AWS
                 guard_found, not_judged = [], _azure_unjudged(clean_payload)
+            elif body.cloud == "gcp":
+                guard_found, not_judged = [], frozenset()
             else:
                 guard_found, not_judged = run_rules_on_upload(cur, pid, clean_payload, captured_at)
             all_found = [*body.findings, *guard_found]

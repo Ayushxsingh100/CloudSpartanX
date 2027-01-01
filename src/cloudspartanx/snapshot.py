@@ -284,7 +284,57 @@ AZURE_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
         ),
     )
 }
-SHAPES: Final = {"aws": SNAPSHOT_SHAPE, "azure": AZURE_SHAPE}
+GCP_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
+    (service, kind): (read, frozenset(names.split()))
+    for service, kind, read, names in (
+        ("compute", "network", "compute:networks", "auto_subnets"),
+        ("compute", "subnetwork", "compute:subnetworks", "network_id range"),
+        (
+            "compute",
+            "firewall",
+            "compute:firewalls",
+            "network_id direction priority disabled allowed denied source_ranges "
+            "destination_ranges source_tags target_tags source_accounts target_accounts",
+        ),
+        (
+            "compute",
+            "instance",
+            "compute:instances",
+            "machine_type status purchase network_ids subnetwork_ids private_addresses "
+            "public_addresses tags accounts disk_ids interfaces policy_told",
+        ),
+        (
+            "compute",
+            "policy_rule",
+            "compute:effective_firewalls",
+            "instance_id policy_type direction action disabled source_ranges protocols",
+        ),
+        ("compute", "disk", "compute:disks", "size_gb type own_key status instance_ids"),
+        ("compute", "address", "compute:addresses", "ip_address address_type status user_ids"),
+        (
+            "storage",
+            "bucket",
+            "storage:buckets",
+            "public_access_prevention uniform_access public_acl rights_told public_roles "
+            "public_with_condition",
+        ),
+        (
+            "sql",
+            "instance",
+            "sql:instances",
+            "engine tier disk_gb disk_type availability state public_ip networks ssl_mode "
+            "require_ssl",
+        ),
+        ("iam", "service_account", "iam:service_accounts", "kind disabled"),
+        (
+            "project",
+            "binding",
+            "project:rights",
+            "role member_kind member default_account consumer_address in_organization conditional",
+        ),
+    )
+}
+SHAPES: Final = {"aws": SNAPSHOT_SHAPE, "azure": AZURE_SHAPE, "gcp": GCP_SHAPE}
 
 
 def cloud_of(snapshot: dict[str, Any]) -> str:

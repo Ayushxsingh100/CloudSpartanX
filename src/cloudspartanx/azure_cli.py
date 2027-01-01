@@ -105,10 +105,9 @@ def try_reads(client: AzureClient) -> dict[str, str]:
     return {read: told[read] for read in READS}
 
 
-def _report(snapshot: dict[str, Any], path: Path) -> bool:
-    """Say what was read of one subscription. True when all of it was."""
-    where = "Simulated Azure" if simulated_server() else "Azure"
-    print(f"{where}, subscription ...{snapshot['account_last4']} (read-only):")
+def report(snapshot: dict[str, Any], path: Path, title: str) -> bool:
+    """Say what was read of one account. True when all of it was."""
+    print(f"{title} (read-only):")
     for read, state in snapshot["coverage"].items():
         count = sum(r["read"] == read for r in snapshot["resources"])
         print(f"  {read:32} {state:9} {count}")
@@ -133,10 +132,10 @@ def run_scan(args: argparse.Namespace) -> int:
     """``scan --azure``: read each subscription and write what is there."""
     # Options of the AWS scan. Taking one and doing nothing with it would mislead.
     of_aws = "code profile region all_regions connections state state_s3 findings_out json"
-    for name in [*of_aws.split(), "guard_rules", "tags"]:
+    for name in [*of_aws.split(), "guard_rules", "tags", "project"]:
         if getattr(args, name):
             option = "--" + name.replace("_", "-")
-            print(f"Error: {option} is for an AWS scan, not for --azure", file=sys.stderr)
+            print(f"Error: {option} is not for --azure", file=sys.stderr)
             return 3
     asked = args.subscription or []
     if not asked or not (args.out or args.snapshot_out):
@@ -166,7 +165,9 @@ def run_scan(args: argparse.Namespace) -> int:
             store = Store(Path(args.data))
             store.apply_scan(snapshot)
             store.save()
-        complete = _report(snapshot, path) and complete
+        where = "Simulated Azure" if simulated_server() else "Azure"
+        title = f"{where}, subscription ...{snapshot['account_last4']}"
+        complete = report(snapshot, path, title) and complete
     if not complete:
         print("Next: look at what was not checked. `azure connect check` tries every read.")
         return 2

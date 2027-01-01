@@ -203,7 +203,7 @@ class SnapshotFindingInput(StrictModel):
 
 class UploadSnapshotRequest(StrictModel):
     schema_: Literal["cloudspartanx-snapshot-1"] = Field(alias="schema")
-    cloud: Literal["aws", "azure"] = "aws"  # a snapshot from before Azure names none
+    cloud: Literal["aws", "azure", "gcp"] = "aws"  # a snapshot from before Azure names none
     captured_at: str
     account_hash: str = Field(min_length=16, max_length=128)
     account_last4: str = Field(min_length=4, max_length=4)
