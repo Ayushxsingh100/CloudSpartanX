@@ -23,18 +23,20 @@ Not measured: the scan of a large real AWS account, where the answers of AWS dec
 Measured on 1 January 2027 with `tools/load.py`: 50 people for 10 minutes against one API process
 and 4 workers, PostgreSQL of `tools/local_db.py` (without `fsync`), everything on one Windows 11
 computer with 16 logical processors. One project with 5,000 resources and 500 findings. Each person
-waits 0.7 seconds before a request. 10,098 requests, no wrong answer, no 5xx. Times in seconds.
+waits 0.7 seconds before a request. 39,039 requests, no wrong answer, no 5xx. Times in seconds.
 
 | What | Requests | Middle | Slowest |
 | --- | --- | --- | --- |
-| List of resources or findings | 6,296 | 2.66 | 6.90 |
-| One finding | 2,131 | 1.68 | 4.62 |
-| Upload of a small scan | 601 | 2.00 | 5.59 |
-| Start a check | 318 | 1.70 | 4.08 |
-| Ask for a job | 336 | 1.83 | 4.55 |
-| Register a fix | 126 | 1.70 | 4.28 |
-| Approve a fix | 126 | 1.84 | 4.54 |
+| List of resources or findings | 23,808 | 0.029 | 0.393 |
+| One finding | 8,161 | 0.018 | 0.156 |
+| Upload of a small scan | 2,341 | 0.195 | 1.333 |
+| Start a check | 1,216 | 0.019 | 0.373 |
+| Ask for a job | 2,362 | 0.016 | 0.191 |
+| Register a fix | 492 | 0.028 | 0.142 |
+| Approve a fix | 492 | 0.031 | 0.107 |
 
-This is slow for a person who waits: almost every request waits about 1.7 seconds for its turn.
-The one API process is the limit, about 17 requests a second with this data. It was not made faster
-today. Not measured: several API processes, and a database on another computer.
+The first run of the day gave middle times of 1.7 to 2.7 seconds and 10,098 requests, and on the
+smaller computer of GitHub 7 requests got 503. Row level security checks every row it looks at,
+and no index was in the order of a page, so each page of 50 checked and sorted all 5,000
+resources (930 ms in the database, 16 ms with the index of migration `0013`). Not measured:
+several API processes, and a database on another computer.

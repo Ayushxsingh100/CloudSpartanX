@@ -223,8 +223,11 @@ Found by this phase and fixed:
 To say honestly:
 
 - The code was written before its tests, and the points are in one commit.
-- The API is slow under this load: middle times of 1.7 to 2.7 seconds (`docs/SPEED.md`). The first
-  10-minute run looked fast only because the data was gone.
+- The load test on GitHub then gave 7 answers of 503 in 496 requests (run 53084764237, 128 passed,
+  1 failed): a page of 50 resources took almost a second in the database, because row level
+  security checked all 5,000 rows. Migration `0013` adds an index in the order of the pages. A new
+  10-minute run: 39,039 requests, no wrong answer, no 5xx, middle 0.03 s for a list (before:
+  2.7 s). Lists that were not part of the load test may still have the same pattern.
 - A message can arrive twice when a sender stops between sending and saving. It has the same ID.
 - The recovery drill works with a PostgreSQL whose folder can be reached, not with the containers.
 - Four licences of Python parts are written as `UNKNOWN` (anyio, boto3, botocore, setuptools):
