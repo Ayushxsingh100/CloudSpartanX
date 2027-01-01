@@ -14,14 +14,28 @@ import uuid
 from pathlib import Path
 
 import psycopg
+from psycopg.rows import dict_row
+from test_day_24 import (
+    _connect,
+    _deliveries,
+    _finding,
+    _hook,
+    _project,
+    _scan,
+    _send,
+    fake,  # noqa: F401
+)
 from test_day_26 import Programs
 
+from cloudspartanx.webhook import sign_webhook_payload
 from cloudspartanx_api.admin import main as admin
+from cloudspartanx_api.sender import SenderSettings, send_next
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS = "src/cloudspartanx_api/migrations/versions"
 sys.path.insert(0, str(ROOT / "tools"))
 
+import local_db  # noqa: E402
 from kind_check import send_checks, stream  # noqa: E402
 from migration_check import main as migration_check  # noqa: E402
 from platform_review import main as platform_review  # noqa: E402
@@ -492,3 +506,231 @@ def test_B_08_a_release_is_started_by_hand_and_a_pull_request_publishes_nothing(
     # The image that is released is the one the Kubernetes files run.
     status, stage = csx("stages", "show", "production", "--root", ROOT / "deploy" / "kubernetes")
     assert status == 0 and f'"image": "{IMAGE}"' in stage, stage[:500]
+
+
+def _on(url, query, values=()):
+    with psycopg.connect(url, autocommit=True, row_factory=dict_row) as conn:
+        done = conn.execute(query, values)
+        return done.fetchall() if done.description else []
+
+
+def test_B_09_each_command_has_a_trial_says_what_it_did_and_is_audited(
+    csx, monkeypatch, tmp_path, capsys
+):
+    # A PostgreSQL of its own, whose pg_dump is of the same version.
+    server = local_db.start("ops")
+    monkeypatch.setenv("CSX_PG_BIN", str(local_db._bin()))
+    names = [f"ops_{uuid.uuid4().hex[:12]}" for _ in range(2)]
+    for name in names:
+        _on(server, f"CREATE DATABASE {name}")
+    url, other = (server.rsplit("/", 1)[0] + "/" + name for name in names)
+    env = tmp_path / ".env"
+    env.write_text("# keep me\nCSX_DB_API_PASSWORD=old\nOTHER=1\n", encoding="utf-8")
+    saved = tmp_path / "csx.dump"
+
+    def run(*args, at=url):
+        capsys.readouterr()
+        status = admin([*map(str, args), "--database-url", at])
+        out = capsys.readouterr()
+        return status, out.out + out.err
+
+    def audit(at=url):
+        rows = _on(at, "SELECT action FROM audit_events WHERE project_id IS NULL ORDER BY seq")
+        return [r["action"] for r in rows]
+
+    def state():
+        return (
+            audit(),
+            env.read_bytes(),
+            saved.exists(),
+            _on(url, "SELECT rolpassword FROM pg_authid WHERE rolname = 'csx_api'"),
+            _on(url, "SELECT count(*) AS n FROM api_tokens WHERE revoked_at IS NULL"),
+            _on(url, "SELECT count(*) AS n FROM outgoing_stop"),
+        )
+
+    try:
+        monkeypatch.setenv("CSX_MIGRATION_DATABASE_URL", url)
+        monkeypatch.setenv("CSX_DB_API_PASSWORD", uuid.uuid4().hex)
+        monkeypatch.setenv("CSX_DB_WORKER_PASSWORD", uuid.uuid4().hex)
+        assert admin(["migrate"]) == 0
+        assert run("create-user", "--name", "Olga Operator")[0] == 0
+        before = state()
+        commands = (
+            ("backup", saved),
+            ("new-db-password", "--role", "api", "--env-file", env),
+            ("new-keys", "--env-file", env),
+            ("end-sessions",),
+            ("stop-messages",),
+        )
+        for command in commands:
+            status, told = run(*command, "--trial")
+            assert status == 0 and told.startswith("Trial: would "), (command, told)
+            assert "Nothing was changed." in told
+        assert state() == before, "a trial changed something"
+        for command, said in zip(
+            commands,
+            ("Saved ", "new password", "is written as CSX_WEBHOOK_SECRET_NEXT", "Ended", "stopped"),
+            strict=True,
+        ):
+            status, told = run(*command)
+            assert status == 0 and said in told, (command, told)
+        settings = dict(
+            line.split("=", 1)
+            for line in env.read_text(encoding="utf-8").splitlines()
+            if "=" in line
+        )
+        new = (settings["CSX_DB_API_PASSWORD"], settings["CSX_WEBHOOK_SECRET_NEXT"])
+        assert [len(value) for value in new] == [48, 64] and settings["OTHER"] == "1"
+        assert env.read_text(encoding="utf-8").startswith("# keep me\n")
+        assert state()[3] != before[3], "the role still has the old password"
+        assert state()[4] == [{"n": 0}] and state()[5] == [{"n": 1}]
+        assert audit()[-5:] == [
+            "backup.made",
+            "database_password.changed",
+            "keys.added",
+            "sessions.ended",
+            "messages.stopped",
+        ]
+        # No password and no key was ever shown.
+        status, told = run("new-keys", "--env-file", env, "--finish")
+        assert status == 0 and not any(value in told for value in new), told
+        # The backup goes into an empty database, and never over data.
+        status, told = run("restore", saved)
+        assert status == 1 and "never writes over data" in told, told
+        status, told = run("restore", saved, "--trial", at=other)
+        assert status == 0 and _on(other, "SELECT count(*) AS n FROM pg_tables "
+                                   "WHERE schemaname = 'public'") == [{"n": 0}]  # fmt: skip
+        status, told = run("restore", saved, at=other)
+        assert status == 0 and told.startswith("Restored "), told
+        assert _on(other, "SELECT display_name FROM users") == [{"display_name": "Olga Operator"}]
+        assert audit(other)[-2:] == ["backup.made", "backup.restored"]
+        status, told = run("check-audit", at=other)
+        assert status == 0 and "0 broken" in told, told
+        assert run("backup", saved)[0] == 1, "a backup was written over"
+        status, told = run("end-sessions", "--user", "nobody")
+        assert status == 1 and "Next:" in told, told
+    finally:
+        for name in names:
+            _on(server, f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
+    # The same commands exist for the person who types them.
+    status, told = csx("stages", "show", "test", "--root", ROOT / "deploy" / "kubernetes")
+    assert status == 0 and "cloudspartanx_api.admin" in told, told[:300]
+
+
+def test_B_09_keys_change_without_losing_a_message(
+    api, fake, monkeypatch, tmp_path, capsys  # noqa: F811
+):
+    pid, owner = _project(api)
+    receiver = fake()
+    old, github_old = uuid.uuid4().hex + "a", uuid.uuid4().hex + "b"
+    hook = _connect(
+        api, monkeypatch, owner, pid, "webhook", {"url": receiver.url + "/in"}, secret=old
+    )
+    events = _connect(
+        api, monkeypatch, owner, pid, "github_events", {"repository": "acme/infra"},
+        secret=github_old,
+    )  # fmt: skip
+    env = tmp_path / "connections.env"
+    env.write_text("", encoding="utf-8")
+
+    def run(*args):
+        capsys.readouterr()
+        status = admin([*map(str, args), "--database-url", api.owner_url])
+        return status, capsys.readouterr().out
+
+    def signed(key):
+        """Every message that arrived, and whether it carries a signature of this key."""
+        found = []
+        for _, _, headers, body in receiver.seen:
+            stamp, event = headers["X-CSX-Timestamp"], headers["X-CSX-Event-Id"]
+            expected = "sha256=" + sign_webhook_payload(key.encode(), stamp, event, body)
+            carried = (headers.get("X-CSX-Signature"), headers.get("X-CSX-Signature-Next"))
+            found.append(expected in carried)
+        receiver.seen.clear()
+        return found
+
+    keys = []
+    for cid in (hook["id"], events["id"]):
+        status, told = run("new-keys", "--connection", cid, "--env-file", env)
+        assert status == 0, told
+        keys.append(env.read_text(encoding="utf-8").splitlines()[-1].split("=", 1))
+    (hook_name, new), (events_name, github_new) = keys
+    assert hook_name == hook["secret_variable"] + "_NEXT" and new != old
+    for name, value in keys:
+        monkeypatch.setenv(name, value)
+    # In between: a receiver with the old key and one with the new key are both content.
+    _scan(api, owner, pid, [_finding(1)])
+    _send(api)
+    headers = receiver.seen[0][2]
+    assert "X-CSX-Signature-Next" in headers
+    copy = list(receiver.seen)
+    found = signed(old)
+    assert found and all(found), found
+    receiver.seen.extend(copy)
+    found = signed(new)
+    assert found and all(found), found
+    # Incoming messages may be signed with either key, and with no other.
+    for delivery, key in (("before", github_old), ("after", github_new), ("bad", "x" * 40)):
+        assert _hook(api, events["id"], {"n": delivery}, secret=key, delivery=delivery)[0] == 202
+    _send(api)
+    accepted = api.sql(
+        "SELECT delivery_id FROM github_deliveries WHERE connection_id = %s", (events["id"],)
+    )
+    assert sorted(r["delivery_id"] for r in accepted) == ["after", "before"]
+
+    # Stopped: the message waits and nothing leaves. Started again: it goes out.
+    assert run("stop-messages")[0] == 0
+    try:
+        _scan(api, owner, pid, [_finding(1), _finding(2)])
+        _send(api)
+        assert receiver.seen == []
+        waiting = [d["status"] for d in _deliveries(api, owner, pid, hook["id"])]
+        assert set(waiting) == {"sent", "waiting"}, waiting
+        # While it waits, the change of the key is finished.
+        for cid, name, value in (
+            (hook["id"], hook["secret_variable"], new),
+            (events["id"], events["secret_variable"], github_new),
+        ):
+            assert run("new-keys", "--connection", cid, "--env-file", env, "--finish")[0] == 0
+            monkeypatch.setenv(name, value)
+            monkeypatch.delenv(name + "_NEXT")
+        assert "_NEXT" not in env.read_text(encoding="utf-8")
+    finally:
+        status, told = run("stop-messages", "--start")
+    assert status == 0, told
+    _send(api)
+    assert "X-CSX-Signature-Next" not in receiver.seen[0][2]
+    found = signed(new)
+    assert len(found) == waiting.count("waiting") and all(found), (found, waiting)
+    assert {d["status"] for d in _deliveries(api, owner, pid, hook["id"])} == {"sent"}
+
+
+def test_B_09_the_webhook_of_the_server_is_held_too(api, capsys):
+    pid, owner = _project(api)
+    api.sql("UPDATE outbox_events SET status = 'sent' WHERE status = 'waiting'")
+    api.sql(
+        "INSERT INTO outbox_events (project_id, kind, payload) VALUES (%s, 'fix.waiting', '{}')",
+        (pid,),
+    )
+    sent = []
+
+    def post(_url, _body, headers):
+        sent.append(headers)
+        return 200
+
+    settings = SenderSettings(
+        database_url=api.role_url("csx_sender"),
+        url="https://hooks.example.test/x",
+        secret=b"o" * 32,
+        next_secret=b"n" * 32,
+    )
+    assert admin(["stop-messages", "--database-url", api.owner_url]) == 0
+    try:
+        assert send_next(settings, post=post) is None and sent == []
+    finally:
+        assert admin(["stop-messages", "--start", "--database-url", api.owner_url]) == 0
+    assert "1 messages wait" in capsys.readouterr().out
+    assert send_next(settings, post=post) == "sent"
+    assert {"X-CSX-Signature", "X-CSX-Signature-Next"} <= set(sent[0])
+    status, answer = api(owner, "GET", f"/v1/projects/{pid}")
+    assert status == 200 and answer["id"] == pid

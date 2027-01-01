@@ -7,6 +7,9 @@ import os
 import sys
 from pathlib import Path
 
+import psycopg
+
+from cloudspartanx_api import ops
 from cloudspartanx_api.auth import clamp_token_expiry, generate_api_token
 from cloudspartanx_api.check_config import PROGRAMS, check, stage_of
 from cloudspartanx_api.db import append_audit_event, connect, verify_audit_chain
@@ -96,6 +99,35 @@ def _check_config(program: str | None) -> int:
     return 1
 
 
+def _operate(args: argparse.Namespace) -> int:
+    url, trial = args.database_url, args.trial
+    try:
+        if args.command == "backup":
+            told = ops.backup(url, args.file, trial=trial)
+        elif args.command == "restore":
+            told = ops.restore(url, args.file, trial=trial)
+        elif args.command == "new-db-password":
+            told = ops.new_db_password(url, args.role, args.env_file, trial=trial)
+        elif args.command == "new-keys":
+            told = ops.new_keys(
+                url, args.env_file, connection=args.connection, finish=args.finish, trial=trial
+            )
+        elif args.command == "end-sessions":
+            told = ops.end_sessions(url, args.user, trial=trial)
+        else:
+            told = ops.stop_messages(url, start=args.start, trial=trial)
+    except ops.OpsError as exc:
+        print(f"Nothing was done. {exc}", file=sys.stderr)
+        return 1
+    except (psycopg.Error, OSError) as exc:
+        # The type only: a message of the database can name the address with its password.
+        print(f"Nothing was done: {type(exc).__name__}. Next: check the database address and "
+              "the file, then run it again.", file=sys.stderr)  # fmt: skip
+        return 1
+    print(told)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="cloudspartanx-api-admin")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -106,7 +138,25 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("migrate", help="Bring the database up to date and let the programs sign in")
     config = sub.add_parser("check-config", help="Say what is missing, wrong or dangerous")
     config.add_argument("--program", choices=PROGRAMS, help="Only this program (normally: all)")
-    for command in (p, audit):
+    save = sub.add_parser("backup", help="Save the database into one new file")
+    load = sub.add_parser("restore", help="Put a backup into an empty database")
+    for command in (save, load):
+        command.add_argument("file", type=Path)
+    password = sub.add_parser("new-db-password", help="A new database password for one program")
+    password.add_argument("--role", required=True, choices=ops.ROLES)
+    keys = sub.add_parser("new-keys", help="A new signing key, in two steps that lose no message")
+    keys.add_argument("--connection", help="id of a connection (without it: the webhook)")
+    keys.add_argument("--finish", action="store_true", help="make the new key the only one")
+    for command in (password, keys):
+        command.add_argument("--env-file", required=True, type=Path)
+    sessions = sub.add_parser("end-sessions", help="End all sessions and tokens")
+    sessions.add_argument("--user", help="id of one person (without it: everyone)")
+    messages = sub.add_parser("stop-messages", help="Hold all outgoing messages")
+    messages.add_argument("--start", action="store_true", help="let them go out again")
+    operations = (save, load, password, keys, sessions, messages)
+    for command in operations:
+        command.add_argument("--trial", action="store_true", help="say it, change nothing")
+    for command in (p, audit, *operations):
         command.add_argument(
             "--database-url",
             default=os.environ.get("CSX_MIGRATION_DATABASE_URL")
@@ -120,6 +170,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.database_url:
         print("Error: database URL required", file=sys.stderr)
         return 1
+    if args.command not in ("create-user", "check-audit"):
+        return _operate(args)
     if args.command == "check-audit":
         total, broken = broken_audit_chains(args.database_url)
         print(f"{total} audit chains, {len(broken)} broken: {', '.join(broken) or 'none'}")

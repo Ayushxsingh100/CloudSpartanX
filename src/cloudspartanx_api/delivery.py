@@ -296,8 +296,9 @@ def _inbox(cur: Any, connection: Mapping[str, Any]) -> int:
     rows = sorted(cur.fetchall(), key=lambda r: r["seq"])
     for row in rows:
         body = bytes(row["body"])
-        secret = connectors.secret_of(str(connection["id"]))
-        if not signature_is_right(secret, body, row["signature"]):
+        cid = str(connection["id"])
+        keys = (connectors.secret_of(cid), connectors.next_secret_of(cid))
+        if not any(signature_is_right(key, body, row["signature"]) for key in keys):
             _log(id=str(connection["id"]), result="refused", reason="wrong signature")
             continue
         cur.execute(
@@ -342,7 +343,10 @@ def run_connections(database_url: str, *, limit: int = 1000) -> int:
                         if connection is None:
                             break
                         there = _secret_state(cur, connection)
-                        if connection["test_wanted_at"] is not None:
+                        # Stopped by the operator: nothing goes out. What comes in is read.
+                        cur.execute("SELECT EXISTS (SELECT 1 FROM outgoing_stop) AS stopped")
+                        stopped = cur.fetchone()["stopped"]
+                        if connection["test_wanted_at"] is not None and not stopped:
                             _test(cur, connection, there)
                             done += 1
                             continue
@@ -352,9 +356,9 @@ def run_connections(database_url: str, *, limit: int = 1000) -> int:
                         if connection["kind"] == "github_events":
                             done += _inbox(cur, connection)
                             break
-                        if connection["kind"] not in SENDS or not _deliver(
-                            database_url, cur, connection
-                        ):
+                        if stopped or connection["kind"] not in SENDS:
+                            break
+                        if not _deliver(database_url, cur, connection):
                             break
                         done += 1
             except Exception as exc:  # one broken connection does not hold up the others

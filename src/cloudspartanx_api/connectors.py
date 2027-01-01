@@ -207,22 +207,28 @@ def slack_message(lines: Sequence[str]) -> dict[str, Any]:
     }
 
 
-def _signed(url: str, key: str, event_id: str, body: bytes, content_type: str) -> None:
+def next_secret_of(connection_id: str) -> str:
+    """The key that is taking over, while it is being changed (``admin new-keys``)."""
+    return os.environ.get(secret_name(connection_id) + "_NEXT", "").strip()
+
+
+def _signed(
+    url: str, key: str, event_id: str, body: bytes, content_type: str, next_key: str = ""
+) -> None:
     if len(key) < MIN_KEY:
         raise SendError(f"the signing secret needs at least {MIN_KEY} letters", what="sign_in")
     stamp = str(int(datetime.now(UTC).timestamp()))
-    signature = sign_webhook_payload(key.encode("utf-8"), stamp, event_id, body)
-    request(
-        "POST",
-        url,
-        body,
-        {
-            "Content-Type": content_type,
-            "X-CSX-Timestamp": stamp,
-            "X-CSX-Event-Id": event_id,
-            "X-CSX-Signature": "sha256=" + signature,
-        },
-    )
+    headers = {
+        "Content-Type": content_type,
+        "X-CSX-Timestamp": stamp,
+        "X-CSX-Event-Id": event_id,
+        "X-CSX-Signature": "sha256="
+        + sign_webhook_payload(key.encode("utf-8"), stamp, event_id, body),
+    }
+    if len(next_key) >= MIN_KEY:
+        signed = sign_webhook_payload(next_key.encode("utf-8"), stamp, event_id, body)
+        headers["X-CSX-Signature-Next"] = "sha256=" + signed
+    request("POST", url, body, headers)
 
 
 @dataclass(frozen=True)
@@ -347,13 +353,14 @@ def send(connection: Mapping[str, Any], deliveries: Sequence[Mapping[str, Any]])
         for delivery in deliveries:
             message = _message(connection, delivery)
             body = json.dumps(message, separators=(",", ":"), sort_keys=True).encode("utf-8")
-            _signed(url, secret, message["id"], body, "application/json")
+            _signed(url, secret, message["id"], body, "application/json", next_secret_of(cid))
         return
     body = "".join(
         json.dumps(siem_line(connection, d), separators=(",", ":"), sort_keys=True) + "\n"
         for d in deliveries
     ).encode("utf-8")
-    _signed(url, secret, f"batch-{deliveries[-1]['seq']}", body, "application/x-ndjson")
+    batch = f"batch-{deliveries[-1]['seq']}"
+    _signed(url, secret, batch, body, "application/x-ndjson", next_secret_of(cid))
 
 
 def test(connection: Mapping[str, Any]) -> None:

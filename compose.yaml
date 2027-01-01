@@ -130,6 +130,7 @@ services:
       CSX_DATABASE_URL: postgresql://csx_sender:${CSX_DB_SENDER_PASSWORD:-}@db:5432/${CSX_DB_NAME:-cloudspartanx}
       CSX_WEBHOOK_URL: ${CSX_WEBHOOK_URL:-}
       CSX_WEBHOOK_SECRET: ${CSX_WEBHOOK_SECRET:-}
+      CSX_WEBHOOK_SECRET_NEXT: ${CSX_WEBHOOK_SECRET_NEXT:-}
       CSX_WEBHOOK_NAMES: ${CSX_WEBHOOK_NAMES:-false}
       # Numbers and traces are off unless these are set (see docs/API.md).
       CSX_METRICS_PORT: ${CSX_METRICS_PORT:-}

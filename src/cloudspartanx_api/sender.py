@@ -45,6 +45,7 @@ class SenderSettings:
     url: str = field(repr=False)
     secret: bytes = field(repr=False)
     names: bool = False
+    next_secret: bytes = field(default=b"", repr=False)  # while the key is being changed
 
     @classmethod
     def from_env(cls) -> SenderSettings:
@@ -52,12 +53,16 @@ class SenderSettings:
         url = os.environ.get("CSX_WEBHOOK_URL", "").strip()
         if len(secret) < MIN_SECRET:
             raise ValueError(f"CSX_WEBHOOK_SECRET needs at least {MIN_SECRET} letters")
+        coming = os.environ.get("CSX_WEBHOOK_SECRET_NEXT", "").strip()
+        if coming and len(coming) < MIN_SECRET:
+            raise ValueError(f"CSX_WEBHOOK_SECRET_NEXT needs at least {MIN_SECRET} letters")
         if urllib.parse.urlparse(url).scheme != "https":
             raise ValueError("CSX_WEBHOOK_URL must use https://")
         return cls(
             database_url=os.environ.get("CSX_DATABASE_URL", "").strip(),
             url=url,
             secret=secret.encode("utf-8"),
+            next_secret=coming.encode("utf-8"),
             names=os.environ.get("CSX_WEBHOOK_NAMES", "").strip().lower() == "true",
         )
 
@@ -103,6 +108,7 @@ def _claim(database_url: str) -> dict[str, Any] | None:
             SELECT id, project_id, kind, payload, names, attempts, created_at, request_id,
               trace_parent FROM outbox_events
             WHERE status = 'waiting' AND next_try_at <= now()
+              AND NOT EXISTS (SELECT 1 FROM outgoing_stop)
             ORDER BY next_try_at LIMIT 1 FOR UPDATE SKIP LOCKED
             """)
         row = cur.fetchone()
@@ -149,6 +155,9 @@ def send_next(settings: SenderSettings, *, post: Callable[..., int] = post_messa
         "X-CSX-Event-Id": event_id,
         "X-CSX-Signature": "sha256=" + sign_webhook_payload(settings.secret, stamp, event_id, body),
     }
+    if settings.next_secret:
+        signed = sign_webhook_payload(settings.next_secret, stamp, event_id, body)
+        headers["X-CSX-Signature-Next"] = "sha256=" + signed
     with observe.following(row.get("request_id"), row.get("trace_parent")):
         with observe.span("sender", "send message") as attributes:
             try:
