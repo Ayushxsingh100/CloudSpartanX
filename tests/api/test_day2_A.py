@@ -1,10 +1,13 @@
 """Second day, phase A: a second look at the first day."""
 
 import json
-from datetime import UTC, datetime
+import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import psycopg
 from test_day_25 import (
+    ACCOUNT,
     NEW,
     OLD,
     _enter,
@@ -18,6 +21,8 @@ from test_day_25 import (
     _sign_in_again,
     _text,
 )
+
+from cloudspartanx_api.db import connect, user_tx
 
 ROOT = Path(__file__).resolve().parents[2]
 NOBODY = "00000000-0000-0000-0000-000000000000"
@@ -440,3 +445,207 @@ def test_A_06_two_people_do_the_whole_story_in_the_browser(api, site, tmp_path):
     ]
     assert errors == []
     context.close()
+
+
+# -- A-07: the tests that were missing for a mistake of docs/day2/MUTATIONS.md ----------------
+
+
+def _as(api, user_id, statement, values=()):
+    """One statement as this person, straight to the database. Returns rows changed, or why not."""
+    with connect(api.role_url("csx_api")) as conn:
+        try:
+            with user_tx(conn, user_id) as cur:
+                cur.execute(statement, values)
+                return cur.rowcount
+        except psycopg.errors.Error as error:
+            return str(error).splitlines()[0]
+
+
+def _person(api, owner, pid, role, name):
+    uid, token = api.user(name)
+    body = {"user_id": uid, "role": role}
+    _ok(api(owner, "PUT", f"/v1/projects/{pid}/members/{uid}", body))
+    return uid, token
+
+
+def _approve(api, token, pid, fix):
+    body = {"version_hash": fix["version_hash"], "decision": "approved", "reason": "looks right"}
+    return api(token, "POST", f"/v1/projects/{pid}/fixes/{fix['id']}/decision", body)
+
+
+def test_A_07_the_database_itself_keeps_people_apart(api):
+    owner_id, owner = api.user("Olga Owner")
+    pid = api.project(owner)
+    base = f"/v1/projects/{pid}"
+    viewer_id, _ = _person(api, owner, pid, "viewer", "Vera Viewer")
+    ada_id, _ = _person(api, owner, pid, "approver", "Ada Approver")
+    outsider = api.user("Out")[0]
+    _ok(api(owner, "POST", f"{base}/invitations", {"role": "viewer"}), 201)
+    _ok(api(owner, "PUT", f"{base}/environments/{ACCOUNT}", {"environment": "test"}))
+    fix = _fix(api, owner, pid)
+    organisation = api.sql("SELECT organisation_id FROM projects WHERE id = %s", (pid,))[0]
+
+    invitations = "SELECT id FROM invitations WHERE project_id = %s"
+    assert _as(api, owner_id, invitations, (pid,)) == 1
+    assert _as(api, viewer_id, invitations, (pid,)) == 0
+
+    in_another_name = (
+        "INSERT INTO fix_approvals (fix_id, project_id, user_id, comment, rule_version) "
+        "VALUES (%s, %s, %s, 'x', 0)"
+    )
+    said = _as(api, ada_id, in_another_name, (fix["id"], pid, viewer_id))
+    assert "row-level security" in said, said
+
+    environments = "SELECT account_hash FROM account_environments WHERE project_id = %s"
+    assert _as(api, viewer_id, environments, (pid,)) == 1
+    assert _as(api, outsider, environments, (pid,)) == 0
+
+    team = "INSERT INTO teams (organisation_id, name) VALUES (%s, 'mine')"
+    said = _as(api, viewer_id, team, (organisation["organisation_id"],))
+    assert "row-level security" in str(said), said
+
+
+def test_A_07_the_database_itself_holds_the_rules_for_approvals(api):
+    owner_id, owner = api.user("Olga Owner")
+    pid = api.project(owner)
+    base = f"/v1/projects/{pid}"
+    ada_id, ada = _person(api, owner, pid, "approver", "Ada Approver")
+    straight = (
+        "UPDATE fixes SET state = 'approved', approver_id = %s, decided_at = now(), "
+        "expires_at = now() + interval '1 day' WHERE id = %s"
+    )
+
+    own = _fix(api, ada, pid)
+    assert "own change" in str(_as(api, ada_id, straight, (ada_id, own["id"])))
+
+    _ok(api(owner, "PUT", f"{base}/approval-rules/production", {"approvals": 2}))
+    fix = _fix(api, owner, pid)
+    assert "not enough approvals" in str(_as(api, ada_id, straight, (ada_id, fix["id"])))
+
+    _ok(api(owner, "PUT", f"{base}/emergency", {"enabled": True}))
+    no_reason = (
+        "UPDATE fixes SET state = 'approved', approver_id = %s, decided_at = now(), "
+        "expires_at = now() + interval '1 day', emergency_at = now(), emergency_by = %s, "
+        "emergency_reason = 'x' WHERE id = %s"
+    )
+    said = _as(api, ada_id, no_reason, (ada_id, ada_id, fix["id"]))
+    assert "emergency path is not open" in str(said), said
+
+    body = {"version_hash": fix["version_hash"], "decision": "rejected", "reason": "no"}
+    _ok(api(ada, "POST", f"{base}/fixes/{fix['id']}/decision", body))
+    again = "UPDATE fixes SET state = 'waiting' WHERE id = %s"
+    assert "already decided" in str(_as(api, owner_id, again, (fix["id"],)))
+
+
+def test_A_07_asked_changes_and_ended_approvals_count(api):
+    _, owner = api.user("Olga Owner")
+    pid = api.project(owner)
+    base = f"/v1/projects/{pid}"
+    _, ada = _person(api, owner, pid, "approver", "Ada Approver")
+    _, bo = _person(api, owner, pid, "approver", "Bo Approver")
+    _ok(api(owner, "PUT", f"{base}/approval-rules/production", {"approvals": 2}))
+    fix = _fix(api, owner, pid)
+    assert _ok(_approve(api, ada, pid, fix))["state"] == "waiting"
+    comment = {"version_hash": fix["version_hash"], "comment": "smaller, please"}
+    _ok(api(bo, "POST", f"{base}/fixes/{fix['id']}/changes", comment))
+    assert _approve(api, ada, pid, fix)[1]["code"] == "changes_asked"
+    after = _ok(_approve(api, bo, pid, fix))  # Ada's approval ended when changes were asked
+    assert (after["state"], after["note"]) == ("waiting", "1 of 2 approvals")
+
+
+def test_A_07_an_old_scan_is_not_a_fresh_one(api):
+    _, owner = api.user("Olga Owner")
+    pid = api.project(owner)
+    base = f"/v1/projects/{pid}"
+    _, ada = _person(api, owner, pid, "approver", "Ada Approver")
+    rule = {"approvals": 1, "fresh_scan": True}
+    _ok(api(owner, "PUT", f"{base}/approval-rules/production", rule))
+    _scan(api, owner, pid, [], whole=True, at=datetime.now(UTC) - timedelta(days=3))
+    fix = _fix(api, owner, pid)
+    assert _approve(api, ada, pid, fix)[1]["code"] == "no_fresh_scan"
+    _scan(api, owner, pid, [], whole=True, at=datetime.now(UTC))
+    assert _ok(_approve(api, ada, pid, fix))["state"] == "approved"
+
+
+def test_A_07_secrets_and_account_numbers_are_not_kept(api):
+    _, owner = api.user("Olga Owner")
+    pid = api.project(owner)
+    base = f"/v1/projects/{pid}"
+    _, ada = _person(api, owner, pid, "approver", "Ada Approver")
+    fix = _fix(api, owner, pid)
+    key, number = "AKIA" + "Q7XKZ2MD" * 2, "4" * 6 + "8" * 6  # made up, built from parts
+    comment = {"version_hash": fix["version_hash"], "comment": f"use {key} of account {number}"}
+    _ok(api(ada, "POST", f"{base}/fixes/{fix['id']}/changes", comment))
+    kept = api.sql("SELECT changes_comment FROM fixes WHERE id = %s", (fix["id"],))[0]
+    assert key not in kept["changes_comment"], "the key was stored"
+    assert number not in kept["changes_comment"], "the account number was stored"
+
+
+def test_A_07_the_money_limit_counts_the_new_request(api, monkeypatch, tmp_path):
+    price = {"input_usd_per_1k": "1", "output_usd_per_1k": "1"}
+    limits = {"limits": {"usd_per_day": "0.000001"}, "prices": {"fake-model": price}}
+    settings = tmp_path / "ai.json"
+    settings.write_text(json.dumps(limits), encoding="utf-8")
+    monkeypatch.setenv("CSX_AI_SETTINGS", str(settings))
+    monkeypatch.setenv("CSX_AI_MODEL", "fake-model")  # nothing is asked: no AI worker runs
+    _, owner = api.user("Olga Owner")
+    pid = api.project(owner)
+    got = _ok(api(owner, "POST", f"/v1/projects/{pid}/ai/tasks/daily-summary", {}))
+    assert got["ai"]["state"] == "facts", got["ai"]
+    assert got["ai"]["reason"].startswith("the money limit of the project")
+
+
+def test_A_07_money_without_a_price_or_a_whole_day_is_at_least(api):
+    _, owner = api.user("Olga Owner")
+    pid = api.project(owner)
+    base = f"/v1/projects/{pid}"
+    yesterday = datetime.now(UTC).replace(hour=10, minute=0, second=0) - timedelta(days=1)
+    for days in (1, 0):  # one of the servers has a size that has no price
+        for minutes in (0, 30, 60):
+            _scan(api, owner, pid, [], at=yesterday - timedelta(days=days, minutes=-minutes))
+    day = yesterday.date().isoformat()
+    before = (yesterday - timedelta(days=1)).date().isoformat()
+    why = f"{base}/money/why?from={day}&to={day}&against={before}&until={before}"
+    got = api(owner, "GET", why)
+    assert got[0] == 200 and got[1]["at_least"] is True, got
+    shown = _ok(api(owner, "GET", f"{base}/money"))["days"]["days"]
+    assert [d["at_least"] for d in shown] == [True, True], shown
+
+
+def test_A_07_an_expired_token_and_a_large_body_without_a_length(api):
+    uid, token = api.user("Olga Owner")
+    assert api(token, "GET", "/v1/me")[0] == 200
+    sent = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+    def pieces():  # no length is declared, so only counting while reading can stop it
+        yield b'{"name": "'
+        for _ in range(20):
+            yield b"x" * 100_000
+        yield b'"}'
+
+    got = api.client.post("/v1/projects", content=pieces(), headers=sent)
+    assert got.status_code == 413, got.text
+
+    api.sql(
+        "UPDATE api_tokens SET expires_at = now() - interval '1 hour' WHERE user_id = %s", (uid,)
+    )
+    assert api(token, "GET", "/v1/me")[0] == 401
+
+
+def test_A_07_a_program_finds_every_mistake(api):
+    sys.path.insert(0, str(ROOT / "tools"))
+    import mutate
+
+    wanted = mutate.mutations()
+    assert len(wanted) >= 25
+    areas = {m["area"] for m in wanted}
+    assert areas == {"rights", "rls", "limits", "approvals", "secrets", "money"}
+    for m in wanted:  # the list still fits the code
+        assert (ROOT / m["file"]).read_text(encoding="utf-8").count(m["before"]) == 1, m["id"]
+    table = mutate.LIST.read_text(encoding="utf-8").split(mutate.START)[1].split(mutate.END)[0]
+    rows = [line for line in table.splitlines() if line.startswith("| M")]
+    assert [row.split("|")[1].strip() for row in rows] == [m["id"] for m in wanted]
+    assert all("| caught by test_" in row for row in rows), table
+    assert api(None, "GET", "/v1/projects")[0] == 401  # the unchanged product asks who it is
+    again = mutate.check(["M02", "M09", "M14"])  # three of them, really run again
+    assert [again[i].split(" by ")[0] for i in ("M02", "M09", "M14")] == ["caught"] * 3, again
