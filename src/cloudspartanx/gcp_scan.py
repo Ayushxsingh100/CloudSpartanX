@@ -14,6 +14,7 @@ from typing import Any, Final
 from urllib.parse import urlencode
 
 from cloudspartanx import clock
+from cloudspartanx.gcp_checks import judge
 from cloudspartanx.gcp_client import (
     GcpClient,
     GcpError,
@@ -107,6 +108,14 @@ class _Scan:
 
     def hidden(self, value: str) -> str:
         return hmac.new(self.key, value.lower().encode(), hashlib.sha256).hexdigest()[:16]
+
+    def hidden_all(self, value: Any) -> list[str] | None:
+        """Keys of the addresses as Google wrote them, not as they are written down."""
+        if value is None:
+            return []
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            return None
+        return sorted({self.hidden(v) for v in value})
 
     def short(self, link: Any) -> str | None:
         """A link of Google as the path inside the project."""
@@ -256,8 +265,6 @@ class _Scan:
     def firewalls(self, read: str) -> None:
         for item in self.listed(read):
             name = str(item.get("name") or "")
-            accounts = _strings(item.get("targetServiceAccounts"))
-            sources = _strings(item.get("sourceServiceAccounts"))
             self.add(
                 "compute",
                 "firewall",
@@ -275,12 +282,8 @@ class _Scan:
                     "destination_ranges": _strings(item.get("destinationRanges")),
                     "source_tags": _strings(item.get("sourceTags")),
                     "target_tags": _strings(item.get("targetTags")),
-                    "source_accounts": (
-                        None if sources is None else [self.hidden(a) for a in sources]
-                    ),
-                    "target_accounts": (
-                        None if accounts is None else [self.hidden(a) for a in accounts]
-                    ),
+                    "source_accounts": self.hidden_all(item.get("sourceServiceAccounts")),
+                    "target_accounts": self.hidden_all(item.get("targetServiceAccounts")),
                 },
             )
 
@@ -633,7 +636,7 @@ def scan_gcp(client: GcpClient) -> dict[str, Any]:
             step(read)
         except _FAILURES as exc:  # the other reads still run
             scan.failed(read, exc)
-    return {
+    snapshot = {
         "schema": SNAPSHOT_SCHEMA,
         "cloud": "gcp",
         "captured_at": captured.isoformat(),
@@ -645,3 +648,7 @@ def scan_gcp(client: GcpClient) -> dict[str, Any]:
         "not_checked": sorted(set(scan.not_checked)),
         "findings": [],
     }
+    findings, unjudged, _ = judge(snapshot)
+    snapshot["findings"] = findings
+    snapshot["not_checked"] = sorted(set(scan.not_checked) | set(unjudged))
+    return snapshot

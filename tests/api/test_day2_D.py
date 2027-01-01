@@ -457,3 +457,104 @@ def test_D_05_many_projects_each_with_its_own_state_and_nobody_is_named(
     assert len(names) == len(set(names)) == 2, "two machines became one"
     keys = [r["key"] for r in first["resources"]]
     assert len(keys) == len(set(keys)), keys
+
+
+def _found(snap):
+    names = {r["key"]: r["name"] for r in snap["resources"]}
+    return sorted(
+        (names[f["resource_key"]], f["rule"].split("_")[0], f["cause"], f["severity"])
+        for f in snap["findings"]
+    )
+
+
+def _card(network):
+    return [
+        {
+            "name": "nic0",
+            "network": f"{BASE}/global/networks/{network}",
+            "networkIP": "10.0.1.4",
+            "accessConfigs": [{"natIP": "203.0.113.9"}],
+        }
+    ]
+
+
+def test_D_06_open_ports_with_priority_denies_targets_outer_rules_and_private_servers(
+    csx, server, monkeypatch, tmp_path
+):
+    fake = server()
+    monkeypatch.setenv("CSX_GCP_SIMULATE", fake.url)
+    _estate(fake)
+    api_account = f"api@{PROJECT}.iam.test"
+    deny = {"allowed": None, "denied": [{"IPProtocol": "tcp", "ports": ["22"]}]}
+    rules = [
+        _fw("ssh", ["22"]),
+        _fw("lock", [], priority=900, targetTags=["locked"], **deny),
+        _fw("mysql", ["3306"], targetTags=["db"]),
+        _fw("postgres", ["5432"], targetServiceAccounts=[api_account]),
+        _fw("rdp", ["3389"], priority=1500),
+        _fw("no-rdp", [], priority=1500, allowed=None, denied=[{"IPProtocol": "all"}]),
+        _fw("switched-off", ["6379"], disabled=True),
+        _fw("office", ["1433"], ("10.0.0.0/8",)),
+        _fw("nobody", ["27017"], targetTags=["gone"]),
+    ]
+    fake.answers[_path("compute:firewalls")] = (200, {}, {"items": rules})
+    vms = [
+        _vm("a-web"),
+        _vm("b-locked", tags=("locked",)),
+        _vm("c-db", tags=("db",)),
+        _vm("d-api", serviceAccounts=[{"email": api_account}]),
+        _vm("e-outer"),
+        _vm("f-hidden"),
+        _vm("g-private", public=None),
+        _vm("h-lab", networkInterfaces=_card("lab")),
+    ]
+    _zoned(fake, "compute:instances", "instances", zones__europe_west1_b=vms)
+    outer = {
+        "firewallPolicys": [
+            {
+                "type": "HIERARCHY",
+                "rules": [
+                    {
+                        "direction": "INGRESS",
+                        "action": "deny",
+                        "match": {
+                            "srcIpRanges": ["0.0.0.0/0"],
+                            "layer4Configs": [{"ipProtocol": "tcp", "ports": ["22"]}],
+                        },
+                    }
+                ],
+            }
+        ]
+    }
+    for vm in vms:
+        answer = {"e-outer": (200, {}, outer), "f-hidden": (403, {}, {})}.get(vm["name"])
+        path = _path("compute:effective_firewalls", zone=ZONE, instance=vm["name"])
+        fake.answers[path] = answer or (200, {}, {})
+    status, told, snap = _scan(csx, tmp_path)
+    ssh, db = "SSH", "DATABASE"
+    ports = [
+        (name, rule, cause, severity)
+        for name, rule, cause, severity in _found(snap)
+        if name not in ("orders", "shop-files", "roles/editor", "roles/owner")
+    ]
+    # Worked out by hand from the rules above.
+    assert ports == [
+        ("a-web", ssh, "port=22", "High"),
+        ("c-db", db, "port=3306", "High"),
+        ("c-db", ssh, "port=22", "High"),
+        ("d-api", db, "port=5432", "High"),
+        ("d-api", ssh, "port=22", "High"),
+        ("g-private", ssh, "port=22", "Medium"),
+        ("nobody", db, "port=27017", "Medium"),
+    ], ports
+    lines = [line for line in snap["not_checked"] if line.startswith("server ")]
+    assert lines == [
+        "server e-outer: port 22 could not be judged",
+        "server f-hidden: ports 22, 1433, 1521, 3306, 3389, 5432, 6379, 27017 could not be judged",
+    ], lines
+    assert status == 2 and "SSH_OPEN_TO_INTERNET" in told, told
+    # Without every firewall rule nothing is called closed.
+    fake.answers[_path("compute:firewalls")] = (500, {}, {})
+    _, _, snap = _scan(csx, tmp_path)
+    assert not [f for f in snap["findings"] if "port=" in f["cause"]], snap["findings"]
+    assert sum(line.startswith("server ") for line in snap["not_checked"]) == 8, snap["not_checked"]
