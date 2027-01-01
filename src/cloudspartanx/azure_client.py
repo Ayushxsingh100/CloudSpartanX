@@ -12,26 +12,18 @@ commands.
 
 from __future__ import annotations
 
-import http.client
-import json
 import os
 import re
-import time
-import urllib.error
-import urllib.request
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any, Final
-from urllib.parse import quote, urlsplit, urlunsplit
+from urllib.parse import quote
+
+from cloudspartanx import cloud_guard
 
 HOST: Final = "management.azure.com"
 TOKEN_SCOPE: Final = f"https://{HOST}/.default"
-_MAX_BYTES: Final = 20 * 1024 * 1024
-_MAX_PAGES: Final = 1000
-_TIMEOUT: Final = 30
-_TRIES: Final = 8
-_LONGEST_WAIT: Final = 300
 
 
 @dataclass(frozen=True)
@@ -74,16 +66,15 @@ READS: Final[dict[str, Read]] = {
 _NAME: Final = r"(?!\.{1,2}(?:/|$))[A-Za-z0-9_.()-]{1,90}"
 
 
-class AzureRefusedError(Exception):
+class AzureRefusedError(cloud_guard.RefusedError):
     """An address or a method that the client never sends."""
 
 
-class AzureError(Exception):
+class AzureError(cloud_guard.CloudError):
     """A read that did not work. ``status`` is None when there was no answer."""
 
-    def __init__(self, message: str, status: int | None = None) -> None:
-        super().__init__(message)
-        self.status = status
+
+_AZURE: Final = cloud_guard.Cloud("Azure", AzureRefusedError, AzureError)
 
 
 def subscription_id(value: str) -> str:
@@ -107,36 +98,8 @@ def _pattern(read: Read, subscription: str) -> str:
 
 def check_request(method: str, url: str, subscription: str) -> None:
     """Raise unless this is one of the listed reads of this subscription."""
-    parts = urlsplit(url)
-    if method != "GET":
-        raise AzureRefusedError(f"only GET is sent, not {method[:10]}")
-    if parts.scheme != "https" or parts.netloc.lower() not in (HOST, f"{HOST}:443"):
-        raise AzureRefusedError("the address is not https://management.azure.com")
-    if not any(
-        re.fullmatch(_pattern(read, subscription), parts.path, flags=re.I)
-        for read in READS.values()
-    ):
-        raise AzureRefusedError("the path is not in the list of reads")
-
-
-def _wait_asked(headers: Mapping[str, str]) -> int:
-    """The seconds Azure asks to wait. Ten when it does not say a number."""
-    for name, value in headers.items():
-        if name.lower() == "retry-after" and value.strip().isdigit():
-            return int(value)
-    return 10
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *_args: Any) -> None:
-        return None
-
-
-def _local(address: str) -> str:
-    parts = urlsplit(address)
-    if parts.scheme != "http" or parts.hostname not in ("127.0.0.1", "localhost", "::1"):
-        raise AzureRefusedError("only a server on this computer can stand in for Azure")
-    return parts.netloc
+    allowed = [cloud_guard.Allowed(HOST, _pattern(read, subscription)) for read in READS.values()]
+    cloud_guard.check_request(method, url, allowed, _AZURE)
 
 
 def simulated_server() -> str | None:
@@ -169,7 +132,9 @@ def client_for(subscription: str) -> AzureClient:
     return AzureClient(subscription, token=token)
 
 
-class AzureClient:
+class AzureClient(cloud_guard.GuardedClient):
+    cloud = _AZURE
+
     def __init__(
         self,
         subscription: str,
@@ -178,51 +143,22 @@ class AzureClient:
         simulate: str | None = None,
     ) -> None:
         self.subscription = subscription_id(subscription)
-        self._token = token
-        self._simulate = _local(simulate) if simulate else None
-        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
-        if not simulate:  # the proxy settings of the computer apply to the real Azure
-            self._opener = urllib.request.build_opener(_NoRedirect)
+        super().__init__(token=token, simulate=simulate)
 
-    def send(self, method: str, url: str) -> tuple[int, Mapping[str, str], bytes]:
+    def check(self, method: str, url: str) -> None:
         check_request(method, url, self.subscription)
-        target = url
-        if self._simulate:
-            parts = urlsplit(url)
-            target = urlunsplit(("http", self._simulate, parts.path, parts.query, ""))
-        request = urllib.request.Request(
-            target, method="GET", headers={"Authorization": f"Bearer {self._token()}"}
-        )
-        try:
-            with self._opener.open(request, timeout=_TIMEOUT) as answer:
-                body = answer.read(_MAX_BYTES + 1)
-                status, headers = answer.status, dict(answer.headers)
-        except urllib.error.HTTPError as exc:
-            status, headers, body = exc.code, dict(exc.headers or {}), b""
-        except (OSError, http.client.HTTPException) as exc:
-            raise AzureError(f"no answer ({type(exc).__name__})") from None
-        if len(body) > _MAX_BYTES:
-            raise AzureError("the answer is too large", status)
-        return status, headers, body
 
     def page(self, url: str) -> tuple[list[dict[str, Any]], str | None]:
         """One page: its items and the address of the next one."""
-        for attempt in range(1, _TRIES + 1):  # the same page again, so none is lost
-            status, headers, body = self.send("GET", url)
-            wait = _wait_asked(headers)
-            if status != 429 or attempt == _TRIES or wait > _LONGEST_WAIT:
-                break
-            time.sleep(wait)
-        if status != 200:
-            raise AzureError(f"HTTP {status}", status)
+        status, _headers, body = self.fetch(url)
+        data = self.read_json(status, body)
         try:
-            data = json.loads(body)
             items = data["value"]
             following = data.get("nextLink")
-        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
-            raise AzureError("the answer has an unknown form", status) from None
+        except (KeyError, TypeError, AttributeError):
+            raise self.unknown_form(status) from None
         if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
-            raise AzureError("the answer has an unknown form", status)
+            raise self.unknown_form(status)
         if following is not None and not isinstance(following, str):
             raise AzureError("the address of the next page has an unknown form", status)
         return items, following or None
@@ -232,7 +168,7 @@ class AzureClient:
         url: str | None = url_of(read, self.subscription, **names) + query
         seen: set[str] = set()
         while url:
-            if url in seen or len(seen) >= _MAX_PAGES:
+            if url in seen or len(seen) >= cloud_guard.MAX_PAGES:
                 raise AzureError("the pages do not come to an end")
             seen.add(url)
             items, url = self.page(url)
