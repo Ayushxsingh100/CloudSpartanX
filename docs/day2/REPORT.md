@@ -174,3 +174,6 @@ What I am honest about.
   an item listed twice made two equal keys; `money` named AWS list prices; `drift` compared an
   Azure scan with an AWS state; a README edit made Azure code "Not checked". All repaired.
 - New package: `azure-identity==1.27.1`, only in the extra `azure`. Older tests were not changed.
+- A name from Azure with terminal control characters was printed as it was, and a name with
+  characters that a Windows pipe cannot write ended `scan` with an error. Both repaired; the second
+  at the entry of the program, so it holds for every command.

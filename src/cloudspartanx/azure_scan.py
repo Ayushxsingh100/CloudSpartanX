@@ -30,7 +30,13 @@ _GUID: Final = re.compile(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}
 Record = dict[str, Any]
 
 
+def _printable(text: str) -> str:
+    """A name from a cloud is data: nothing in it may steer a terminal."""
+    return "".join(c if c.isprintable() else "?" for c in text)
+
+
 def _mask(text: str) -> str:
+    text = _printable(text)
     return _GUID.sub(lambda m: f"********{m.group(0)[-4:]}", text)
 
 
@@ -41,7 +47,7 @@ def _mask_id(text: str) -> str:
         number = match.group(0).lower()
         return f"********{number[-4:]}~{hashlib.sha256(number.encode()).hexdigest()[:8]}"
 
-    return _GUID.sub(one, text)
+    return _GUID.sub(one, _printable(text))
 
 
 def _dict(value: Any) -> dict[str, Any]:

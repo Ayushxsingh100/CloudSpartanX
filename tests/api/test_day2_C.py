@@ -3,7 +3,10 @@
 import http.server
 import importlib.util
 import json
+import os
 import re
+import subprocess
+import sys
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -574,6 +577,19 @@ def test_C_04_a_scan_reads_every_kind_and_all_pages(api, csx, azure, monkeypatch
     assert net["attributes"]["address_prefixes"] == ["10.0.0.0/8"], net
     _ok(api(token, "POST", f"/v1/projects/{pid}/snapshots", again))
     assert (tmp_path / "data" / "finding-states.json").is_file(), "--data was ignored"
+    # A name is data: it cannot steer the terminal.
+    store = _item(_id("d", "Microsoft.Storage", "storageAccounts", "odd\x1b[2Jé漢"), {})
+    _listed(fake, "storage:accounts", store)
+    status, told = csx(*base)
+    assert "\x1b" not in told and "odd?[2J" in told, told
+    assert "\\u001b" not in out.read_text(encoding="utf-8"), "kept in the file"
+    # Into a pipe that knows only western letters, as on Windows.
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
+    code = "import sys; from cloudspartanx.cli import main; sys.exit(main(sys.argv[1:]))"
+    done = subprocess.run(
+        [sys.executable, "-c", code, *map(str, base)], env=env, capture_output=True
+    )
+    assert done.returncode == 2 and b"UnicodeEncodeError" not in done.stderr, done.stderr
 
 
 def test_C_05_each_read_has_its_own_state_and_a_slow_down_loses_no_page(
@@ -1173,7 +1189,7 @@ def test_C_11_costs_come_from_a_dated_price_file_and_unknown_stays_unknown(
     assert json.loads(told[told.index("{") :])["price_date"] == shipped["price_date"], told
 
 
-def test_C_11_the_tool_takes_only_the_plain_price_of_each_thing():
+def test_C_11_the_tool_takes_only_the_plain_price_of_each_thing(csx, monkeypatch, tmp_path):
     spec = importlib.util.spec_from_file_location("csx_prices", DATA.parents[2] / "tools/prices.py")
     tool = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tool)
@@ -1211,6 +1227,33 @@ def test_C_11_the_tool_takes_only_the_plain_price_of_each_thing():
         ]
     )
     assert disks == {"disk_monthly_usd": {"Premium_LRS|P10": "21.68"}}, disks
+    # What the tool makes is what the product reads: one server and one disk of 100 GB.
+    priced = {"price_date": "2026-12-02", **vm, **disks}
+    (tmp_path / "azure_prices_westeurope.json").write_text(json.dumps(priced), encoding="utf-8")
+    monkeypatch.setenv("CSX_PRICE_DIR", str(tmp_path))
+    resources = [
+        {
+            "key": f"azure:{HASH}:all:compute:{kind}:{kind}",
+            "service": "compute",
+            "resource_type": kind,
+            "region": "westeurope",
+            "name": kind,
+            "attributes": attributes,
+        }
+        for kind, attributes in (
+            (
+                "virtual_machine",
+                {"power_state": "running", "os_type": "Linux", "vm_size": "Standard_B2s"},
+            ),
+            ("disk", {"size_gb": 100, "sku": "Premium_LRS"}),
+        )
+    ]
+    path = tmp_path / "azure.json"
+    path.write_text(json.dumps({"cloud": "azure", "region": "all", "resources": resources}))
+    status, told = csx("money", "today", "--snapshot", path)
+    assert status == 0, told
+    # By hand: 0.048 + 21.68 / 730 = 0.0777 by the hour.
+    assert json.loads(told)["hourly_usd"] == "0.0777", told
 
 
 # One example of each kind the Pass table names: attribute -> (as it is, as it is changed to).
@@ -1392,7 +1435,10 @@ def test_C_12_only_the_changes_of_the_short_table_may_pass(csx, tmp_path):
         ("azurerm_storage_account", "public_network_access_enabled", "true", "false"),
         ("azurerm_mssql_server", "public_network_access_enabled", "true", "false"),
     ):
-        status, told = _checked(
-            csx, tmp_path, f"safe-{kind}-{name}", _tf(kind, {name: old}), _tf(kind, {name: new})
-        )
+        sides = []
+        for side, value in (("old", old), ("new", new)):
+            sides.append(tmp_path / f"safe-{kind}-{name}" / side)
+            sides[-1].mkdir(parents=True)
+            (sides[-1] / "main.tf").write_text(_tf(kind, {name: value}), encoding="utf-8")
+        status, told = csx("check", "--old", sides[0], "--new", sides[1])
         assert status == 0 and name in PASS_CHANGES[kind], told

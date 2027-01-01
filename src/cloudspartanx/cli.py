@@ -2035,6 +2035,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from cloudspartanx.slog import log_step
 
+    # A name from a cloud may hold a character that a Windows pipe cannot write.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     parser = build_parser()
     args = parser.parse_args(argv)
     run_id = uuid.uuid4().hex[:12]
