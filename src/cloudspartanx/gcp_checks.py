@@ -221,8 +221,15 @@ def _problem(record: Record, rule: str, cause: str, severity: str, *reads: str) 
         "cause": cause,
         "severity": severity,
         "required_reads": list(reads),
-        "internet_reachable": None,
-        "reaches_db": True if rule.startswith("DATABASE") else None,
+        # The same rules as for AWS: storage is no way to a database.
+        "internet_reachable": (
+            True if rule in ("DATABASE_OPEN_TO_INTERNET", "BUCKET_OPEN_TO_EVERYBODY") else None
+        ),
+        "reaches_db": (
+            True
+            if rule.startswith("DATABASE_OPEN")
+            else False if rule.startswith("BUCKET") else None
+        ),
         "sensitive_data": None,
     }
 

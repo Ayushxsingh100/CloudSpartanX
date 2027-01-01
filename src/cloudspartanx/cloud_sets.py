@@ -14,6 +14,7 @@ from typing import Any
 from cloudspartanx import azure_client, clock, gcp_client
 from cloudspartanx.connections import Connection
 from cloudspartanx.identity import load_or_create_hash_key
+from cloudspartanx.problems import title
 from cloudspartanx.snapshot import SNAPSHOT_SCHEMA, write_snapshot
 
 CLOUD_NAMES = {"azure": "Azure", "gcp": "Google Cloud"}
@@ -112,7 +113,8 @@ def scan_set_of(conn: Connection, out_dir: Path, *, fake: bool) -> dict[str, Any
             "finding_type": found["rule"],
             "cause": found["cause"],
             "severity": found["severity"],
-            "description": f"{names.get(found['resource_key'], '')} ({found['cause']})",
+            "description": f"{title(found['rule'])}: "
+            f"{names.get(found['resource_key'], '')} ({found['cause']})",
         }
         for found in snapshot["findings"]
     ]

@@ -22,6 +22,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from cloudspartanx.problems import cloud_of_key, title
 from cloudspartanx_api import observe
 from cloudspartanx_api.ai_routes import add_ai_routes
 from cloudspartanx_api.auth import (
@@ -2271,6 +2272,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         state: str | None = Query(default=None),
         severity: str | None = Query(default=None),
         min_score: int | None = Query(default=None, ge=0, le=100),
+        cloud: Literal["aws", "azure", "gcp"] | None = Query(default=None),
         limit: int = Query(default=DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
         cursor: str | None = Query(default=None),
         principal: Principal = Depends(get_principal),
@@ -2290,6 +2292,9 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         if min_score is not None:
             where.append("risk_score >= %s")
             params.append(min_score)
+        if cloud:  # a key begins with its cloud
+            where.append("starts_with(resource_key, %s)")
+            params.append(f"{cloud}:")
         after = _decode_finding_cursor(cursor)
         if after:
             where.append("(risk_score, last_seen_at, id) < (%s, %s, %s)")
@@ -2324,7 +2329,9 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                     "source": "uploaded",
                     "fingerprint": r["fingerprint"],
                     "resource_key": r["resource_key"],
+                    "cloud": cloud_of_key(r["resource_key"]),
                     "rule": r["rule"],
+                    "title": title(r["rule"]),
                     "cause": r["cause"],
                     "severity": r["severity"],
                     "state": r["state"],
@@ -2388,7 +2395,9 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             "source": "uploaded",
             "fingerprint": r["fingerprint"],
             "resource_key": r["resource_key"],
+            "cloud": cloud_of_key(r["resource_key"]),
             "rule": r["rule"],
+            "title": title(r["rule"]),
             "cause": r["cause"],
             "severity": r["severity"],
             "state": r["state"],

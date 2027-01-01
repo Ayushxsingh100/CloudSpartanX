@@ -285,14 +285,16 @@ _OWN_KEY: Final = frozenset(
 
 
 def _problem(record: Record, rule: str, cause: str, severity: str, *reads: str) -> Record:
+    database = rule.startswith("DATABASE_OPEN")
     return {
         "resource_key": record["key"],
         "rule": rule,
         "cause": cause,
         "severity": severity,
         "required_reads": list(reads),
-        "internet_reachable": None,
-        "reaches_db": True if rule.startswith("DATABASE") else None,
+        # The same rules as for AWS: storage is no way to a database.
+        "internet_reachable": True if rule == "DATABASE_OPEN_TO_INTERNET" else None,
+        "reaches_db": True if database else False if rule.startswith("STORAGE") else None,
         "sensitive_data": None,
     }
 

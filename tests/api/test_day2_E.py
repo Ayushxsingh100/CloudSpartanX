@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from test_day2_C import SUB, _Azure
+from test_day2_C import SUB, _aws_snapshot, _Azure
 from test_day2_C import _estate as _azure_estate
 from test_day2_D import PROJECT
 from test_day2_D import _estate as _google_estate
@@ -130,3 +130,51 @@ def test_E_01_one_file_holds_three_clouds_and_a_broken_one_does_not_stop_the_oth
         path.write_text(text, encoding="utf-8")
         status, told = csx("scan", "--fake", "--connections", path, "--out", tmp_path / "bad")
         assert status == 3 and "Error:" in told, (name, told)
+
+
+def _findings(api, token, pid, query=""):
+    return _ok(api(token, "GET", f"/v1/projects/{pid}/findings?limit=100{query}"))["items"]
+
+
+def test_E_02_one_list_with_the_cloud_the_same_words_and_the_same_score(
+    api, csx, server, monkeypatch, tmp_path
+):
+    path, _azure, _google = _three(tmp_path, server, monkeypatch)
+    out = tmp_path / "set"
+    status, told = csx("scan", "--fake", "--connections", path, "--out", out)
+    assert "SSH open to the internet" in told, told
+    _, parts = _entries(out)
+    _, token = api.user("Lou List")
+    pid = api.project(token, "list")
+    aws = _aws_snapshot()
+    aws["findings"][0]["internet_reachable"] = True
+    _ok(api(token, "POST", f"/v1/projects/{pid}/snapshots", aws))
+    for name in ("shop-azure", "shop-google"):
+        body = json.loads((out / parts[name]["snapshot_file"]).read_text(encoding="utf-8"))
+        _ok(api(token, "POST", f"/v1/projects/{pid}/snapshots", body))
+    items = _findings(api, token, pid)
+    assert {f["cloud"] for f in items} == {"aws", "azure", "gcp"}, items
+    assert all(f["resource_key"].startswith(f["cloud"] + ":") and f["title"] for f in items)
+    score = {(f["cloud"], f["rule"], f["severity"]): (f["title"], f["risk_score"]) for f in items}
+    # By hand from risk-table-1: High 50, reachable from the internet +20, reaches a database +15.
+    # The AWS number is the one the product gave before.
+    ssh = ("SSH open to the internet", 70)
+    for cloud in ("aws", "azure", "gcp"):
+        assert score[(cloud, "SSH_OPEN_TO_INTERNET", "High")] == ssh, (cloud, score)
+    database = ("Database open to the internet", 85)
+    assert score[("azure", "DATABASE_OPEN_TO_INTERNET", "High")] == database, score
+    assert score[("gcp", "DATABASE_OPEN_TO_INTERNET", "High")] == database, score
+    storage = "Storage is not closed to the public"
+    assert score[("azure", "STORAGE_PUBLIC_ACCESS_ALLOWED", "High")] == (storage, 50), score
+    # Google says that everybody can read it, so it is proven to be reachable.
+    assert score[("gcp", "BUCKET_OPEN_TO_EVERYBODY", "High")] == (storage, 70), score
+    only = _findings(api, token, pid, "&cloud=gcp")
+    assert only and {f["cloud"] for f in only} == {"gcp"} and len(only) < len(items)
+    assert api(token, "GET", f"/v1/projects/{pid}/findings?cloud=moon")[0] == 422
+    one = _ok(api(token, "GET", f"/v1/projects/{pid}/findings/{only[0]['id']}"))
+    assert (one["cloud"], one["title"]) == (only[0]["cloud"], only[0]["title"]), one
+    # The pages of the list still follow one another when one cloud is asked for.
+    first = _ok(api(token, "GET", f"/v1/projects/{pid}/findings?limit=2&cloud=azure"))
+    query = f"limit=100&cloud=azure&cursor={first['next_cursor']}"
+    rest = _ok(api(token, "GET", f"/v1/projects/{pid}/findings?{query}"))["items"]
+    assert len(first["items"]) + len(rest) == len(_findings(api, token, pid, "&cloud=azure"))
