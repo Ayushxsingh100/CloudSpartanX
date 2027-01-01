@@ -245,3 +245,56 @@ def test_C_02_the_client_only_sends_get_to_azure_and_only_listed_paths(csx, azur
     for address in ("https://evil.test", "http://10.0.0.5:80", "http://127.0.0.1.evil.test"):
         with pytest.raises(azure_client.AzureRefusedError):
             azure_client.AzureClient(SUB, token=lambda: "t", simulate=address)
+
+
+def _provider_path(read):
+    return f"/subscriptions/{SUB}" + azure_client.READS[read].path
+
+
+def test_C_03_the_role_has_exactly_the_read_rights_and_check_says_what_is_refused(
+    csx, azure, monkeypatch
+):
+    status, told = csx("azure", "connect", "template")
+    assert status == 0, told
+    role = json.loads(told[told.index("{") : told.rindex("}") + 1])
+    # Written by hand from the point: one right for each read of the list, all of them reads.
+    assert sorted(role["Actions"]) == [
+        "Microsoft.Authorization/roleAssignments/read",
+        "Microsoft.Compute/disks/read",
+        "Microsoft.Compute/virtualMachines/read",
+        "Microsoft.DBforPostgreSQL/flexibleServers/firewallRules/read",
+        "Microsoft.DBforPostgreSQL/flexibleServers/read",
+        "Microsoft.Network/networkInterfaces/read",
+        "Microsoft.Network/networkSecurityGroups/read",
+        "Microsoft.Network/publicIPAddresses/read",
+        "Microsoft.Network/virtualNetworks/read",
+        "Microsoft.Sql/servers/firewallRules/read",
+        "Microsoft.Sql/servers/read",
+        "Microsoft.Storage/storageAccounts/read",
+    ]
+    assert role["NotActions"] == role["DataActions"] == [] and "*" not in json.dumps(
+        role["Actions"]
+    )
+    for step in ("az role definition create", "az role assignment create", "<subscription-id>"):
+        assert step in told, step
+
+    fake = azure()
+    monkeypatch.setenv("CSX_AZURE_SIMULATE", fake.url)
+    denied = {"error": {"code": "AuthorizationFailed", "message": f"client x of {SUB}"}}
+    server = f"/subscriptions/{SUB}/resourceGroups/db/providers/Microsoft.Sql/servers/one"
+    fake.answers[_provider_path("sql:servers")] = (200, {}, {"value": [{"id": server}]})
+    fake.answers[server + "/firewallRules"] = (200, {}, {"value": []})
+    fake.answers[_provider_path("compute:disks")] = (403, {}, denied)
+    status, told = csx("azure", "connect", "check", "--subscription", SUB)
+    assert status == 2, told
+    said = dict(line.split()[:2] for line in told.splitlines() if re.match(r"  \w+:\w+ ", line))
+    assert said["compute:disks"] == "refused", said
+    assert said["sql:servers"] == said["sql:firewall_rules"] == "ok", said
+    # No server of PostgreSQL was there, so its rules could not be tried: that is not "ok".
+    assert said["postgresql:firewall_rules"] == "not" and "not tried" in told, said
+    assert sorted(set(said.values())) == ["not", "ok", "refused"] and len(said) == 12, said
+    assert "Simulated Azure" in told and SUB not in told and "5555" in told, told
+    assert all(method == "GET" and who == "Bearer simulated" for method, _, who in fake.seen)
+    fake.answers.clear()
+    status, told = csx("azure", "connect", "check", "--subscription", "not-an-id")
+    assert status != 0 and "Next:" in told and "Traceback" not in told, told

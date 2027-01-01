@@ -25,6 +25,9 @@ api = [
     "cryptography==51.0.1",
 ]
 
+azure = [
+    "azure-identity==1.27.1",
+]
 mcp = [
     "mcp==2.4.1",
 ]

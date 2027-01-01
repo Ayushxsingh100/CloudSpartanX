@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import re
 import urllib.error
 import urllib.request
@@ -125,6 +126,36 @@ def _local(address: str) -> str:
     if parts.scheme != "http" or parts.hostname not in ("127.0.0.1", "localhost", "::1"):
         raise AzureRefusedError("only a server on this computer can stand in for Azure")
     return parts.netloc
+
+
+def simulated_server() -> str | None:
+    """The local server that stands for Azure, when one is named."""
+    return os.environ.get("CSX_AZURE_SIMULATE", "").strip() or None
+
+
+def client_for(subscription: str) -> AzureClient:
+    """The client of one subscription: signed in at Azure, or at the server that stands for it."""
+    simulate = simulated_server()
+    if simulate:  # never the real sign-in for a server that is not Azure
+        return AzureClient(subscription, token=lambda: "simulated", simulate=simulate)
+    subscription_id(subscription)
+    try:
+        from azure.identity import DefaultAzureCredential
+    except ImportError:
+        raise AzureError(
+            "azure-identity is not installed. Next: pip install -e '.[azure]'"
+        ) from None
+    credential = DefaultAzureCredential()
+
+    def token() -> str:
+        try:
+            return str(credential.get_token(TOKEN_SCOPE).token)
+        except Exception as exc:  # the text of a sign-in error can name people and tenants
+            raise AzureError(
+                f"the sign-in did not work ({type(exc).__name__}). Next: run `az login`."
+            ) from None
+
+    return AzureClient(subscription, token=token)
 
 
 class AzureClient:
