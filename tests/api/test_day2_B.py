@@ -252,6 +252,9 @@ def test_B_02_the_migration_step_brings_the_database_up_and_lets_programs_sign_i
     place = owner.split("@", 1)[1]
     with psycopg.connect(f"postgresql://csx_worker:{words['WORKER']}@{place}") as conn:
         assert conn.execute("SELECT current_user").fetchone()[0] == "csx_worker"
+    # The step changed the passwords. Put back the ones the test's own API signs in with.
+    for role in ("csx_api", "csx_worker"):
+        api.role_url(role)
     _, token = api.user("Mia Migration")
     assert api(token, "GET", "/v1/me")[0] == 200
 
