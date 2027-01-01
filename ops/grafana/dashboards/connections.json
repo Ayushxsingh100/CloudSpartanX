@@ -1,0 +1,77 @@
+{
+  "uid": "csx-connections",
+  "title": "CloudSpartanX: Connections",
+  "schemaVersion": 39,
+  "tags": [
+    "cloudspartanx"
+  ],
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Messages by state",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "csx-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "csx_messages"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Oldest failing message, seconds",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "csx-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "csx_message_oldest_failing_age_seconds"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Messages handled by the sender",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "csx-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (result) (increase(csx_messages_processed_total[1h]))"
+        }
+      ]
+    }
+  ]
+}

@@ -39,6 +39,8 @@ def ask_model[T](
     schema: dict[str, Any],
     check: Callable[[str], tuple[T | None, str]],
     version: str,
+    max_tokens: int = 300,
+    max_tries: int = MAX_TRIES,
 ) -> T | None:
     """Return the first answer that passes ``check``, or None."""
     config = LLMConfig(
@@ -48,13 +50,13 @@ def ask_model[T](
         temperature=0.0,
         top_p=1.0,
         seed=0,
-        max_output_tokens=300,
+        max_output_tokens=max_tokens,
         timeout_seconds=60.0,
         retry_policy_id="cloudspartanx-choice",
         prompt_version=version,
         response_schema_version=version,
     )
-    for attempt in range(MAX_TRIES):
+    for attempt in range(max_tries):
         request = LLMRequest(
             request_id=str(uuid.uuid4()),
             attempt_id=str(uuid.uuid4()),

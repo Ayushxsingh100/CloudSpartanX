@@ -17,6 +17,69 @@
 - **Containers:** no root user, a read-only file system, no extra rights, a memory limit. The worker has no internet. GitHub tries this in every pull request.
 - **Backup:** a restore keeps row level security, the rights of each role and the audit chain. `admin check-audit` finds a changed event, also after a restore.
 
+## What a Pass means
+
+A change of a setting that no rule judges is `Not checked`, never `Pass`. The list of changes that
+may pass is in `src/cloudspartanx/pass_table.py`, and a test changes each known argument once.
+
+## AI tasks
+
+- The program writes every answer. A model may only add text next to it, which is checked and
+  thrown away on any doubt. The check is a list of patterns: it cannot prove that a sentence is true.
+- The API never calls a model. `ai_worker` does, only at a loopback address, with the database role
+  `csx_ai`, which reads and finishes AI requests and nothing else.
+- A talk belongs to one person. Deleting it removes its texts; the counts of use stay.
+
+## People and rights
+
+- The rights are checked in Python and again by row level security. A test compares both lists.
+- A project of somebody else answers 404. A person removed or switched off has no access at the
+  next request, also with a token that is still valid.
+- Invitation codes and tokens are kept only as hashes.
+- Who manages an organisation manages its teams, and so decides who has the rights of a team.
+- The program cannot know where a change is applied. The environment of a fix comes from the
+  account of a finding, or from the word of a person who may approve.
+- An automatic approval trusts the server's own reading of the change, not the name the request
+  gives it.
+
+## Connections
+
+- Secrets of connections are only in the environment of the sender. They are not stored, logged or
+  returned. A test searches the whole database and all output for them.
+- The sender sends only with https to public addresses, connects to the address it checked and
+  follows no redirect. `CSX_SENDER_ALLOW_LOCAL=1` also allows `http` to this computer, for tests.
+  Never set it on a server.
+- The API cannot check a signature of GitHub, because it has no secret. It keeps what came, at
+  most 100 waiting per connection, and the sender checks the raw bytes before reading them.
+- What comes from outside can only mark a known fix as merged, wish for a scan, or add findings
+  that are shown apart and count for nothing.
+
+## The website
+
+- The website only shows API answers as text. It checks their form and never runs them as HTML.
+- Every new table has row level security. News, notes and search follow the same membership rules as
+  the other routes, and a token of one project sees only that project.
+- For the page of a fix the worker keeps the changed attributes. A value is kept only for an
+  attribute that a rule judges, names with words like `password` or `secret` never, and the whole
+  check result is redacted before it is saved.
+- The worker may now also read snapshots, findings and fixes, to make planned reports.
+- Notes are redacted before they are saved. A removed note is hidden; its versions stay in the
+  database.
+
+## Watching the product
+
+- Numbers carry no name, ID or organisation. They are served on their own address, not by the API.
+  The database gives the programs totals only.
+- Log lines hold IDs and short references, no names, secrets, account numbers or content of
+  requests. Traces hold route templates and results, no content and no SQL values.
+- Audit events are never changed. They are removed only together with their whole organisation,
+  when its owner deletes it.
+- Retention never removes the audit or findings.
+- Known weak points: an owner of a project can end all tokens of a person who has done something in
+  that project, also tokens that the person uses elsewhere. Every program computes the audit chains
+  again when asked for numbers; with a very large audit this gets slow. An address of
+  `CSX_METRICS_ADDRESS` that others can reach shows the totals to them.
+
 ## Packages
 
 Checked on 30 December 2026: `pip-audit` for `requirements-api.lock` and `npm audit` for `web/` found no known problem. All versions of the API image are fixed with hashes. See [PACKAGES.md](PACKAGES.md).
@@ -24,7 +87,10 @@ Checked on 30 December 2026: `pip-audit` for `requirements-api.lock` and `npm au
 ## Known weak points
 
 - A person with full rights on the database server can remove the newest audit events without a trace. The chain shows changed events and gaps, not a cut end.
-- The API reads a request of up to 8 MB before it checks the token. It is meant for your computer. On the internet, put a server with TLS and its own limits in front of it.
+- The API is meant for your computer. On the internet, put a server with TLS and its own limits in front of it. A request above 64 KB is read only after the token was checked. A smaller one, up to 64 KB, is read first. A webhook of GitHub (up to 1 MB) is read before its signature is checked.
+- At most 64 requests are handled at once (`CSX_MAX_REQUESTS`), more get 503. One person with many tokens can use all of them.
+- A message can arrive twice when the sender or the database stops between sending and saving. It has the same ID both times.
+- The write-ahead log copies and a base backup hold the whole database, not encrypted.
 - A backup file is not encrypted.
 - The check judges what its rules know. "Pass" is no proof that a change is good for your company.
 

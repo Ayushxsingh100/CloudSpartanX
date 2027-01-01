@@ -1,0 +1,119 @@
+{
+  "uid": "csx-product-health",
+  "title": "CloudSpartanX: Product health",
+  "schemaVersion": 39,
+  "tags": [
+    "cloudspartanx"
+  ],
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Requests a second",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "csx-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(csx_http_requests_total[5m]))"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Failed requests a second",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "csx-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(csx_http_errors_total[5m]))"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Slowest 5 of 100, seconds",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "csx-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(csx_http_request_duration_seconds_bucket[5m])))"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Database reachable",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "csx-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "min(csx_database_up)"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Open incidents",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "csx-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 16
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (kind) (csx_incidents_open)"
+        }
+      ]
+    }
+  ]
+}

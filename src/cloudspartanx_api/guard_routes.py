@@ -193,7 +193,7 @@ def add_guard_routes(
     ) -> dict[str, Any]:
         pid = _parse_uuid(project_id)
         with connect(require_db()) as conn, user_tx(conn, principal.user_id) as cur:
-            _require_project_access(cur, principal, pid, action="write_ops")
+            _require_project_access(cur, principal, pid, action="rules_write")
             tx_lock(cur, "snapshots", pid)
             cur.execute("SELECT count(*) AS n FROM guard_rules WHERE project_id = %s", (pid,))
             count = cur.fetchone()
@@ -292,9 +292,11 @@ def add_guard_routes(
         """A change makes a new version. It is proven again, and it is not on."""
         pid, rid = _parse_uuid(project_id), _parse_uuid(rule_id)
         with connect(require_db()) as conn, user_tx(conn, principal.user_id) as cur:
-            _require_project_access(cur, principal, pid, action="write_ops")
+            _require_project_access(cur, principal, pid, action="rules_write")
             tx_lock(cur, "snapshots", pid)
-            _one(cur, pid, rid)
+            current = _one(cur, pid, rid)
+            if current["state"] == "on":  # this also switches the rule off
+                _require_project_access(cur, principal, pid, action="rules_switch")
             words, rule = _prepare(cur, pid, body)
             _close_findings(cur, pid, rid, principal.user_id)
             cur.execute(
@@ -335,9 +337,11 @@ def add_guard_routes(
     ) -> Response:
         pid, rid = _parse_uuid(project_id), _parse_uuid(rule_id)
         with connect(require_db()) as conn, user_tx(conn, principal.user_id) as cur:
-            _require_project_access(cur, principal, pid, action="write_ops")
+            _require_project_access(cur, principal, pid, action="rules_write")
             tx_lock(cur, "snapshots", pid)
-            _one(cur, pid, rid)
+            current = _one(cur, pid, rid)
+            if current["state"] == "on":  # this also switches the rule off
+                _require_project_access(cur, principal, pid, action="rules_switch")
             _close_findings(cur, pid, rid, principal.user_id)
             cur.execute("DELETE FROM guard_rules WHERE project_id = %s AND id = %s", (pid, rid))
             append_audit_event(
@@ -354,7 +358,7 @@ def add_guard_routes(
     ) -> dict[str, Any]:
         pid, rid = _parse_uuid(project_id), _parse_uuid(rule_id)
         with connect(require_db()) as conn, user_tx(conn, principal.user_id) as cur:
-            _require_project_access(cur, principal, pid, action="write_ops")
+            _require_project_access(cur, principal, pid, action="rules_switch")
             tx_lock(cur, "snapshots", pid)
             row = _one(cur, pid, rid)
             if policy_hash is not None:

@@ -1,0 +1,107 @@
+groups:
+  - name: cloudspartanx
+    rules:
+      - alert: CsxDatabaseDown
+        expr: 'min(csx_database_up) == 0'
+        for: 1m
+        labels:
+          severity: Critical
+        annotations:
+          summary: A program cannot reach the database
+          guide: docs/guides/alert-database-down.md
+      - alert: CsxApiErrors
+        expr: 'sum(rate(csx_http_errors_total[5m])) > 0.05'
+        for: 5m
+        labels:
+          severity: Critical
+        annotations:
+          summary: The API answers with errors
+          guide: docs/guides/alert-api-errors.md
+      - alert: CsxAuditNotSaved
+        expr: 'sum(increase(csx_audit_write_failures_total[10m])) > 0'
+        for: 0m
+        labels:
+          severity: Critical
+        annotations:
+          summary: An audit event could not be saved
+          guide: docs/guides/alert-audit-not-saved.md
+      - alert: CsxAuditChainBroken
+        expr: 'max(csx_audit_chain_broken) > 0'
+        for: 0m
+        labels:
+          severity: Critical
+        annotations:
+          summary: The audit chain is broken
+          guide: docs/guides/alert-audit-chain-broken.md
+      - alert: CsxJobStuck
+        expr: 'max(csx_jobs_oldest_age_seconds) > 900'
+        for: 1m
+        labels:
+          severity: Critical
+        annotations:
+          summary: A check job waits for more than 15 minutes
+          guide: docs/guides/alert-job-stuck.md
+      - alert: CsxMessageFailing
+        expr: 'max(csx_message_oldest_failing_age_seconds) > 7200'
+        for: 1m
+        labels:
+          severity: Critical
+        annotations:
+          summary: A message fails for more than 2 hours
+          guide: docs/guides/alert-message-failing.md
+      - alert: CsxSignInFailures
+        expr: 'sum(increase(csx_sign_in_failures_total[10m])) > 20'
+        for: 0m
+        labels:
+          severity: High
+        annotations:
+          summary: Many sign-ins were refused
+          guide: docs/guides/alert-sign-in-failures.md
+      - alert: CsxQueueBacklog
+        expr: 'max(csx_jobs{status="queued"}) > 50'
+        for: 10m
+        labels:
+          severity: High
+        annotations:
+          summary: Many jobs wait
+          guide: docs/guides/alert-queue-backlog.md
+      - alert: CsxFailedWork
+        expr: 'max(csx_messages{status="failed"}) > 0'
+        for: 10m
+        labels:
+          severity: High
+        annotations:
+          summary: Messages or jobs ended as failed
+          guide: docs/guides/alert-failed-work.md
+      - alert: CsxAiModelFailing
+        expr: 'max(csx_ai_model_failures) > 5'
+        for: 5m
+        labels:
+          severity: Medium
+        annotations:
+          summary: The AI model fails
+          guide: docs/guides/alert-ai-model-failing.md
+      - alert: CsxProgramDown
+        expr: 'up{job="cloudspartanx"} == 0'
+        for: 5m
+        labels:
+          severity: High
+        annotations:
+          summary: Prometheus cannot read a program
+          guide: docs/guides/alert-program-down.md
+      - alert: CsxTracesNotSent
+        expr: 'sum(increase(csx_trace_export_failures_total[10m])) > 10'
+        for: 5m
+        labels:
+          severity: Medium
+        annotations:
+          summary: Traces are not sent
+          guide: docs/guides/alert-traces-not-sent.md
+      - alert: CsxMisuse
+        expr: 'sum by (kind) (csx_incidents_open) > 0'
+        for: 0m
+        labels:
+          severity: High
+        annotations:
+          summary: An incident is open
+          guide: docs/guides/alert-misuse.md

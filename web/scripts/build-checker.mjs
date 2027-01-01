@@ -22,9 +22,15 @@ function addFolder(root, folder) {
 
 addFolder(join(repo, "engine"), "core");
 addFolder(join(repo, "engine"), "evidence");
-for (const name of ["__init__", "checker", "expand", "rules", "source_copy"]) {
+const modules = [
+  "__init__", "capacity", "change_rules", "checker", "clock", "cost", "direction_rules",
+  "engine_view", "expand", "pass_table", "rules", "safe_directions", "source_copy",
+];
+for (const name of modules) {
   files[`cloudspartanx/${name}.py`] = read(join(repo, "src", "cloudspartanx", `${name}.py`));
 }
+const prices = "cloudspartanx/data/prices_us_east_1.json";
+files[prices] = read(join(repo, "src", prices));
 files["driver.py"] = read(join(web, "checker", "driver.py"));
 
 const demo = read(join(repo, "demo", "terraform", "main.tf"));

@@ -37,6 +37,28 @@ cloudspartanx guard check --snapshot snap.json --policy policy.yaml
 A value that is not known stays `Not checked`. No rule judges outbound (`egress`) traffic, so an
 unknown number of outbound rules does not change the result.
 
+### Which changes may be a Pass
+
+On a resource of the 9 types of the engine that was there before, only these changes may be a Pass:
+
+| Resource | Changes that may be a Pass |
+|---|---|
+| Server (`aws_instance`) | `count`, `instance_type`, `root_block_device`, security groups |
+| Database (`aws_db_instance`) | `publicly_accessible`, `backup_retention_period`, `deletion_protection`, security groups |
+| Security group and rule | the rules themselves (`ingress`, `egress`, ports, sources) |
+| All 9 types | `tags` |
+
+Everything else is `Not checked` or `Block`, for example `engine`, `port` and `identifier` of a
+database, and `private_ip`, `subnet_id` and `associate_public_ip_address` of a server. The answer
+says when AWS would replace the resource.
+
+A change of security groups is a Pass only when every group before and after is written in the
+code, all their rules are known, and the new groups let in nobody who was not let in before. Else
+the answer names the new ports and sources.
+
+Known limits: outbound (`egress`) rules are not judged. A change that only removes or renames a
+block is judged by the four rules and the arguments that no rule reads.
+
 ## The whole AWS account
 
 Try it first with the simulated AWS (`--fake`). No AWS account and no AWS login are used.
@@ -341,6 +363,184 @@ cloudspartanx ask "how many high findings are there" --snapshot snap.json
 cloudspartanx ask "what depends on sg-0123456789" --snapshot snap.json
 cloudspartanx ask "which guard rules are broken" --snapshot snap.json --guard-rules guard-rules.json
 ```
+
+## AI tasks, chat and search
+
+```
+cloudspartanx ai tasks
+cloudspartanx ai search "what does an m5.large cost in Mumbai"
+cloudspartanx ai search --measure evals/search.json
+cloudspartanx eval compare evals/results/A.json evals/results/B.json
+```
+
+`ai tasks` lists the eight tasks. No other task can run. `ai search` finds the notes, the price
+tables and the notes about lines of an AWS bill, each with its date. `eval compare` shows two
+result files of the same cases side by side, and refuses two files with different cases. The
+last two commands use files of the repository, so run them in its folder.
+
+With the API, a task is `POST /v1/projects/{id}/ai/tasks/{task}` and a question is
+`POST /v1/projects/{id}/chat` with `{"question": "what depends on vpc-1"}`. The program writes the
+answer from the stored facts, with the ID of its sources. It works with AI off.
+
+The chat only reads. "warn me when a server runs at night" gives a draft of a rule that is off.
+"add 2 servers to web" gives the `change` command that you run yourself. A wish to delete, open or
+switch off something is refused. A talk is visible only to you, you can delete it, and it ends
+after 30 days.
+
+### A model that adds words
+
+No model is asked until you set one. The model runs next to the worker on your own computer
+(Ollama), and the AI worker is a separate process with its own database role:
+
+```
+CSX_AI_MODEL=<model name>          # also set it for the API
+CSX_DATABASE_URL=postgresql://csx_ai:<password>@127.0.0.1:5432/cloudspartanx
+python -m cloudspartanx_api.ai_worker
+```
+
+Its text is read at `GET /v1/projects/{id}/ai/runs/{run_id}` and is marked "Written by AI, may
+contain mistakes". A check throws it away when it claims something is safe or approved, gives
+advice to delete or open something, holds a link or a secret, or names something that is not in
+the facts. `CSX_AI_CHECK_MODEL` names a second model that can only refuse.
+`CSX_AI_SETTINGS` names a JSON file with limits and prices:
+`{"limits": {"requests_per_day": 100}, "prices": {"<model>": {"input_usd_per_1k": "0.001",
+"output_usd_per_1k": "0.002"}}}`. A model without a price has an unknown cost. Owners switch AI off
+with `PUT /v1/projects/{id}/ai/switch` `{"task": "*", "on": false}`.
+
+A real model was NOT RUN for this: the tests use a local server that acts like Ollama.
+
+## People, roles and approvals
+
+This part is for the API and the website. The commands on your own computer need no sign-in.
+
+| Role | Read | Audit log | Upload, check, register a fix | Suppress, write guard rules | Switch rules, approve | Members and settings |
+| --- | --- | --- | --- | --- | --- | --- |
+| Administrator (`owner`) | yes | yes | yes | yes | yes | yes |
+| `approver` | yes | yes | yes | yes | yes | no |
+| `engineer` | yes | no | yes | no | no | no |
+| `analyst` | yes | no | no | yes | no | no |
+| `auditor` | yes | yes | no | no | no | no |
+| `viewer` | yes | no | no | no | no | no |
+| `automation` (programs only) | yes | no | yes | no | no | no |
+
+- A project belongs to an organisation. A team of the organisation can get a role in projects. A
+  person has the rights of their own role and of all their teams together.
+- A new person joins with an invitation code. It is shown once, works once and ends after 7 days.
+  The program sends no message: you give the code to the person yourself.
+- A project always keeps one Administrator.
+- Every fix belongs to an environment: development, test, staging or production. What nobody
+  said counts as production.
+- For each environment an Administrator sets how many approvals a fix needs (1 to 3, by
+  different people), who may approve, times when nothing may be approved, and whether a scan of
+  the last 24 hours is needed. A new rule also counts for fixes that wait.
+- An approver can ask for changes or pass the decision to another person. Nobody approves their
+  own change, unless the project has one member only.
+- Automatic approval is off. It can be switched on for changes of tags or descriptions only,
+  with a limit per day, never for production, databases, or anything that opens or deletes.
+- The emergency path is off. It can replace missing approvals, never a Block or a Not checked. It
+  needs a reason, is marked everywhere, and another person must look within 24 hours.
+
+The requests are in `docs/API.md`.
+
+## Findings of other tools, and tables
+
+`findings import` takes a SARIF 2.1.0 file or a file in the AWS Security Hub format. These findings
+keep the name of the other tool, are not mixed with our checks and never make a Pass.
+
+```powershell
+cloudspartanx findings import report.sarif --data .\data
+cloudspartanx findings --data .\data
+
+# The file holds everything that tool found: what is no longer in it is solved
+cloudspartanx findings import report.sarif --data .\data --complete
+```
+
+`export-data` writes findings, resources and costs of a scan as CSV and Parquet. An unknown cost is
+empty, never 0. Parquet needs `pip install -e ".[export]"`.
+
+```powershell
+cloudspartanx export-data --snapshot snap.json --out .\tables
+cloudspartanx export-data --snapshot snap.json --out .\tables --format csv
+```
+
+## Connections to other tools
+
+With the API, an Administrator connects a project to Slack, Jira, GitHub Issues, a webhook, a SIEM
+or the events of GitHub. The requests are in `docs/API.md`. The program stores no secret: it names
+an environment variable, and the person who runs the server sets it for the sender.
+
+`watch --project <ID>` asks the API while it waits. After a push to the main branch of the
+connected repository it scans at once. It needs `CSX_API_URL` and `CSX_API_TOKEN`.
+
+## The website
+
+The website shows everything of one project: overview, accounts, resources, map, findings, guard
+rules, guardian, fixes, architect, money, chat, history, reports, jobs, connections and settings.
+It only shows what the API gives to you, and it changes nothing in AWS.
+
+Look at it with example data, without an API (Node.js 22 or newer):
+
+```powershell
+cd web
+npm ci
+npm run dev
+# open http://localhost:3000/dashboard
+```
+
+With your own data, start the API and follow "Website with your own data" in `docs/API.md`.
+
+- Press `/` to search resources, findings, rules, fixes and pages.
+- "Messages" shows news of your projects. Read and unread is kept for each person.
+- "Dashboard", "Choose tiles": choose, order and remove tiles, saved for you in this project.
+- "Reports": read, print or save a month as CSV. A plan (weekly or monthly, with a time zone) is
+  made by the worker once for each period, also after a break.
+- Notes on a finding, resource or fix are seen by the whole project. Only the writer changes them,
+  and earlier versions stay.
+- "Fixes", one fix: the exact change, the check, what else is touched, all decisions and the proof.
+  A value is shown only for an attribute that a rule judges.
+- A guard rule written in words shows, before you save it, what it would find in your newest scan.
+  If the scan did not read all that the rule needs, it says "not checked".
+
+## Watching the product itself
+
+For people who run the API. The requests and the settings are in `docs/API.md`.
+
+- The website page "Status" shows if the parts work, how old the data is and which alerts are open.
+- The program opens an incident when it notices misuse or a broken safety rule, for example many
+  wrong tokens, a broken audit chain or an approval faster than a person can read.
+- An owner moves an incident from open to contained, solved and looked back at. Closing needs a
+  result. In an incident an owner can end a person's tokens, pause a connection, switch AI off and
+  stop approvals. Each step asks again and is in the audit. Nothing touches AWS.
+- An owner sets how long each kind of data is kept, can try it first, and then remove.
+- An owner of an organisation can take out all its data as one file, and delete it.
+- What to do for each alert is in `docs/guides/`.
+
+## Load, failures and recovery
+
+For people who run the API. The commands run in the folder of the repository.
+
+- The API keeps a few connections to the database open (`CSX_DB_POOL_SIZE`, without it 10). With
+  too much at once it answers 503 or 429 with `Retry-After`, and works again when the load is gone.
+- When the database is away, `/readyz` says no. All programs go on by themselves when it is back.
+- A worker that is ended in the middle of a job does not use up a try of the job. Another worker
+  takes it after a minute.
+- To see it under load, with a local database only:
+
+```powershell
+python tools/load.py --api http://127.0.0.1:8000 --database <address of the database owner> --seconds 60
+```
+
+Recovery to a chosen minute works for a PostgreSQL whose data folder you can reach. It does not
+work for the containers of Compose; for those, `python tools/backup.py save <file>` keeps the state of
+one moment. The steps for the log are at the top of `tools/backup.py`. To try the whole way on your
+computer, without touching your data:
+
+```powershell
+python -m pip install pixeltable-pgserver==0.7.2
+python tools/drill.py
+```
+
+It ends with `"ok": true` and the seconds that the recovery took.
 
 ## Use it from an AI tool (MCP)
 

@@ -17,13 +17,16 @@ from typing import Any, Final
 import psycopg
 
 from cloudspartanx.code_bundle import bundle_hash
+from cloudspartanx_api import observe
 from cloudspartanx_api.config import (
     JOB_CLEANUP_INTERVAL_SECONDS,
     JOB_LEASE_SECONDS,
     JOB_MAX_ATTEMPTS,
+    JOB_MAX_LOST,
     JOB_TIMEOUT_SECONDS,
 )
 from cloudspartanx_api.db import append_audit_event, connect
+from cloudspartanx_api.reports import make_due_reports
 from cloudspartanx_api.schemas import redact_and_scrub
 
 HEARTBEAT_FILE: Final = Path(tempfile.gettempdir()) / "csx-worker-alive"
@@ -32,7 +35,8 @@ _STRIPPED_ENV_KEYS = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "PYTHONIOENCODING")
 _CHECK_RUNNER_CODE = """
 import json, sys
 from pathlib import Path
-from cloudspartanx.checker import check_folders
+from cloudspartanx.change_view import exact_changes
+from cloudspartanx.checker import change_kinds, check_folders
 
 old_dir = Path(sys.argv[1])
 new_dir = Path(sys.argv[2])
@@ -43,6 +47,8 @@ out = {
     "not_checked": list(report.not_checked),
     "existing_problems": list(report.existing_problems),
     "cost": report.cost,
+    "change_kinds": change_kinds(old_dir, new_dir),
+    "changes": exact_changes(old_dir, new_dir),
     "rules": [
         {
             "rule": r.invariant_id,
@@ -112,7 +118,13 @@ def cleanup_expired_inputs(database_url: str) -> int:
         deleted = int(cur.rowcount or 0)
         cur.execute("DELETE FROM idempotency_keys WHERE expires_at <= now()")
         cur.execute("DELETE FROM outbox_events WHERE created_at < now() - interval '7 days'")
+        cur.execute(
+            "DELETE FROM connection_deliveries WHERE status IN ('sent', 'skipped') "
+            "AND created_at < now() - interval '7 days'"
+        )
         cur.execute("DELETE FROM rate_limits WHERE window_start < now() - interval '1 hour'")
+        cur.execute("DELETE FROM chat_talks WHERE expires_at <= now()")
+        cur.execute("DELETE FROM ai_runs WHERE created_at < now() - interval '30 days'")
         return deleted
 
 
@@ -122,7 +134,7 @@ def claim_next_job(database_url: str) -> dict[str, Any] | None:
     lease_expires = datetime.now(UTC) + timedelta(seconds=JOB_LEASE_SECONDS)
     with connect(database_url) as conn, conn.transaction(), conn.cursor() as cur:
         cur.execute("""
-            SELECT id, project_id, attempts, max_attempts
+            SELECT id, project_id, status, attempts, lost, max_attempts, request_id, trace_parent
             FROM jobs
             WHERE (status = 'queued')
                OR (status = 'running' AND lease_expires_at < now())
@@ -134,9 +146,13 @@ def claim_next_job(database_url: str) -> dict[str, Any] | None:
         if row is None:
             return None
         job_id = str(row["id"])
-        attempts = int(row["attempts"]) + 1
+        # A job that is still "running" was taken by a worker that stopped. That is no failed
+        # try of the job, but it is counted, so a job that always stops its worker ends too.
+        stopped = row["status"] == "running"
+        lost = int(row["lost"]) + int(stopped)
+        attempts = max(1, int(row["attempts"]) + int(not stopped))
         max_attempts = int(row["max_attempts"])
-        if attempts > max_attempts:
+        if attempts > max_attempts or lost > JOB_MAX_LOST:
             cur.execute(
                 """
                 UPDATE jobs
@@ -156,12 +172,13 @@ def claim_next_job(database_url: str) -> dict[str, Any] | None:
             UPDATE jobs
             SET status = 'running',
                 attempts = %s,
+                lost = %s,
                 lease_token = %s,
                 lease_expires_at = %s,
                 updated_at = now()
             WHERE id = %s
             """,
-            (attempts, lease_token, lease_expires, job_id),
+            (attempts, lost, lease_token, lease_expires, job_id),
         )
         cur.execute(
             "SELECT old_files, new_files FROM job_inputs WHERE job_id = %s",
@@ -188,6 +205,8 @@ def claim_next_job(database_url: str) -> dict[str, Any] | None:
             "attempts": attempts,
             "max_attempts": max_attempts,
             "lease_token": lease_token,
+            "request_id": row["request_id"],
+            "trace_parent": row["trace_parent"],
             "old_files": dict(inp["old_files"]),
             "new_files": dict(inp["new_files"]),
         }
@@ -345,8 +364,39 @@ def run_once(database_url: str, *, timeout_seconds: int = JOB_TIMEOUT_SECONDS) -
     job = claim_next_job(database_url)
     if job is None:
         return False
-    process_job(database_url, job, timeout_seconds=timeout_seconds)
+    with observe.following(job.get("request_id"), job.get("trace_parent")):
+        with observe.span("worker", "check job") as attributes:
+            started = time.monotonic()
+            process_job(database_url, job, timeout_seconds=timeout_seconds)
+            result = _result_of(database_url, job["id"])
+            attributes["csx.result"] = result
+        observe.NUMBERS.count("csx_jobs_processed_total", result=result)
+        observe.log(
+            "worker",
+            "job_processed",
+            level="INFO" if result == "done" else "WARN",
+            status=result,
+            resource_type="job",
+            resource_id=job["id"],
+            tenant_ref=observe.ref(job["project_id"]),
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
     return True
+
+
+def _result_of(database_url: str, job_id: str) -> str:
+    with connect(database_url) as conn, conn.cursor() as cur:
+        cur.execute("SELECT status FROM jobs WHERE id = %s", (job_id,))
+        row = cur.fetchone()
+    return str(row["status"]) if row else "gone"
+
+
+def detect(database_url: str) -> int:
+    """Look for misuse and open the incidents."""
+    with connect(database_url) as conn, conn.transaction(), conn.cursor() as cur:
+        cur.execute("SELECT csx_detect() AS n")
+        row = cur.fetchone()
+    return int(row["n"]) if row else 0
 
 
 def main() -> int:
@@ -355,18 +405,38 @@ def main() -> int:
         print("Error: CSX_DATABASE_URL is required", file=sys.stderr)
         return 1
     last_cleanup: float | None = None
+    last_look: float | None = None
+    for result in ("done", "queued", "failed"):
+        observe.NUMBERS.count("csx_jobs_processed_total", 0, result=result)
+    observe.NUMBERS.count("csx_database_errors_total", 0)
+    observe.serve_program(
+        db_url,
+        ("csx_jobs", "csx_checks", "csx_scan", "csx_audit_chain", "csx_incidents"),
+    )
     while True:
         try:
             if last_cleanup is None or (
                 time.monotonic() - last_cleanup >= JOB_CLEANUP_INTERVAL_SECONDS
             ):
                 cleanup_expired_inputs(db_url)
+                make_due_reports(db_url)
                 last_cleanup = time.monotonic()
+            if last_look is None or time.monotonic() - last_look >= 60:
+                detect(db_url)
+                last_look = time.monotonic()
             worked = run_once(db_url)
             HEARTBEAT_FILE.touch()
         except psycopg.Error as exc:
             # The database may restart. The lease gives an open job back after a minute.
-            print(json.dumps({"event": "worker_error", "type": type(exc).__name__}), flush=True)
+            observe.NUMBERS.count("csx_database_errors_total")
+            observe.log(
+                "worker",
+                "worker_error",
+                level="ERROR",
+                type=type(exc).__name__,
+                error_code=type(exc).__name__,
+                retryable=True,
+            )
             worked = False
             time.sleep(4.0)
         if not worked:

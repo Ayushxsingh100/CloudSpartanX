@@ -17,13 +17,23 @@ import {
 // --- Shapes ---
 
 export const SEVERITIES = ["Critical", "High", "Medium", "Low"] as const;
-export const FINDING_STATES = ["open", "reopened", "suppressed", "fixed", "closed"] as const;
+export const FINDING_STATES = [
+  "open",
+  "reopened",
+  "acknowledged",
+  "in_repair",
+  "suppressed",
+  "fixed",
+  "closed",
+] as const;
 export const FIX_STATES = ["waiting", "approved", "rejected", "expired", "replaced"] as const;
-export const ROLES = ["owner", "approver", "viewer"] as const;
+/** The roles that a person can be given. `automation` is only for tokens of programs. */
+export const ROLES = ["owner", "approver", "engineer", "analyst", "auditor", "viewer"] as const;
+const ANY_ROLE = [...ROLES, "automation"] as const;
 
 export const readMe = shape({ id: text, display_name: text });
-export const readProject = shape({ id: text, name: text, role: oneOf(...ROLES), created_at: time });
-export const readMember = shape({ user_id: text, display_name: text, role: oneOf(...ROLES) });
+export const readProject = shape({ id: text, name: text, role: oneOf(...ANY_ROLE), created_at: time });
+export const readMember = shape({ user_id: text, display_name: text, role: oneOf(...ANY_ROLE) });
 export const readToken = shape({
   id: text,
   label: text,
@@ -115,6 +125,15 @@ export const readReading = shape({
   status: oneOf("rule", "question", "refused"),
   message: text,
   rule: maybe(shape({ plain: text, examples: readExamples })),
+  // What the rule finds in the newest scan, before it is saved. null: there is no scan.
+  now: ((v, at) =>
+    v === undefined || v === null
+      ? null
+      : shape({ status: text, breaches: count, not_checked: count })(v, at)) as Read<{
+    status: string;
+    breaches: number;
+    not_checked: number;
+  } | null>,
 });
 export const readNotes = shape({
   notes: list(shape({ kind: text, rules: list(text), shared: count })),
@@ -225,6 +244,8 @@ export function severityTone(severity: string): Tone {
 export function findingLabel(state: string): Label {
   if (state === "open") return { word: "Open", tone: "warn" };
   if (state === "reopened") return { word: "Open again", tone: "warn" };
+  if (state === "acknowledged") return { word: "Seen, still open", tone: "warn" };
+  if (state === "in_repair") return { word: "Being repaired", tone: "warn" };
   if (state === "fixed") return { word: "Fixed", tone: "pass" };
   if (state === "suppressed") return { word: "Accepted for now", tone: "unknown" };
   if (state === "closed") return { word: "Rule switched off", tone: "unknown" };
@@ -268,7 +289,8 @@ export function fixLabel(fix: Pick<Fix, "state" | "trusted" | "merged_at">): Lab
 }
 
 export function isOpen(finding: Pick<Finding, "state">): boolean {
-  return finding.state === "open" || finding.state === "reopened";
+  // Seen or being repaired is still a problem until a scan no longer finds it.
+  return ["open", "reopened", "acknowledged", "in_repair"].includes(finding.state);
 }
 
 export function scoreText(finding: Pick<Finding, "risk_score" | "risk_at_least">): string {
@@ -319,8 +341,23 @@ export function overall(openCount: number, more: boolean, scans: Scan[]): Label 
 
 // --- Who may do what. The server decides in any case. ---
 
+export function roleName(role: string): string {
+  return role === "owner" ? "Administrator" : plain(role);
+}
+
+/** Decide about a fix and switch guard rules. */
 export function canWrite(role: string): boolean {
   return role === "owner" || role === "approver";
+}
+
+/** Suppress findings, and write and try guard rules. */
+export function canTriage(role: string): boolean {
+  return canWrite(role) || role === "analyst";
+}
+
+/** Upload, register a fix and say that it is merged. */
+export function canUpload(role: string): boolean {
+  return canWrite(role) || role === "engineer";
 }
 
 /** Why this person cannot approve this fix, or an empty text. */
@@ -329,7 +366,7 @@ export function approveBlock(
   who: { id: string; role: string; members: number }
 ): string {
   if (fix.state !== "waiting") return "A decision is only possible while it waits.";
-  if (!canWrite(who.role)) return "Your role is viewer. An owner or approver must decide.";
+  if (!canWrite(who.role)) return `Your role is ${who.role}. An owner or approver must decide.`;
   if (fix.check_status !== "pass") return "Only a change with a Pass from the server can be approved.";
   if (fix.created_by === null) return "Its author has left. It must be registered again.";
   if (fix.created_by === who.id && who.members > 1) {

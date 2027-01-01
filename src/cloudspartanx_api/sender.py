@@ -1,5 +1,6 @@
-"""Send waiting messages to one webhook (Phase 12F). A separate process, off by default.
+"""Send waiting messages (Phase 12F and 24). A separate process, off by default.
 
+It serves the connections of the projects, and one webhook for the whole server if it is set.
 Settings, only from the environment: ``CSX_WEBHOOK_URL`` (https), ``CSX_WEBHOOK_SECRET`` (at least
 32 letters), ``CSX_WEBHOOK_NAMES=true`` to put resource names into the messages.
 """
@@ -26,7 +27,9 @@ from cloudspartanx.webhook import (
     sign_webhook_payload,
     validate_webhook_url,
 )
+from cloudspartanx_api import observe
 from cloudspartanx_api.db import connect
+from cloudspartanx_api.delivery import run_connections
 
 TIMEOUT_SECONDS: Final = 10
 POLL_SECONDS: Final = 5
@@ -94,14 +97,17 @@ def _claim(database_url: str) -> dict[str, Any] | None:
     """Take one message. The next try is planned before sending, so a crash repeats nothing fast."""
     with connect(database_url) as conn, conn.transaction(), conn.cursor() as cur:
         cur.execute("""
-            SELECT id, project_id, kind, payload, names, attempts, created_at FROM outbox_events
+            SELECT id, project_id, kind, payload, names, attempts, created_at, request_id,
+              trace_parent FROM outbox_events
             WHERE status = 'waiting' AND next_try_at <= now()
             ORDER BY next_try_at LIMIT 1 FOR UPDATE SKIP LOCKED
             """)
         row = cur.fetchone()
         if row is None:
             return None
-        number = int(row["attempts"]) + 1
+        # A sender that stopped on the last try leaves the message waiting. It is tried once more,
+        # and the count stays at the most.
+        number = min(int(row["attempts"]) + 1, MAX_ATTEMPTS)
         cur.execute(
             """
             UPDATE outbox_events SET attempts = %s, next_try_at = now() + make_interval(secs => %s)
@@ -140,41 +146,60 @@ def send_next(settings: SenderSettings, *, post: Callable[..., int] = post_messa
         "X-CSX-Event-Id": event_id,
         "X-CSX-Signature": "sha256=" + sign_webhook_payload(settings.secret, stamp, event_id, body),
     }
-    try:
-        code = post(settings.url, body, headers)
-        good, why = 200 <= code < 300, f"answer {code}"
-    except WebhookRefusedError:
-        good, why = False, "address refused"
-    except (OSError, http.client.HTTPException) as exc:
-        good, why = False, type(exc).__name__
-    result = "sent" if good else "failed" if row["attempts"] >= MAX_ATTEMPTS else "waiting"
-    if result != "waiting":
-        _finish(settings.database_url, row["id"], result)
-    # Never the URL or the secret: a URL can hold a key.
-    print(
-        json.dumps(
-            {"event": "webhook", "id": event_id, "try": row["attempts"], "result": result}
-            | ({} if good else {"reason": why})
-        ),
-        flush=True,
-    )
+    with observe.following(row.get("request_id"), row.get("trace_parent")):
+        with observe.span("sender", "send message") as attributes:
+            try:
+                code = post(settings.url, body, headers)
+                good, why = 200 <= code < 300, f"answer {code}"
+            except WebhookRefusedError:
+                good, why = False, "address refused"
+            except (OSError, http.client.HTTPException) as exc:
+                good, why = False, type(exc).__name__
+            result = "sent" if good else "failed" if row["attempts"] >= MAX_ATTEMPTS else "waiting"
+            attributes["csx.result"] = result
+        if result != "waiting":
+            _finish(settings.database_url, row["id"], result)
+        observe.NUMBERS.count("csx_messages_processed_total", result=result)
+        # Never the URL or the secret: a URL can hold a key.
+        observe.log(
+            "sender",
+            "webhook",
+            level="INFO" if good else "WARN",
+            id=event_id,
+            result=result,
+            status=result,
+            resource_type="message",
+            resource_id=event_id,
+            **{"try": row["attempts"]},
+            **({} if good else {"reason": why}),
+        )
     return result
 
 
 def main() -> int:
+    database_url = os.environ.get("CSX_DATABASE_URL", "").strip()
     try:
         settings = SenderSettings.from_env()
     except ValueError as exc:
+        # Without the old settings the connections of the projects are still served.
         print(f"Webhook sender is off: {exc}", file=sys.stderr)
-        return 2
+        if not database_url:
+            return 2
+        settings = None
+    for result in ("sent", "waiting", "failed"):
+        observe.NUMBERS.count("csx_messages_processed_total", 0, result=result)
+    observe.serve_program(database_url, ("csx_message",))
     while True:
         try:
-            if send_next(settings) is None:
+            sent = send_next(settings) if settings else None
+            if not run_connections(database_url) and sent is None:
                 time.sleep(POLL_SECONDS)
         except KeyboardInterrupt:
             return 0
         except Exception as exc:
-            print(json.dumps({"event": "webhook_error", "type": type(exc).__name__}), flush=True)
+            observe.log(
+                "sender", "webhook_error", level="ERROR", type=type(exc).__name__, retryable=True
+            )
             time.sleep(POLL_SECONDS)
 
 

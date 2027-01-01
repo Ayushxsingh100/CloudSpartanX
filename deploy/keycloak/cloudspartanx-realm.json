@@ -1,0 +1,63 @@
+{
+  "realm": "cloudspartanx",
+  "enabled": true,
+  "sslRequired": "external",
+  "accessTokenLifespan": 300,
+  "groups": [{ "name": "platform-team" }, { "name": "auditors" }],
+  "clients": [
+    {
+      "clientId": "cloudspartanx-test",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "cloudspartanx-api",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups",
+            "full.path": "false",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "subject",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-sub-mapper",
+          "config": { "access.token.claim": "true" }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "ada",
+      "enabled": true,
+      "firstName": "Ada",
+      "lastName": "Example",
+      "email": "ada@example.test",
+      "emailVerified": true,
+      "groups": ["platform-team"]
+    },
+    {
+      "username": "ben",
+      "enabled": true,
+      "firstName": "Ben",
+      "lastName": "Example",
+      "email": "ben@example.test",
+      "emailVerified": true,
+      "groups": ["auditors"]
+    }
+  ]
+}

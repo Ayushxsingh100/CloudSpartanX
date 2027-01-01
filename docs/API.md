@@ -59,6 +59,9 @@ After a failed job, `POST .../jobs/{id}/retry` needs the same two sets of files 
 
 To try everything at once, run `py -3.12 tools/compose_smoke.py`. It adds one user and one project.
 
+A check answers `NOT_CHECKED` for a change that no rule judges, also when the engine reads the
+argument. See "Which changes may be a Pass" in [USER_GUIDE.md](USER_GUIDE.md).
+
 ## Guard rules
 
 ```powershell
@@ -73,6 +76,20 @@ Invoke-RestMethod -Method Post -Uri "$url/guard/rules/$($saved.id)/on" -Headers 
 ```
 
 From then on the rule runs on every snapshot that you upload, and what breaks it becomes a finding. Other calls: `POST .../guard/read` (only look), `GET .../guard/rules`, `PUT` and `DELETE .../guard/rules/{id}`, `POST .../off`, `GET .../try`, `GET .../replay`, `GET .../guard/conflicts`. An unclear sentence answers with `422` and a question.
+
+## AI tasks and chat
+
+| Request | Who | What |
+|---|---|---|
+| `GET /v1/projects/{id}/ai` | member | tasks, on or off, use of today, model |
+| `PUT /v1/projects/{id}/ai/switch` `{task, on}` | owner | `task` is a task name or `*` |
+| `POST /v1/projects/{id}/ai/tasks/{task}` | member | `finding_id`, `resource`, `rule_id`, `day`, `month`, `compare`, `timezone` as the task needs |
+| `GET /v1/projects/{id}/ai/runs/{run_id}` | the asker | the text of the model, or why there is none |
+| `POST /v1/projects/{id}/chat` `{question, talk_id?, timezone?}` | member | answer with sources |
+| `GET`, `GET /{talk_id}`, `DELETE /{talk_id}` under `/chat` | the asker | own talks |
+
+A read-only token gets the answer of the program, asks no model and deletes no talk. Requests with
+no token at all have their own limit of 600 a minute for each address; wrong tokens stay at 60.
 
 ## Approvals
 
@@ -97,6 +114,105 @@ cloudspartanx upload --project <project> --snapshot snap.json
 
 The endpoints are `POST` and `GET .../fixes`, `GET .../fixes/{id}`, `POST .../fixes/{id}/decision`, `POST .../fixes/{id}/verify` and `POST .../fixes/{id}/merged`.
 
+## Organisations, teams and invitations
+
+| Request | Who |
+| --- | --- |
+| `POST`, `GET /v1/organisations`, `PATCH /v1/organisations/{id}` | a signed-in person; renaming: who made it |
+| `POST`, `GET`, `DELETE /v1/organisations/{id}/teams[/{team}]` | who made the organisation |
+| `PUT`, `DELETE .../teams/{team}/members/{user}`, `PUT .../teams/{team}/groups` | the same |
+| `POST .../blocked` `{"user_id": ...}`, `DELETE .../blocked/{user}` | the same: switch a person off and on |
+| `GET /v1/projects/{id}/teams`, `PUT .../teams/{team}` `{"role": "engineer"}` | reading: members; changing: Administrator |
+| `POST /v1/projects/{id}/invitations` `{"role": "viewer"}`, `GET`, `DELETE .../{invitation}` | Administrator |
+| `POST /v1/invitations/accept` `{"code": "inv_..."}` | the invited person |
+| `POST /v1/me/sign-out-everywhere` | yourself; ends every token you have |
+
+## Environments, approval rules and decisions
+
+- `PUT .../environments/{account_hash}` `{"environment": "development"}` (Administrator).
+  `POST .../fixes` takes `account_hash`, `finding_id` and `environment`. Without a finding, only a
+  person who may approve can name an account with weaker rules. Everything else is production.
+- `GET .../approval-rules`, `PUT .../approval-rules/{environment}`
+  `{"approvals": 2, "roles": ["owner"], "fresh_scan": true, "frozen": [{"days": ["sat", "sun"],
+  "from": "00:00", "to": "00:00", "timezone": "Asia/Kolkata"}]}`. The same start and end mean the
+  whole day.
+- `POST .../fixes/{id}/changes` `{"version_hash", "comment"}`, `.../pass`
+  `{"version_hash", "comment", "user_id"}`, `.../emergency` `{"version_hash", "reason"}`,
+  `.../review`.
+- `PUT .../auto-approval/{environment}` `{"enabled": true, "kinds": ["tags"], "daily_limit": 5}`
+  and `PUT .../emergency` `{"enabled": true}` (Administrator). Both are off at first.
+- A fix shows `environment`, `approvals`, `automatic`, `emergency` and `emergency_review`
+  (`waiting`, `done`, `overdue`). `verify` answers no while approvals are missing by the rule of now.
+- An emergency puts a `fix.emergency` message for the webhook, with the IDs of all Administrators.
+
+## Tokens for programs
+
+`POST /v1/projects/{id}/automation-tokens` `{"name": "ci", "days": 30}` (Administrator) shows the
+token once. It belongs to that project, has the role `automation`, and cannot make tokens, change
+members or approve.
+
+## Sign in with OpenID Connect
+
+Set `CSX_OIDC_PROVIDERS` to a JSON file and start the API again:
+
+```json
+[{"name": "company", "issuer": "https://id.example.test/realms/acme",
+  "audience": "cloudspartanx-api",
+  "jwks_url": "https://id.example.test/realms/acme/protocol/openid-connect/certs",
+  "groups_claim": "groups"}]
+```
+
+Tokens must be signed with RS256 or ES256 and hold `iss`, `aud`, `sub`, `iat` and `exp`. A person
+is known by the provider and `sub`, never by email. A group gives a team only when the team names
+it (`PUT .../teams/{team}/groups`). A removed key can stay accepted for up to 5 minutes. A new key
+is fetched at once, at most every 2 seconds. `deploy/keycloak/cloudspartanx-realm.json` is a
+Keycloak realm with made-up people; GitHub signs in with it in every pull request.
+
+## Connections to other tools
+
+`POST /v1/projects/{id}/connections` (Administrator):
+
+```json
+{"kind": "jira", "name": "Operations",
+ "settings": {"base_url": "https://acme.atlassian.net", "project_key": "OPS"},
+ "min_severity": "High", "environments": ["production"], "news": [], "send_names": false}
+```
+
+| Kind | Settings | Value of the secret variable |
+| --- | --- | --- |
+| `slack` | none | the address of the Slack incoming webhook |
+| `webhook`, `siem` | `url` | a signing key of 32 letters or more |
+| `jira` | `base_url`, `project_key`, `issue_type` | `email:api-token` |
+| `github_issues` | `repository`, `api_url` | a token that may write issues |
+| `github_events` | `repository` | the webhook secret typed in GitHub |
+| `findings_import` | none | none |
+
+The answer names the variable, `CSX_CONNECTION_<ID>`. Put it into the environment of the sender
+only, for example a line in `connections.env` (never commit that file), and start the sender:
+`docker compose --profile webhook up -d`. Its state is `needs_secret`, `not_tested`, `works`,
+`broken` or `paused`. An address cannot change later: make a new connection.
+
+`GET`, `PATCH`, `DELETE .../connections/{cid}`, `POST .../test`, `.../pause`, `.../resume`,
+`GET .../deliveries`, `POST .../deliveries/{did}/resend` (only a failed one).
+
+`news` is a list of `problem.new`, `problem.solved`, `problem.returned`, `finding.serious`,
+`guard_rule.broken`, `drift.found`, `fix.waiting`, `fix.approved`, `fix.rejected`,
+`fix.emergency`, `audit`. An empty list means all. Jira and GitHub Issues get only the three
+`problem.` kinds; `audit` goes only to a SIEM.
+
+A webhook and a SIEM check `X-CSX-Signature` as in "Messages to a webhook". A SIEM gets JSON lines;
+`id` stays the same when a line comes twice, and `mark` grows.
+
+**Events of GitHub:** in the repository set the webhook address
+`https://<your server>/v1/hooks/github/{connection_id}`, content type JSON, events "Pushes" and
+"Pull requests". A merged pull request whose address is the `pr_url` of a fix marks the fix as
+merged. A push to the main branch leaves a wish at `GET /v1/projects/{id}/scan-wishes`. A request
+without a signature is answered `401`. Every signed one is answered `202`, also a wrong one.
+
+**Findings of other tools:** `POST .../connections/{cid}/findings`
+`{"document": <SARIF 2.1.0 or Security Hub JSON>, "complete": false}` (8 MB, 10000 findings), and
+`GET /v1/projects/{id}/external-findings`.
+
 ## Website with your own data
 
 The project pages of the website read the API that runs on your computer.
@@ -119,6 +235,81 @@ npm run dev
 The API answers a website only if its address is in `CSX_CORS_ORIGINS`. Empty means `http://localhost:3000`. The page forgets a typed token when you reload it.
 
 Without `NEXT_PUBLIC_API_URL` the pages show `web/data/example-api.json`. These are real answers of the API, saved with `python tools/example_project.py --record web/data/example-api.json`. Save them again after a change of the API.
+
+## Routes for the website
+
+All take a token. A project of somebody else answers `404`.
+
+| Route (under `/v1/projects/{id}`) | Who | What |
+|---|---|---|
+| `GET /money`, `GET /money/why?from&to&against&until`, `GET /money/whatif?hours` | every role | The same numbers as the command `money`; an unknown price is `null` |
+| `PUT /money/settings` | owner | `{"budget_usd", "timezone"}` |
+| `GET /guardian`, `POST /architect` | every role | Checks, habits, three points; a setup with cost and Terraform text |
+| `GET /resource?key`, `GET /findings/{fid}/page`, `GET /fixes/{xid}/page` | every role | One thing with its history. The audit chain is checked for roles that may read it |
+| `GET /search?q` | every role | Resources, findings, rules, fixes |
+| `GET/PUT /dashboard` | every role, not a read-only token to save | Your tiles |
+| `GET/POST /notes`, `PATCH/DELETE /notes/{nid}` | every role; only the writer changes | Notes with history |
+| `GET /reports/month`, `GET /reports` | every role | A month; the planned reports |
+| `POST /report-plans`, `DELETE /report-plans/{pid}` | roles that may upload | `{"every": "weekly" or "monthly", "timezone"}` |
+
+`GET /v1/messages` and `POST /v1/messages/read` `{"ids", "read"}` give the news of your projects.
+A token of one project sees only that project.
+
+## Status, incidents and data
+
+| Route (under `/v1`) | Who | What |
+|---|---|---|
+| `GET /projects/{id}/status` | every role | Parts, data freshness, open alerts |
+| `GET /projects/{id}/incidents`, `GET .../incidents/{iid}` | roles that may read the audit | Incidents with their line of time |
+| `POST .../incidents/{iid}/state` | owner | `{"state", "result", "note"}`; `solved` needs a result |
+| `POST .../incidents/{iid}/actions` | owner | `{"action", "target", "confirm"}`; `confirm` repeats the action |
+| `GET/PUT /projects/{id}/retention`, `POST .../retention/run` | owner to change | `{"days": {"snapshots": 90}}`, `{"trial": true}` |
+| `GET /organisations/{oid}/export` | owner of the organisation | ZIP with one JSON-lines file for each table and `SHA256SUMS` |
+| `DELETE /organisations/{oid}` | owner of the organisation | `{"name": "<its name>"}` |
+
+Actions: `end_tokens` (target: person), `pause_connection` and `resume_connection` (target:
+connection), `ai_off`, `ai_on`, `stop_approvals`, `allow_approvals`.
+
+Retention kinds: `snapshots`, `runs`, `jobs`, `chat`, `ai`, `messages`, `audit` (at least 365).
+The program never removes audit events or findings. While an incident is open nothing is removed.
+
+## Numbers, traces and dashboards
+
+All are off at first.
+
+| Setting | What |
+|---|---|
+| `CSX_METRICS_PORT` | Each program (API, worker, sender, AI worker) gives its numbers at `/metrics` on this port |
+| `CSX_METRICS_ADDRESS` | Where it listens. Without it `127.0.0.1`. Never a public address |
+| `CSX_OTLP_ENDPOINT` | An OpenTelemetry collector, for example `http://127.0.0.1:4318` |
+
+Prometheus and Grafana with seven dashboards and the alert rules (PowerShell, after the steps of
+"Start locally with Docker Compose"):
+
+```powershell
+$env:CSX_METRICS_PORT = "9100"
+$env:CSX_METRICS_ADDRESS = "0.0.0.0"   # inside the internal network of Compose only
+$env:CSX_GRAFANA_PASSWORD = "<choose one>"
+$env:CSX_AI_MODEL = "<a model, or any word if no AI is used>"
+docker compose -p csx-phase6 --profile monitoring up -d --wait
+# Prometheus: http://127.0.0.1:9090   Grafana: http://127.0.0.1:3001 (user admin)
+```
+
+Send a request with the header `X-Request-Id` to follow it: the same ID is in the log lines of the
+API, the worker, the sender and the AI worker.
+
+## Load and limits
+
+| Setting | What | Without it |
+|---|---|---|
+| `CSX_MAX_REQUESTS` | Requests handled at once; more get 503 `busy` with `Retry-After` | 64 |
+| `CSX_DB_POOL_SIZE` | Connections the API keeps to the database | 10 |
+| `CSX_DB_POOL_WAIT` | Seconds a request waits for a connection before 503 | 5 |
+| `CSX_JOB_LEASE_SECONDS` | After this long without a sign of its worker, a job is taken again | 60 |
+| `CSX_AI_LEASE_SECONDS` | The same for an AI request | time limit of the model + 30 |
+
+`/healthz` and `/readyz` are always answered. A request above 64 KB is read only after the token
+was checked. `python tools/sbom.py write` makes the list of all parts in `docs/sbom/`.
 
 ## Messages to a webhook
 

@@ -4,6 +4,20 @@ All notable changes are recorded here. No `1.0` tag or release has been publishe
 
 ## Unreleased
 
+- **Day run, Phase 27:** a small pool of database connections in the API, a limit for requests at once, the token checked before a large request is read, a job keeps its tries when its worker is ended, recovery to a chosen minute with a drill, a load test, a long run, lists of all parts. Fixed: a webhook message whose sender stopped on the last try was stuck for ever; after 100 scans of one account and region, the only scan of another one was removed with its resources. Pages of resources and findings are found by index and no longer check every row. Migrations `0012` and `0013`. New package: `psycopg-pool`.
+
+- **Day run, Phase 26:** numbers for Prometheus and traces for OpenTelemetry (off at first), one request ID through all logs, seven Grafana dashboards, alert rules with guides, noticing misuse, incidents and help for owners, retention with a trial run, export and deletion of an organisation, a status page. Migration `0011`. No new package.
+
+- **Day run, Phase 25:** the whole website: all menu areas, pages for one resource, finding and fix, proof on one line of time, money, guardian and architect, chat, connections, jobs, search with `/`, message centre, monthly and planned reports, own dashboard, notes. Keyboard use, axe check, phone width. Migration `0010`. Repaired: the website could not read findings that were being repaired.
+
+- **Day run, Phase 24:** connections of a project to Slack, Jira, GitHub Issues, a webhook and a SIEM, events of GitHub, findings of other tools (`findings import`, SARIF and Security Hub), `export-data` (CSV and Parquet, extra package `export`), `watch --project`. Secrets stay in the sender's environment. Migration `0009`. The old webhook settings still work.
+
+- **Day run, Phase 22:** organisations, teams, environments, seven roles, invitations, rules for approvals per environment (1 to 3, roles, frozen times), asking for changes and passing on, automatic approval and an emergency path (both off at first), tokens for programs, sign-in with any OpenID Connect provider, sign out everywhere. Migration `0008`. The old roles keep their rights. A Keycloak sign-in runs on GitHub.
+
+- **Day run, Phase 21:** eight AI tasks and a chat that only reads, answers from facts with their sources, an AI worker with its own database role, limits and switches, a second model that can only refuse, search over notes, price tables and bill lines, `eval compare`. Tested with a fake model; no real model was run.
+
+- **Day run, Phase 0:** `check` no longer passes a change that no rule judges (database engine, port, identifier, subnet group; server address, subnet, public address; security groups that let in somebody new; adding encryption to a database that is there). Repaired: the checker on the website did not start since modules were added that its build did not pack.
+
 - **Phase 16 finished (31 December 2026):** `check` reads whole sets of the newer rule resources, unchanged exclusive rule lists and the default security group. `change` works for a server inside a module of the repository, and asks when the module is shared or the value comes from outside. `impact --state --code` shows address, file and line. Repaired: inbound and outbound rules with the same name shared one list, so inbound rules could be left out of a check; the trial counted a change that changed nothing as a wrong Pass.
 
 - **Phase 15 finished (31 December 2026):** `scan` now reads ECS, both kinds of load balancer, server groups, alarms, NAT gateways, public addresses, instance profiles and roles, and runs the four checks for them. A scan of several regions or of `connections.toml` keeps all findings, and `findings`, `guard check`, `ask`, `impact`, `snapshot diff`, `guardian` and `upload` take it. Snapshots keep four tags and hide account numbers. Repaired: a region outside the home region was never fresh; `impact` did not name load balancers; a half-read list of listener rules counted as read; a set with nothing read showed `0`.

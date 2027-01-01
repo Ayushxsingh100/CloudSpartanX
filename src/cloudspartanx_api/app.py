@@ -7,9 +7,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import logging
+import os
 import re
-import sys
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final, Literal
@@ -20,29 +19,38 @@ from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from cloudspartanx_api import observe
+from cloudspartanx_api.ai_routes import add_ai_routes
 from cloudspartanx_api.auth import (
+    RIGHTS,
     Principal,
     can_perform,
     clamp_token_expiry,
     generate_api_token,
     hash_token,
+    top_role,
+    verify_oidc,
     verify_supabase_jwt,
 )
 from cloudspartanx_api.config import (
     DEFAULT_PAGE_LIMIT,
+    EARLY_TOKEN_BYTES,
     IDEMPOTENCY_TTL_SECONDS,
     JOB_INPUT_TTL_SECONDS,
     MAX_PAGE_LIMIT,
     MAX_REQUEST_BYTES,
     MAX_SNAPSHOT_BYTES,
+    RATE_LIMIT_NO_TOKEN_PER_IP,
     RATE_LIMIT_PER_IP,
     RATE_LIMIT_PER_TOKEN,
     RATE_LIMIT_WINDOW_SECONDS,
     Settings,
 )
-from cloudspartanx_api.db import append_audit_event, connect, tx_lock, user_tx
+from cloudspartanx_api.connection_routes import add_connection_routes
+from cloudspartanx_api.db import append_audit_event, connect, tx_lock, use_pool, user_tx
 from cloudspartanx_api.fix_routes import add_fix_routes, end_approvals_of
 from cloudspartanx_api.schemas import (
     CreateProjectRequest,
@@ -55,16 +63,12 @@ from cloudspartanx_api.schemas import (
     UploadSnapshotRequest,
     redact_and_scrub,
 )
+from cloudspartanx_api.team_routes import add_team_routes
+from cloudspartanx_api.watch_routes import add_watch_routes
 
-_SNAPSHOT_PATH_RE: Final = re.compile(r"/v1/projects/[^/]+/snapshots")
+# The requests that may be larger: a snapshot, and a file of findings of another tool.
+_SNAPSHOT_PATH_RE: Final = re.compile(r"/v1/projects/[^/]+/(snapshots|connections/[^/]+/findings)")
 _REQUEST_ID_RE: Final = re.compile(r"[A-Za-z0-9._-]{1,64}")
-
-logger = logging.getLogger("cloudspartanx_api")
-if not logger.handlers:
-    _handler = logging.StreamHandler(sys.stdout)
-    _handler.setFormatter(logging.Formatter("%(message)s"))
-    logger.addHandler(_handler)
-    logger.setLevel(logging.INFO)
 
 
 class ApiError(Exception):
@@ -82,11 +86,14 @@ class ApiError(Exception):
         self.title = title
         self.detail = detail
         self.headers = headers or {}
+        self.foreign: tuple[str, str] | None = None  # (user, project) of a stranger
 
 
 def _log_json(event: str, **fields: Any) -> None:
-    payload = {"ts": datetime.now(UTC).isoformat(), "event": event, **fields}
-    logger.info(json.dumps(payload, separators=(",", ":"), default=str))
+    observe.log("api", event, **fields)
+
+
+_LATER: Final = {"Retry-After": "5"}
 
 
 def _problem(
@@ -235,7 +242,18 @@ def _check_rate_limit(
             )
 
 
+def _get_roles(cur: psycopg.Cursor[Any], project_id: str, user_id: str) -> frozenset[str]:
+    """The roles of a person in a project: their own and those of their teams."""
+    cur.execute("SELECT csx_roles_of(%s, %s) AS roles", (project_id, user_id))
+    row = cur.fetchone()
+    return frozenset(row["roles"] or ()) if row else frozenset()
+
+
 def _get_member_role(cur: psycopg.Cursor[Any], project_id: str, user_id: str) -> str | None:
+    return top_role(_get_roles(cur, project_id, user_id))
+
+
+def _get_direct_role(cur: psycopg.Cursor[Any], project_id: str, user_id: str) -> str | None:
     cur.execute(
         "SELECT role FROM members WHERE project_id = %s AND user_id = %s",
         (project_id, user_id),
@@ -252,14 +270,16 @@ def _require_project_access(
     action: str,
 ) -> str:
     """Return member role, raising 404 for non-members and 403 for insufficient role."""
-    role = _get_member_role(cur, project_id, principal.user_id)
-    if role is None:
-        raise ApiError(404, "not_found", "Not found")
+    roles = _get_roles(cur, project_id, principal.user_id)
+    if not roles:
+        error = ApiError(404, "not_found", "Not found")
+        error.foreign = (principal.user_id, project_id)
+        raise error
     if principal.scoped_project_id is not None and principal.scoped_project_id != project_id:
         raise ApiError(404, "not_found", "Not found")
-    if not can_perform(principal, role, action=action, project_id=project_id):
+    if not can_perform(principal, roles, action=action, project_id=project_id):
         raise ApiError(403, "forbidden", "Forbidden")
-    return role
+    return str(top_role(roles))
 
 
 def _read_idempotency(
@@ -378,6 +398,38 @@ def _format_job(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _security_event(
+    database_url: str, kind: str, project: str | None, user: str | None, subject: str
+) -> None:
+    """Note something that may be misuse. A problem here never changes the answer."""
+    try:
+        with connect(database_url) as conn, conn.transaction(), conn.cursor() as cur:
+            cur.execute(
+                "SELECT csx_security_event(%s, %s::uuid, %s::uuid, %s)",
+                (kind, project, user, subject),
+            )
+    except psycopg.Error as exc:
+        _log_json("security_event_lost", level="ERROR", error_type=type(exc).__name__)
+
+
+def _refused_sign_in(database_url: str, client_ip: str) -> None:
+    observe.NUMBERS.count("csx_sign_in_failures_total")
+    _security_event(database_url, "bad_token", None, None, observe.ref(client_ip))
+
+
+_NUMBERS_SERVER: list[Any] = []  # one server for one process
+
+
+def _start_numbers(database_url: str) -> None:
+    observe.NUMBERS.count("csx_sign_in_failures_total", 0)
+    observe.NUMBERS.count("csx_audit_write_failures_total", 0)
+    observe.NUMBERS.count("csx_http_errors_total", 0, route="unmatched")
+    if not _NUMBERS_SERVER:
+        server = observe.serve_program(database_url, ())
+        if server is not None:
+            _NUMBERS_SERVER.append(server)
+
+
 def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = None) -> FastAPI:
     cfg = settings or Settings.from_env()
     app = FastAPI(
@@ -387,15 +439,8 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         redoc_url=None,
     )
     app.state.settings = cfg
-
-    if cfg.cors_origins:
-        app.add_middleware(
-            CORSMiddleware,
-            allow_origins=list(cfg.cors_origins),
-            allow_credentials=False,
-            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-            allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-Id"],
-        )
+    use_pool(cfg.database_url)
+    _start_numbers(cfg.database_url)
 
     @app.middleware("http")
     async def request_guard_middleware(request: Request, call_next: Any) -> Response:
@@ -403,9 +448,14 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         if not _REQUEST_ID_RE.fullmatch(req_id):
             req_id = str(uuid.uuid4())
         request.state.request_id = req_id
+        observe.request_id.set(req_id)
+        observe.trace_parent.set("")  # a trace of a caller is not taken over
 
         # Streaming body size limit before parsing: 1 MB, and more only for a snapshot
         if request.method in ("POST", "PUT", "PATCH"):
+            refused = await _refused_before_reading(request, req_id)
+            if refused is not None:
+                return refused
             snapshot = request.method == "POST" and _SNAPSHOT_PATH_RE.fullmatch(request.url.path)
             max_bytes = MAX_SNAPSHOT_BYTES if snapshot else MAX_REQUEST_BYTES
             cl = request.headers.get("content-length")
@@ -441,27 +491,92 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             request._body = body  # noqa: SLF001
 
         start = datetime.now(UTC)
-        try:
-            response = await call_next(request)
-        except Exception as exc:
-            # Never let the server print the error: a database error can hold the sent content.
-            _log_json("unhandled_error", request_id=req_id, error_type=type(exc).__name__)
-            response = _problem(500, "internal_error", "Internal server error", "", req_id)
+        with observe.span("api", request.method) as attributes:
+            try:
+                response = await call_next(request)
+            except Exception as exc:
+                # Never let the server print the error: a database error can hold the sent content.
+                _log_json("unhandled_error", level="ERROR", error_type=type(exc).__name__)
+                response = _problem(500, "internal_error", "Internal server error", "", req_id)
+            route = getattr(request.scope.get("route"), "path", "unmatched")
+            attributes.update({"http.route": route, "http.status_code": response.status_code})
+            trace = observe.trace_parent.get()
         elapsed_ms = int((datetime.now(UTC) - start).total_seconds() * 1000)
         response.headers["X-Request-Id"] = req_id
         _log_json(
             "http_request",
-            request_id=req_id,
             method=request.method,
-            path=getattr(request.scope.get("route"), "path", "unmatched"),
+            path=route,
+            operation=f"{request.method} {route}",
             status=response.status_code,
             ms=elapsed_ms,
+            duration_ms=elapsed_ms,
+            trace_id=trace.split("-")[1] if trace else "",
         )
+        observe.NUMBERS.count(
+            "csx_http_requests_total",
+            method=request.method,
+            route=route,
+            status=str(response.status_code),
+        )
+        if response.status_code >= 500:
+            observe.NUMBERS.count("csx_http_errors_total", route=route)
+        observe.NUMBERS.took(elapsed_ms / 1000, route=route)
         return response
+
+    async def _refused_before_reading(request: Request, req_id: str) -> JSONResponse | None:
+        """A large body is read only for somebody who has a good token."""
+        if not cfg.database_url or request.url.path.startswith("/v1/hooks/"):
+            return None  # a hook has a signature over its body and no token
+        length = request.headers.get("content-length", "")
+        chunked = "chunked" in request.headers.get("transfer-encoding", "").lower()
+        if not chunked and not (length.isdigit() and int(length) > EARLY_TOKEN_BYTES):
+            return None
+        try:
+            request.state.principal = await run_in_threadpool(
+                get_principal, request, request.headers.get("authorization")
+            )
+        except ApiError as exc:
+            return _problem(exc.status_code, exc.code, exc.title, exc.detail, req_id, exc.headers)
+        except psycopg.Error:
+            return _problem(503, "unavailable", "Service unavailable", "", req_id, _LATER)
+        return None
+
+    # Added last, so it runs first: too much load is answered before anything else is done.
+    limit = int(os.environ.get("CSX_MAX_REQUESTS", "64"))
+    busy = [0]  # one event loop changes it, so it needs no lock
+
+    @app.middleware("http")
+    async def load_guard_middleware(request: Request, call_next: Any) -> Response:
+        if request.url.path in ("/healthz", "/readyz"):
+            return await call_next(request)
+        if busy[0] >= limit:
+            observe.NUMBERS.count("csx_requests_refused_total")
+            detail = "Too many requests at once. Try again in a moment."
+            rid = str(uuid.uuid4())
+            return _problem(503, "busy", "Service unavailable", detail, rid, _LATER)
+        busy[0] += 1
+        try:
+            return await call_next(request)
+        finally:
+            busy[0] -= 1
+
+    # Added after the guards, so also their answers can be read by the website.
+    if cfg.cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=list(cfg.cors_origins),
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-Id"],
+        )
 
     @app.exception_handler(ApiError)
     async def handle_api_error(request: Request, exc: ApiError) -> JSONResponse:
         req_id = getattr(request.state, "request_id", str(uuid.uuid4()))
+        if exc.foreign and cfg.database_url:
+            user, pid = exc.foreign
+            _security_event(cfg.database_url, "foreign_project", pid, user, observe.ref(user))
         return _problem(exc.status_code, exc.code, exc.title, exc.detail, req_id, exc.headers)
 
     @app.exception_handler(RequestValidationError)
@@ -489,8 +604,11 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
     async def handle_database_error(request: Request, exc: psycopg.Error) -> JSONResponse:
         req_id = getattr(request.state, "request_id", str(uuid.uuid4()))
         _log_json("database_error", request_id=req_id, error_type=type(exc).__name__)
+        if str(exc).startswith("approvals are stopped"):
+            detail = "An owner stopped approvals in this project."
+            return _problem(409, "approvals_stopped", "Conflict", detail, req_id)
         if isinstance(exc, psycopg.OperationalError):
-            return _problem(503, "unavailable", "Service unavailable", "", req_id)
+            return _problem(503, "unavailable", "Service unavailable", "", req_id, _LATER)
         return _problem(500, "internal_error", "Internal server error", "", req_id)
 
     def _require_db() -> str:
@@ -502,14 +620,18 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         request: Request,
         authorization: str | None = Header(default=None),
     ) -> Principal:
+        # Looked at already, before a large body was read.
+        early = getattr(request.state, "principal", None)
+        if early is not None:
+            return early
         db_url = _require_db()
         client_ip = request.client.host if request.client else "unknown"
         if not authorization or not authorization.startswith("Bearer "):
-            _check_rate_limit(db_url, f"ip:{client_ip}", limit=RATE_LIMIT_PER_IP)
+            _check_rate_limit(db_url, f"none:{client_ip}", limit=RATE_LIMIT_NO_TOKEN_PER_IP)
             raise ApiError(401, "unauthorized", "Authentication required")
         raw_token = authorization[len("Bearer ") :].strip()
         if not raw_token:
-            _check_rate_limit(db_url, f"ip:{client_ip}", limit=RATE_LIMIT_PER_IP)
+            _check_rate_limit(db_url, f"none:{client_ip}", limit=RATE_LIMIT_NO_TOKEN_PER_IP)
             raise ApiError(401, "unauthorized", "Authentication required")
 
         if raw_token.startswith("csx_"):
@@ -522,6 +644,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 or row["revoked_at"] is not None
                 or row["expires_at"] <= datetime.now(UTC)
             ):
+                _refused_sign_in(db_url, client_ip)
                 _check_rate_limit(db_url, f"ip:{client_ip}", limit=RATE_LIMIT_PER_IP)
                 raise ApiError(401, "invalid_token", "Invalid or expired token")
             _check_rate_limit(db_url, f"tok:{row['id']}", limit=RATE_LIMIT_PER_TOKEN)
@@ -533,11 +656,20 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 auth_kind="token",
             )
 
-        # Otherwise attempt Supabase JWKS JWT verification
+        # A token of a sign-in provider.
         _check_rate_limit(db_url, f"ip:{client_ip}", limit=RATE_LIMIT_PER_IP)
+        if cfg.oidc:
+            try:
+                found = _oidc_principal(db_url, raw_token)
+            except ApiError:
+                _refused_sign_in(db_url, client_ip)
+                raise
+            if found is not None:
+                return found
         try:
             claims = verify_supabase_jwt(raw_token, cfg, jwks_key=jwt_test_key)
         except jwt.PyJWTError as exc:
+            _refused_sign_in(db_url, client_ip)
             raise ApiError(401, "invalid_token", "Invalid or expired token") from exc
         sub = str(claims.get("sub", "")).strip()
         if not sub:
@@ -552,11 +684,47 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             row = cur.fetchone()
             assert row is not None
             user_id = str(row["id"])
+            _refuse_signed_out(cur, user_id, claims)
+        return Principal(user_id=user_id, auth_kind="jwt")
+
+    def _refuse_signed_out(cur: psycopg.Cursor[Any], user_id: str, claims: dict[str, Any]) -> None:
+        cur.execute("SELECT csx_signed_out_at(%s) AS at", (user_id,))
+        at = cur.fetchone()["at"]
+        issued = claims.get("iat")
+        if at is not None and (not isinstance(issued, int | float) or issued <= at.timestamp()):
+            raise ApiError(401, "invalid_token", "Invalid or expired token")
+
+    def _oidc_principal(db_url: str, raw_token: str) -> Principal | None:
+        try:
+            found = verify_oidc(raw_token, cfg.oidc)
+        except (jwt.PyJWTError, ValueError) as exc:
+            raise ApiError(401, "invalid_token", "Invalid or expired token") from exc
+        if found is None:
+            return None
+        provider, claims = found
+        sub = str(claims.get("sub", "")).replace("\0", "").strip()
+        if not sub:
+            raise ApiError(401, "invalid_token", "Invalid token subject")
+        name = str(claims.get("name") or "").replace("\0", "").strip()[:120]
+        if not name or "@" in name:  # never keep an email address
+            name = f"{provider.name} user"
+        groups = claims.get(provider.groups_claim)
+        groups = (
+            sorted({str(g)[:200] for g in groups if isinstance(g, str) and "\0" not in g})
+            if isinstance(groups, list)
+            else []
+        )
+        with connect(db_url) as conn, conn.transaction(), conn.cursor() as cur:
+            cur.execute("SELECT csx_sign_in_with(%s, %s, %s) AS id", (provider.name, sub, name))
+            user_id = str(cur.fetchone()["id"])
+            _refuse_signed_out(cur, user_id, claims)
+            cur.execute("SELECT set_config('app.user_id', %s, true)", (user_id,))
+            cur.execute("SELECT csx_sync_groups(%s, %s)", (provider.name, groups))
         return Principal(user_id=user_id, auth_kind="jwt")
 
     # --- Health endpoints (no auth, no details) ---
     @app.get("/healthz")
-    def healthz() -> dict[str, str]:
+    async def healthz() -> dict[str, str]:  # answers also when every worker thread is busy
         return {"status": "ok"}
 
     @app.get("/readyz")
@@ -564,9 +732,9 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         if not cfg.database_url:
             return JSONResponse(status_code=503, content={"status": "unavailable"})
         try:
-            with connect(cfg.database_url) as conn, conn.cursor() as cur:
-                cur.execute("SELECT 1")
-                cur.fetchone()
+            # Not from the pool: this asks whether the database is there now.
+            with psycopg.connect(cfg.database_url, connect_timeout=2) as conn:
+                conn.execute("SELECT 1")
             return JSONResponse(status_code=200, content={"status": "ok"})
         except Exception:
             return JSONResponse(status_code=503, content={"status": "unavailable"})
@@ -583,6 +751,8 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             row = cur.fetchone()
         if row is None:
             raise ApiError(404, "not_found", "Not found")
+        if row["provider"] == "automation":
+            raise ApiError(403, "forbidden", "A token of a program cannot sign in")
         return {
             "id": str(row["id"]),
             "provider": row["provider"],
@@ -610,7 +780,11 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             solo_projects: list[str] = []
             for m in memberships:
                 pid = str(m["project_id"])
-                cur.execute("SELECT count(*) AS n FROM members WHERE project_id = %s", (pid,))
+                cur.execute(
+                    "SELECT count(*) AS n FROM members "
+                    "WHERE project_id = %s AND role <> 'automation'",
+                    (pid,),
+                )
                 total_members = int(cur.fetchone()["n"])
                 if total_members == 1:
                     solo_projects.append(pid)
@@ -630,6 +804,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                         )
             for pid in solo_projects:
                 cur.execute("DELETE FROM projects WHERE id = %s", (pid,))
+            cur.execute("SELECT csx_hand_over_organisations()")
             cur.execute("DELETE FROM users WHERE id = %s", (principal.user_id,))
         return Response(status_code=204)
 
@@ -785,7 +960,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         decoded = _decode_cursor(cursor)
         db_url = _require_db()
         params: list[Any] = [principal.user_id]
-        where = ["m.user_id = %s"]
+        where = ["cardinality(csx_roles_of(p.id, %s)) > 0"]
         if principal.scoped_project_id is not None:
             where.append("p.id = %s")
             params.append(principal.scoped_project_id)
@@ -794,15 +969,15 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             params.extend([decoded[0], decoded[1]])
         params.append(limit + 1)
         sql = f"""
-            SELECT p.id, p.name, m.role, p.created_at
+            SELECT p.id, p.name, csx_roles_of(p.id, %s) AS roles, p.created_at,
+              p.organisation_id
             FROM projects p
-            JOIN members m ON m.project_id = p.id
             WHERE {' AND '.join(where)}
             ORDER BY p.created_at DESC, p.id DESC
             LIMIT %s
         """
         with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
-            cur.execute(sql, params)
+            cur.execute(sql, [principal.user_id, *params])
             rows = cur.fetchall()
         has_more = len(rows) > limit
         page = rows[:limit]
@@ -816,7 +991,8 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 {
                     "id": str(r["id"]),
                     "name": r["name"],
-                    "role": r["role"],
+                    "role": top_role(r["roles"]),
+                    "organisation_id": str(r["organisation_id"]),
                     "created_at": r["created_at"].isoformat(),
                 }
                 for r in page
@@ -942,7 +1118,9 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
             tx_lock(cur, "members", pid)
             _require_project_access(cur, principal, pid, action="admin")
-            current = _get_member_role(cur, pid, uid)
+            current = _get_direct_role(cur, pid, uid)
+            if current == "automation":
+                raise ApiError(409, "a_program", "Conflict", "This is the token of a program.")
             if current == "owner" and body.role != "owner":
                 cur.execute(
                     "SELECT count(*) AS n FROM members WHERE project_id = %s AND role = 'owner'",
@@ -973,7 +1151,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             )
             row = cur.fetchone()
             assert row is not None
-            if body.role == "viewer":
+            if not _get_roles(cur, pid, uid) & RIGHTS["decide"]:
                 end_approvals_of(cur, pid, uid)
             append_audit_event(
                 cur,
@@ -1001,9 +1179,11 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
             tx_lock(cur, "members", pid)
             _require_project_access(cur, principal, pid, action="admin")
-            current = _get_member_role(cur, pid, uid)
+            current = _get_direct_role(cur, pid, uid)
             if current is None:
                 raise ApiError(404, "not_found", "Not found")
+            if current == "automation":
+                raise ApiError(409, "a_program", "Conflict", "Revoke the token of the program.")
             if current == "owner":
                 cur.execute(
                     "SELECT count(*) AS n FROM members WHERE project_id = %s AND role = 'owner'",
@@ -1593,10 +1773,11 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 ],
             )
 
-            # Enforce max 100 snapshots per project, never deleting the last complete snapshot.
+            # At most 100 snapshots per project. The newest one and the newest complete one of each
+            # account and region always stay: scanning one often never removes another.
             cur.execute(
                 """
-                SELECT id, is_complete FROM snapshots
+                SELECT id, is_complete, account_hash, region FROM snapshots
                 WHERE project_id = %s
                 ORDER BY captured_at DESC, id DESC
                 """,
@@ -1604,9 +1785,14 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             )
             all_snaps = cur.fetchall()
             if len(all_snaps) > 100:
-                last_complete_id = next((str(s["id"]) for s in all_snaps if s["is_complete"]), None)
+                newest: dict[tuple[str, str, bool], str] = {}
+                for s in all_snaps:  # newest first
+                    newest.setdefault((s["account_hash"], s["region"], False), str(s["id"]))
+                    if s["is_complete"]:
+                        newest.setdefault((s["account_hash"], s["region"], True), str(s["id"]))
+                keep = set(newest.values())
                 for old_s in all_snaps[100:]:
-                    if str(old_s["id"]) != last_complete_id:
+                    if str(old_s["id"]) not in keep:
                         cur.execute("DELETE FROM snapshots WHERE id = %s", (old_s["id"],))
 
             # Update finding lifecycle from observed findings.
@@ -2211,7 +2397,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
 
         db_url = _require_db()
         with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
-            _require_project_access(cur, principal, pid, action="write_ops")
+            _require_project_access(cur, principal, pid, action="triage")
             tx_lock(cur, "snapshots", pid)
             cur.execute(
                 "SELECT state FROM findings WHERE project_id = %s AND id = %s",
@@ -2280,7 +2466,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         fid = _parse_uuid(finding_id)
         db_url = _require_db()
         with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
-            _require_project_access(cur, principal, pid, action="write_ops")
+            _require_project_access(cur, principal, pid, action="triage")
             tx_lock(cur, "snapshots", pid)
             cur.execute(
                 f"SELECT {_FINDING_STATE_SQL} AS state FROM findings f "
@@ -2326,7 +2512,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         fid = _parse_uuid(finding_id)
         db_url = _require_db()
         with connect(db_url) as conn, user_tx(conn, principal.user_id) as cur:
-            _require_project_access(cur, principal, pid, action="write_ops")
+            _require_project_access(cur, principal, pid, action="triage")
             tx_lock(cur, "snapshots", pid)
             cur.execute(
                 "SELECT state FROM findings WHERE project_id = %s AND id = %s",
@@ -2370,6 +2556,13 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
 
     add_guard_routes(app, get_principal, _require_db)
     add_fix_routes(app, get_principal, _require_db)
+    add_ai_routes(app, get_principal, _require_db)
+    add_team_routes(app, get_principal, _require_db)
+    add_connection_routes(app, get_principal, _require_db)
+    from cloudspartanx_api.web_routes import add_web_routes
+
+    add_web_routes(app, get_principal, _require_db)
+    add_watch_routes(app, get_principal, _require_db)
 
     # --- /v1/projects/{id}/graph & /impact (Phase 8D) ---
     @app.get("/v1/projects/{project_id}/graph")

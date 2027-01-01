@@ -1,0 +1,162 @@
+[
+  {
+    "question": "how do I remove one ssh rule that is its own terraform resource",
+    "source": "sg-separate-rules"
+  },
+  {
+    "question": "my group has inline ingress blocks, what do I replace",
+    "source": "sg-inline-rules"
+  },
+  {
+    "question": "is source_security_group_id allowed inside an inline block",
+    "source": "sg-inline-arguments"
+  },
+  {
+    "question": "does a port range from 0 to 65535 also open ssh",
+    "source": "sg-port-range"
+  },
+  {
+    "question": "what does protocol -1 mean",
+    "source": "sg-all-protocols"
+  },
+  {
+    "question": "the rule is still open over IPv6",
+    "source": "sg-ipv6"
+  },
+  {
+    "question": "how can we reach the server without opening any inbound port",
+    "source": "ssm-instead-of-ssh"
+  },
+  {
+    "question": "why does the server need an egress rule to talk to postgres",
+    "source": "sg-egress-database"
+  },
+  {
+    "question": "do answers from the database need an extra ingress rule",
+    "source": "sg-stateful"
+  },
+  {
+    "question": "will changing the description of a security group destroy it",
+    "source": "sg-replace"
+  },
+  {
+    "question": "price of a t3.micro server per hour in us-east-1",
+    "source": "price-us-east-1-ec2"
+  },
+  {
+    "question": "what does an m5.large cost in Mumbai",
+    "source": "price-ap-south-1-ec2"
+  },
+  {
+    "question": "gp3 disk price per GB month in Ireland",
+    "source": "price-eu-west-1-ebs"
+  },
+  {
+    "question": "hourly price of a postgres db.t3.micro database in us-west-2",
+    "source": "price-us-west-2-rds"
+  },
+  {
+    "question": "database storage price per GB in Frankfurt",
+    "source": "price-eu-central-1-rds-storage"
+  },
+  {
+    "question": "how much is a NAT gateway per hour in us-east-1",
+    "source": "price-us-east-1-nat"
+  },
+  {
+    "question": "application load balancer hourly price in eu-west-1",
+    "source": "price-eu-west-1-load-balancer"
+  },
+  {
+    "question": "public IPv4 address price per hour in Mumbai",
+    "source": "price-ap-south-1-public-ip"
+  },
+  {
+    "question": "what is BoxUsage on my bill",
+    "source": "bill-server-hours"
+  },
+  {
+    "question": "EBS:VolumeUsage.gp3 line",
+    "source": "bill-disk-storage"
+  },
+  {
+    "question": "EBS:SnapshotUsage charge",
+    "source": "bill-disk-snapshots"
+  },
+  {
+    "question": "why is there a NatGateway-Hours line",
+    "source": "bill-nat-hours"
+  },
+  {
+    "question": "NatGateway-Bytes is very high",
+    "source": "bill-nat-bytes"
+  },
+  {
+    "question": "DataTransfer-Out-Bytes what is that",
+    "source": "bill-transfer-out"
+  },
+  {
+    "question": "DataTransfer-Regional-Bytes between availability zones",
+    "source": "bill-transfer-zones"
+  },
+  {
+    "question": "PublicIPv4:InUseAddress line item",
+    "source": "bill-public-ip"
+  },
+  {
+    "question": "I pay for an elastic IP that is not attached",
+    "source": "bill-idle-address"
+  },
+  {
+    "question": "LoadBalancerUsage and LCUUsage",
+    "source": "bill-load-balancer"
+  },
+  {
+    "question": "RDS InstanceUsage line",
+    "source": "bill-database-hours"
+  },
+  {
+    "question": "RDS:GP2-Storage charge",
+    "source": "bill-database-storage"
+  },
+  {
+    "question": "RDS ChargedBackupUsage backup cost",
+    "source": "bill-database-backup"
+  },
+  {
+    "question": "TimedStorage-ByteHrs in S3",
+    "source": "bill-s3-storage"
+  },
+  {
+    "question": "S3 Requests-Tier1 charge",
+    "source": "bill-s3-requests"
+  },
+  {
+    "question": "CloudWatch logs DataProcessing-Bytes",
+    "source": "bill-logs"
+  },
+  {
+    "question": "why is there a Tax line on the invoice",
+    "source": "bill-tax"
+  },
+  {
+    "question": "free tier usage credit lines",
+    "source": "bill-free-tier"
+  },
+  {
+    "question": "KMS key monthly charge",
+    "source": "bill-kms-keys"
+  },
+  {
+    "question": "charged one cent for Cost Explorer API request",
+    "source": "bill-cost-explorer"
+  },
+  {
+    "question": "stopped server still costs money",
+    "source": "bill-stopped-server"
+  },
+  {
+    "question": "CPUCredits:t3 line on the bill",
+    "source": "bill-cpu-credits"
+  }
+]

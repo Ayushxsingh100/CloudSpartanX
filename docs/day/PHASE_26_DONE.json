@@ -1,0 +1,10 @@
+{
+  "phase": "26",
+  "commit": "ececbbf35c1bcc458879c951ad6d28b94b395f9b",
+  "day_tests": 86,
+  "all": {
+    "tests": 581,
+    "skipped": 1
+  },
+  "older_tests_changed": []
+}
