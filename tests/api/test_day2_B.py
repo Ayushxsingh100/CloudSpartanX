@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 
 import psycopg
+import pytest
 from psycopg.rows import dict_row
 from test_day_24 import (
     _connect,
@@ -28,6 +29,7 @@ from test_day_24 import (
 from test_day_26 import Programs
 
 from cloudspartanx.webhook import sign_webhook_payload
+from cloudspartanx_api.admin import create_user as admin_user
 from cloudspartanx_api.admin import main as admin
 from cloudspartanx_api.sender import SenderSettings, send_next
 
@@ -36,6 +38,7 @@ MIGRATIONS = "src/cloudspartanx_api/migrations/versions"
 sys.path.insert(0, str(ROOT / "tools"))
 
 import local_db  # noqa: E402
+import runbook  # noqa: E402
 from kind_check import send_checks, stream  # noqa: E402
 from migration_check import main as migration_check  # noqa: E402
 from platform_review import main as platform_review  # noqa: E402
@@ -737,3 +740,82 @@ def test_B_09_the_webhook_of_the_server_is_held_too(api, capsys):
     assert {"X-CSX-Signature", "X-CSX-Signature-Next"} <= set(sent[0])
     status, answer = api(owner, "GET", f"/v1/projects/{pid}")
     assert status == 200 and answer["id"] == pid
+
+
+def test_B_10_every_command_of_the_runbook_runs_in_trial_mode(csx, monkeypatch, tmp_path):
+    text = (ROOT / "docs" / "RUNBOOK.md").read_text(encoding="utf-8")
+    sections = {heading for heading, _ in runbook.commands(text)}
+    assert sections == {
+        "First start",
+        "Update",
+        "Going back",
+        "Lost database",
+        "Full disk",
+        "Leaked token",
+        "Broken chain",
+    }
+    server = local_db.start("ops")
+    names = [f"ops_{uuid.uuid4().hex[:12]}" for _ in range(2)]
+    for name in names:
+        _on(server, f"CREATE DATABASE {name}")
+    url, empty = (server.rsplit("/", 1)[0] + "/" + name for name in names)
+    env, connections = tmp_path / ".env", tmp_path / "connections.env"
+    env.write_text("A=1\n", encoding="utf-8")
+    connections.write_text("B=2\n", encoding="utf-8")
+    passwords = {
+        "CSX_DB_API_PASSWORD": uuid.uuid4().hex,
+        "CSX_DB_WORKER_PASSWORD": uuid.uuid4().hex,
+    }
+    try:
+        _settings(monkeypatch, {"CSX_MIGRATION_DATABASE_URL": url, **passwords})
+        assert admin(["migrate"]) == 0
+        user_id = admin_user(url, "Rita Runbook")[0]
+        backup = tmp_path / "before.dump"
+        monkeypatch.setenv("CSX_PG_BIN", str(local_db._bin()))
+        assert admin(["backup", str(backup), "--database-url", url]) == 0
+        values = {
+            **os.environ,
+            "CSX_DATABASE_URL": url.replace("postgres@", "csx_api@"),
+            "SECRETS": str(tmp_path),
+            "ENV_FILE": str(env),
+            "CONNECTIONS_FILE": str(connections),
+            "BACKUP": str(backup),
+            "NEW_DATABASE_URL": empty,
+            "PERSON_ID": str(user_id),
+            "CONNECTION_ID": str(uuid.uuid4()),
+        }
+
+        def look():
+            return (
+                _on(url, "SELECT count(*) AS n FROM audit_events"),
+                _on(url, "SELECT count(*) AS n FROM api_tokens WHERE revoked_at IS NULL"),
+                _on(url, "SELECT count(*) AS n FROM users"),
+                _on(empty, "SELECT count(*) AS n FROM pg_tables WHERE schemaname = 'public'"),
+                env.read_bytes() + connections.read_bytes(),
+                backup.read_bytes(),
+            )
+
+        before = look()
+        # "backup" refuses a file that is there, so the trial of it needs a new name.
+        assert (
+            runbook.run(text.replace('backup "$BACKUP"', 'backup "$BACKUP.new"'), values, "ours")
+            == []
+        )
+        assert look() == before, "a command of the runbook changed something"
+        # A command nobody can try is a failure, never passed over.
+        added = text + "\n## Broken chain\n```sh\nrm -rf /var/lib/postgresql\n```\n"
+        assert runbook.run(added, values, "none") == [
+            "Broken chain: rm -rf /var/lib/postgresql: no trial mode is known for this command"
+        ]
+        with pytest.raises(ValueError, match="BACKUP is not set"):
+            runbook.trial('python -m cloudspartanx_api.admin backup "$BACKUP"', {})
+    finally:
+        for name in names:
+            _on(server, f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
+    # The kubectl commands name what the stage really holds. The kind job runs them.
+    code, shown = csx("stages", "show", "production", "--root", ROOT / "deploy" / "kubernetes")
+    held = {(o["kind"].lower(), o["metadata"]["name"]) for o in json.loads(shown)["items"]}
+    named = re.findall(r"\b(deployment|job)/([\w-]+)", text)
+    assert code == 0 and named and set(named) <= held, set(named) - held
+    job = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "python tools/runbook.py --kubectl" in job

@@ -231,6 +231,17 @@ jobs:
             sed -n 's/^Token (shown once): //p')
           echo "::add-mask::$token"
           CSX_API_URL=http://127.0.0.1:8000 CSX_API_TOKEN="$token" python tools/kind_check.py
+      - name: The kubectl commands of the runbook, in trial mode
+        run: |
+          set -eu
+          secrets=$(mktemp -d)
+          for name in migrate api worker; do echo "CSX_EXAMPLE=trial" > "$secrets/$name.env"; done
+          # "rollout undo" needs a version before, so make one.
+          for name in api worker sender; do
+            kubectl -n cloudspartanx rollout restart "deployment/cloudspartanx-$name"
+            kubectl -n cloudspartanx rollout status "deployment/cloudspartanx-$name" --timeout=240s
+          done
+          SECRETS="$secrets" python tools/runbook.py --kubectl
       - name: Show what happened
         if: failure()
         run: |

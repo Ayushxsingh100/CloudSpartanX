@@ -55,10 +55,11 @@ def broken_audit_chains(database_url: str) -> tuple[int, list[str]]:
         return len(chains), [c or "accounts" for c in chains if not verify_audit_chain(cur, c)]
 
 
-def migrate() -> int:
+def migrate(*, trial: bool = False) -> int:
     """The step before the programs start: the database tables, and a sign-in for each role."""
     from alembic import command
     from alembic.config import Config
+    from alembic.script import ScriptDirectory
     from psycopg import sql
 
     url = os.environ.get("CSX_MIGRATION_DATABASE_URL", "").strip()
@@ -75,7 +76,22 @@ def migrate() -> int:
         print("Error: set CSX_MIGRATION_DATABASE_URL, CSX_DB_API_PASSWORD and", file=sys.stderr)
         print("CSX_DB_WORKER_PASSWORD, then run it again", file=sys.stderr)
         return 1
-    command.upgrade(Config(str(Path(__file__).parent / "migrations" / "alembic.ini")), "head")
+    config = Config(str(Path(__file__).parent / "migrations" / "alembic.ini"))
+    if trial:
+        with connect(url) as conn, conn.cursor() as cur:
+            cur.execute("SELECT to_regclass('alembic_version') IS NOT NULL AS known")
+            at = []
+            if cur.fetchone()["known"]:
+                cur.execute("SELECT version_num FROM alembic_version")
+                at = [row["version_num"] for row in cur.fetchall()]
+        head = ScriptDirectory.from_config(config).get_current_head()
+        roles = ", ".join(role for role, password in passwords.items() if password)
+        print(
+            f"Trial: would bring the database from {', '.join(at) or 'empty'} to {head} and let "
+            f"{roles} sign in. Nothing was changed."
+        )
+        return 0
+    command.upgrade(config, "head")
     with connect(url, autocommit=True) as conn, conn.cursor() as cur:
         for role, password in passwords.items():
             if password:  # the sender and the AI worker are off without one
@@ -135,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--name", required=True, help="Display name (no email)")
     p.add_argument("--days", type=int, default=30, help="Token lifetime (1-90 days)")
     audit = sub.add_parser("check-audit", help="Check that no audit event was changed or removed")
-    sub.add_parser("migrate", help="Bring the database up to date and let the programs sign in")
+    up = sub.add_parser("migrate", help="Bring the database up to date, let the programs sign in")
     config = sub.add_parser("check-config", help="Say what is missing, wrong or dangerous")
     config.add_argument("--program", choices=PROGRAMS, help="Only this program (normally: all)")
     save = sub.add_parser("backup", help="Save the database into one new file")
@@ -153,6 +169,9 @@ def main(argv: list[str] | None = None) -> int:
     sessions.add_argument("--user", help="id of one person (without it: everyone)")
     messages = sub.add_parser("stop-messages", help="Hold all outgoing messages")
     messages.add_argument("--start", action="store_true", help="let them go out again")
+    audit.add_argument("--trial", action="store_true", help="say it, check nothing")
+    up.add_argument("--trial", action="store_true", help="say it, change nothing")
+    p.add_argument("--trial", action="store_true", help="say it, change nothing")
     operations = (save, load, password, keys, sessions, messages)
     for command in operations:
         command.add_argument("--trial", action="store_true", help="say it, change nothing")
@@ -164,7 +183,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     args = parser.parse_args(argv)
     if args.command == "migrate":
-        return migrate()
+        return migrate(trial=args.trial)
     if args.command == "check-config":
         return _check_config(args.program)
     if not args.database_url:
@@ -173,9 +192,22 @@ def main(argv: list[str] | None = None) -> int:
     if args.command not in ("create-user", "check-audit"):
         return _operate(args)
     if args.command == "check-audit":
+        with connect(args.database_url) as conn, conn.cursor() as cur:
+            cur.execute("SELECT to_regclass('audit_events') IS NOT NULL AS held")
+            held = cur.fetchone()["held"]
+        if args.trial:
+            there = "the audit chains" if held else "no audit: this database holds no tables"
+            print(f"Trial: would check this database. Found {there}. Nothing was checked.")
+            return 0
+        if not held:
+            print("This database holds no audit, so nothing was checked.", file=sys.stderr)
+            return 1
         total, broken = broken_audit_chains(args.database_url)
         print(f"{total} audit chains, {len(broken)} broken: {', '.join(broken) or 'none'}")
         return 1 if broken else 0
+    if args.trial:
+        print(f"Trial: would create the user {args.name} with one token. Nothing was changed.")
+        return 0
     user_id, token = create_user(args.database_url, args.name, days=args.days)
     print(f"Created user {user_id}")
     print(f"Token (shown once): {token}")
