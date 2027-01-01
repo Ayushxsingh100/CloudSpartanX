@@ -383,6 +383,23 @@ def _format_run(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _add_checked(cur: psycopg.Cursor[Any], pid: str, jobs: list[dict[str, Any]]) -> None:
+    """The outcome of the server check of each job, and the hashes of the code that it saw."""
+    cur.execute(
+        "SELECT job_id, status, old_hash, new_hash FROM runs "
+        "WHERE project_id = %s AND job_id = ANY(%s) AND source = 'server_check'",
+        (pid, [j["id"] for j in jobs]),
+    )
+    found = {r["job_id"]: r for r in cur.fetchall()}
+    for job in jobs:
+        run = found.get(job["id"])
+        job["checked"] = run and {
+            "status": run["status"],
+            "before_hash": run["old_hash"],
+            "after_hash": run["new_hash"],
+        }
+
+
 def _format_job(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": str(row["id"]),
@@ -392,6 +409,7 @@ def _format_job(row: dict[str, Any]) -> dict[str, Any]:
         "attempts": row["attempts"],
         "max_attempts": row["max_attempts"],
         "result": row["result"],
+        "checked": row.get("checked"),
         "error": row["error"],
         "created_at": row["created_at"].isoformat(),
         "updated_at": row["updated_at"].isoformat(),
@@ -1472,6 +1490,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             _require_project_access(cur, principal, pid, action="read")
             cur.execute(sql, params)
             rows = cur.fetchall()
+            _add_checked(cur, pid, rows)
         has_more = len(rows) > limit
         page = rows[:limit]
         next_cursor = (
@@ -1502,6 +1521,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 (pid, jid),
             )
             row = cur.fetchone()
+            _add_checked(cur, pid, [row] if row else [])
         if row is None:
             raise ApiError(404, "not_found", "Not found")
         return _format_job(row)

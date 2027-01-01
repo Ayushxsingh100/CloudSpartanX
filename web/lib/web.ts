@@ -252,6 +252,7 @@ export const readJob = shape({
   status: text,
   attempts: count,
   max_attempts: count,
+  checked: optional(shape({ status: text, before_hash: text, after_hash: text })),
   error: amount,
   created_at: time,
   updated_at: time,

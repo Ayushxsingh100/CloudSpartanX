@@ -666,7 +666,7 @@ def add_fix_routes(
             _waiting(cur, pid, fid, body.version_hash, principal)
             _end_approvals(cur, fid)
             cur.execute(
-                "UPDATE fixes SET changes_by = %s, changes_comment = %s, "
+                "UPDATE fixes SET changes_by = %s, changes_comment = %s, changes_at = now(), "
                 "note = 'changes were asked for' WHERE id = %s",
                 (principal.user_id, str(redact_and_scrub(body.comment)), fid),
             )

@@ -409,7 +409,8 @@
   "text": "call(`${url}/suppress`, anything, { method: \"POST\", body })"
  },
  "POST /v1/projects/{project_id}/fixes": {
-  "why_not": "A fix is registered by the program that made the change, right after its check (docs/API.md)."
+  "by": "web/app/jobs/page.tsx",
+  "text": "call(`${c.base}/fixes`, readFix, { method: \"POST\", body })"
  },
  "POST /v1/projects/{project_id}/fixes/{fix_id}/changes": {
   "by": "web/components/FixDetail.tsx",

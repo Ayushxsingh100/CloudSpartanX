@@ -1,9 +1,12 @@
 """Second day, phase A: a second look at the first day."""
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 from test_day_25 import (
+    NEW,
+    OLD,
     _enter,
     _finding,
     _fix,
@@ -261,8 +264,7 @@ def test_A_04_settings_for_ai(api, site, monkeypatch):
     whole.get_by_text("Used today: 0 of 1 requests").wait_for()
     assert ask()["state"] == "waiting"
     assert ask()["reason"] == "the limit of requests of the project for today is reached"
-    page.reload()
-    _enter(page, olga)
+    _sign_in_again(page, olga)  # reads everything anew
     _open(page, "AI settings")
     whole.get_by_text("Used today: 1 of 1 requests").wait_for()
 
@@ -340,3 +342,101 @@ def test_A_05_every_route_is_used_or_explained(api, site):
     page.get_by_role("button", name="I have checked this emergency").click()
     page.get_by_text("Another person has checked this emergency.").wait_for()
     assert _ok(api(olga, "GET", f"{path}/fixes/{fix['id']}"))["emergency_review"] == "done"
+
+
+def test_A_06_two_people_do_the_whole_story_in_the_browser(api, site, tmp_path):
+    _, olga = api.user("Olga Owner")
+    pid = api.project(olga, "shop")
+    path = f"/v1/projects/{pid}"
+    ada = _member(api, olga, pid, "approver", "Ada Approver")
+    _scan(api, olga, pid, [_finding()], whole=True)  # the scanner program finds the problem
+    for folder, code in (
+        ("old", OLD["main.tf"]),
+        ("new", NEW["main.tf"]),
+        ("again", NEW["main.tf"] + "# smaller\n"),
+    ):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "main.tf").write_text(code, encoding="utf-8", newline="\n")
+
+    first = site()
+    # The second person has an own browser window, against the same API and website.
+    context = first.context.browser.new_context(viewport={"width": 1280, "height": 900})
+    second = context.new_page()
+    errors = []
+    second.on("pageerror", lambda error: errors.append(str(error)))
+    second.on("console", lambda line: errors.append(line.text) if line.type == "error" else None)
+    second.goto(first.base)
+    _enter(first, olga)
+    _open(first, "Findings")
+    first.get_by_role("link", name="SSH open to internet").first.click()
+    first.get_by_role("button", name="I have seen it").click()
+    first.get_by_role("button", name="I have seen it").wait_for(state="detached")
+
+    def register(new_folder):
+        _open(first, "Jobs")
+        first.get_by_label("Old Terraform files").set_input_files(tmp_path / "old" / "main.tf")
+        after = first.get_by_label("New Terraform files")
+        after.set_input_files(tmp_path / new_folder / "main.tf")
+        first.get_by_role("button", name="Send for a check").click()
+        first.get_by_text("queued").wait_for()
+        api.work()
+        first.get_by_role("button", name="Read again").click()
+        first.get_by_role("button", name="Register this fix").first.click()
+        first.locator("main form select").select_option(index=1)
+        first.get_by_label("Resource", exact=True).fill("aws_vpc.a")
+        first.get_by_label("Short name of the change").fill("note")
+        first.get_by_role("button", name="Register", exact=True).click()
+        first.get_by_role("link", name="Open the fix").click()
+        first.get_by_role("region", name="One fix").get_by_text("Waits for a decision").wait_for()
+
+    def decide(button, reason):
+        _open(second, "Fixes")
+        second.get_by_role("link", name="aws_vpc.a").first.click()
+        second.get_by_label("Reason").fill(reason)
+        second.get_by_role("button", name=button).click()
+
+    register("new")
+    _enter(second, ada)
+    decide("Ask for changes", "Please make it smaller.")
+    second.get_by_text("Ada Approver asked for changes: Please make it smaller.").wait_for()
+    register("again")
+    decide("Approve this version", "This is right now.")
+    second.get_by_role("region", name="One fix").get_by_text("Approved").first.wait_for()
+
+    _open(first, "Fixes")
+    first.get_by_role("link", name="aws_vpc.a").first.click()
+    first.get_by_role("button", name="It is merged and applied").click()
+    first.get_by_text("Proof: waiting for a complete scan").wait_for()
+    _scan(api, olga, pid, [], whole=True, at=datetime.now(UTC))  # the scan after the merge
+    _sign_in_again(first, olga)  # reads everything anew
+    _open(first, "Fixes")
+    first.get_by_role("link", name="aws_vpc.a").first.click()
+    first.get_by_role("region", name="One fix").get_by_text("Trusted").first.wait_for()
+
+    story = [
+        ("Problem found by a scan", "the program"),
+        ("Checked: pass", "the program"),
+        ("Fix registered", "Olga Owner"),
+        ("Changes asked for", "Ada Approver"),
+        ("Checked: pass", "the program"),
+        ("Fix registered", "Olga Owner"),
+        ("Approval given", "Ada Approver"),
+        ("Decision: approved", "Ada Approver"),
+        ("Merged and applied", "Olga Owner"),
+        ("A later scan no longer finds the problem", "the program"),
+        ("Trusted", "the program"),
+    ]
+    first.get_by_text("Audit chain: right").wait_for()
+    steps = first.locator("ol.timeline li").all_inner_texts()
+    assert len(steps) == len(story), steps
+    for shown, (what, who) in zip(steps, story, strict=True):
+        head, detail = shown.strip().split("\n", 1)
+        assert head.strip() == what, steps
+        assert detail.strip().endswith(who), (what, who, detail)
+    fixes = _ok(api(olga, "GET", f"{path}/fixes"))["items"]
+    assert sorted((f["state"], f["trusted"]) for f in fixes) == [
+        ("approved", True),
+        ("replaced", False),
+    ]
+    assert errors == []
+    context.close()

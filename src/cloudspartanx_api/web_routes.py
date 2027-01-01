@@ -62,6 +62,29 @@ def _iso(value: datetime | None) -> str | None:
     return value.astimezone(UTC).isoformat() if value else None
 
 
+def _earlier_versions(cur: Any, pid: str, fix: dict[str, Any]) -> list[tuple[dict, list]]:
+    """The versions that this fix replaced, oldest first, each with its approvals."""
+    cur.execute(
+        "SELECT x.id, x.state, x.created_at, x.created_by, x.changes_by, x.changes_at, "
+        "r.status AS check_status, r.created_at AS checked_at "
+        "FROM fixes x LEFT JOIN runs r ON r.id = x.check_run_id "
+        "WHERE x.project_id = %s AND x.resource = %s AND x.created_at < %s "
+        "ORDER BY x.created_at DESC, x.id DESC",
+        (pid, fix["resource"], fix["created_at"]),
+    )
+    found: list[tuple[dict, list]] = []
+    for row in cur.fetchall():
+        if row["state"] != "replaced":
+            break  # an older story of this resource, which ended by itself
+        cur.execute(
+            "SELECT user_id, created_at FROM fix_approvals "
+            "WHERE project_id = %s AND fix_id = %s ORDER BY seq",
+            (pid, row["id"]),
+        )
+        found.insert(0, (row, cur.fetchall()))
+    return found
+
+
 def add_web_routes(
     app: FastAPI, get_principal: Callable[..., Principal], require_db: Callable[[], str]
 ) -> None:
@@ -494,6 +517,7 @@ def add_web_routes(
                 (pid, xid),
             )
             approvals = cur.fetchall()
+            earlier = _earlier_versions(cur, pid, fix)
             may_audit = _may(cur, principal, pid, "audit")
             events: list[dict[str, Any]] = []
             chain = "not_checked"
@@ -530,10 +554,15 @@ def add_web_routes(
         line: list[tuple[datetime, str, str]] = []
         if fix["first_seen_at"]:
             line.append((fix["first_seen_at"], "Problem found by a scan", "the program"))
-        if fix["checked_at"]:
-            line.append((fix["checked_at"], f"Checked: {fix['check_status']}", "the program"))
-        line.append((fix["created_at"], "Fix registered", who(fix["created_by"])))
-        line += [(a["created_at"], "Approval given", who(a["user_id"])) for a in approvals]
+        for version, approved in [*earlier, (fix, approvals)]:
+            if version["checked_at"]:
+                said = f"Checked: {version['check_status']}"
+                line.append((version["checked_at"], said, "the program"))
+            line.append((version["created_at"], "Fix registered", who(version["created_by"])))
+            line += [(a["created_at"], "Approval given", who(a["user_id"])) for a in approved]
+            if version["changes_at"]:
+                asker = who(version["changes_by"])
+                line.append((version["changes_at"], "Changes asked for", asker))
         if fix["decided_at"]:
             line.append((fix["decided_at"], f"Decision: {fix['state']}", who(fix["approver_id"])))
         if fix["merged_at"]:
