@@ -423,9 +423,11 @@ def _scan_connections(args: argparse.Namespace) -> int:
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
-    if bool(args.fake) == bool(args.aws):
-        print("Error: give exactly one of --fake or --aws", file=sys.stderr)
+    if sum((bool(args.fake), bool(args.aws), bool(args.azure))) != 1:
+        print("Error: give exactly one of --fake, --aws or --azure", file=sys.stderr)
         return 3
+    if args.azure:
+        return azure_cli.run_scan(args)
     if args.connections:
         if args.data:
             print("Error: with --connections use findings --data --scan-set", file=sys.stderr)
@@ -1682,6 +1684,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--code", help="Path to the Terraform code folder")
     p_scan.add_argument("--fake", action="store_true", help="Use in-process simulated AWS (moto)")
     p_scan.add_argument("--aws", action="store_true", help="Read-only scan of an AWS account")
+    p_scan.add_argument("--azure", action="store_true", help="Read-only scan of Azure")
+    p_scan.add_argument("--subscription", help="Id of the Azure subscription for --azure")
     p_scan.add_argument("--profile", help="AWS profile name for --aws")
     p_scan.add_argument("--region", action="append", help="AWS region (may be repeated)")
     p_scan.add_argument("--all-regions", action="store_true", help="Scan all opted-in AWS regions")

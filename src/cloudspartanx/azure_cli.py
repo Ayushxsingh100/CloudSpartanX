@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 from typing import Any
 
 from cloudspartanx.azure_client import (
@@ -17,6 +18,8 @@ from cloudspartanx.azure_client import (
     simulated_server,
     url_of,
 )
+from cloudspartanx.azure_scan import scan_azure
+from cloudspartanx.snapshot import write_snapshot
 
 # A list of the servers, and the rules that can only be asked for one server.
 _UNDER = {"sql:firewall_rules": "sql:servers", "postgresql:firewall_rules": "postgresql:servers"}
@@ -94,6 +97,27 @@ def try_reads(client: AzureClient) -> dict[str, str]:
         except AzureRefusedError as exc:
             told[read] = f"failed ({exc})"
     return {read: told[read] for read in READS}
+
+
+def run_scan(args: argparse.Namespace) -> int:
+    """``scan --azure``: read one subscription and write what is there."""
+    if not args.subscription or not args.snapshot_out:
+        print("Error: --azure needs --subscription and --snapshot-out", file=sys.stderr)
+        return 3
+    try:
+        client = client_for(args.subscription)
+        snapshot = scan_azure(client)
+    except (AzureError, AzureRefusedError) as exc:
+        print(f"Error: {exc} Next: azure connect check.", file=sys.stderr)
+        return 3
+    write_snapshot(snapshot, Path(args.snapshot_out))
+    where = "Simulated Azure" if simulated_server() else "Azure"
+    print(f"{where}, subscription ...{snapshot['account_last4']} (read-only):")
+    for read, state in snapshot["coverage"].items():
+        count = sum(r["read"] == read for r in snapshot["resources"])
+        print(f"  {read:32} {state:9} {count}")
+    print(f"Written: {args.snapshot_out}. Problems were not looked for.")
+    return 0
 
 
 def run_azure(args: argparse.Namespace) -> int:

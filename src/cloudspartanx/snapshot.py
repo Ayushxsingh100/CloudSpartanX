@@ -214,10 +214,65 @@ SNAPSHOT_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
 }
 # The same for Azure. What a read of Azure may put into a snapshot.
 AZURE_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
-    ("network", "security_rule"): (
-        "network:security_groups",
-        frozenset({"direction", "access", "priority"}),
-    ),
+    (service, kind): (read, frozenset(names.split()))
+    for service, kind, read, names in (
+        ("network", "virtual_network", "network:virtual_networks", "address_prefixes"),
+        (
+            "network",
+            "subnet",
+            "network:virtual_networks",
+            "network_id address_prefixes security_group_id",
+        ),
+        ("network", "security_group", "network:security_groups", "subnet_ids interface_ids"),
+        (
+            "network",
+            "security_rule",
+            "network:security_groups",
+            "group_id direction access priority protocol source_prefixes source_ports "
+            "source_groups destination_prefixes destination_ports destination_groups is_default",
+        ),
+        (
+            "network",
+            "interface",
+            "network:interfaces",
+            "security_group_id subnet_ids public_address_ids private_addresses "
+            "application_group_ids machine_id",
+        ),
+        (
+            "network",
+            "public_address",
+            "network:public_addresses",
+            "ip_address allocation sku attached_to",
+        ),
+        (
+            "compute",
+            "virtual_machine",
+            "compute:virtual_machines",
+            "vm_size os_type interface_ids disk_ids",
+        ),
+        ("compute", "disk", "compute:disks", "size_gb sku encryption_type state machine_id"),
+        (
+            "storage",
+            "account",
+            "storage:accounts",
+            "public_blob_access https_only public_network_access network_default_action sku",
+        ),
+        ("sql", "server", "sql:servers", "public_network_access"),
+        ("sql", "firewall_rule", "sql:firewall_rules", "server_id start_address end_address"),
+        ("postgresql", "server", "postgresql:servers", "public_network_access"),
+        (
+            "postgresql",
+            "firewall_rule",
+            "postgresql:firewall_rules",
+            "server_id start_address end_address",
+        ),
+        (
+            "authorization",
+            "role_assignment",
+            "authorization:role_assignments",
+            "role_id principal principal_type scope_level scope",
+        ),
+    )
 }
 SHAPES: Final = {"aws": SNAPSHOT_SHAPE, "azure": AZURE_SHAPE}
 
@@ -248,7 +303,9 @@ def check_resource_record(
     read_name, allowed = shape
     if rec["read"] != read_name:
         return "a resource record names the wrong read"
-    for name, limit in (("aws_id", 300), ("region", 64), ("name", 300)):
+    # An id of Azure is a whole path of names, so it is longer than one of AWS.
+    longest = 300 if cloud == "aws" else 700
+    for name, limit in (("aws_id", longest), ("region", 64), ("name", 300)):
         if not isinstance(rec[name], str) or len(rec[name]) > limit:
             return f"a resource record has an invalid {name}"
     tags = rec.get("tags")
@@ -268,7 +325,7 @@ def check_resource_record(
         for part in parts:
             if part is not None and not isinstance(part, str | int | float | bool):
                 return "a resource record has a nested value"
-            if isinstance(part, str) and len(part) > 300:
+            if isinstance(part, str) and len(part) > longest:
                 return "a resource record has a value that is too long"
     expected = build_resource_key(
         provider=cloud,

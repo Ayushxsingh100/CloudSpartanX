@@ -166,9 +166,8 @@ class _Azure:
         class Handler(http.server.BaseHTTPRequestHandler):
             def _serve(self):
                 fake.seen.append((self.command, self.path, self.headers.get("Authorization")))
-                status, headers, body = fake.answers.get(
-                    self.path.split("?")[0], (200, {}, {"value": []})
-                )
+                plain = fake.answers.get(self.path.split("?")[0], (200, {}, {"value": []}))
+                status, headers, body = fake.answers.get(self.path, plain)
                 raw = json.dumps(body).encode()
                 self.send_response(status)
                 for name, value in headers.items():
@@ -298,3 +297,249 @@ def test_C_03_the_role_has_exactly_the_read_rights_and_check_says_what_is_refuse
     fake.answers.clear()
     status, told = csx("azure", "connect", "check", "--subscription", "not-an-id")
     assert status != 0 and "Next:" in told and "Traceback" not in told, told
+
+
+PEOPLE = ("99999999-aaaa-bbbb-cccc-" + "1" * 12, "88888888-aaaa-bbbb-cccc-" + "2" * 12)
+OWNER = "8e3af657-a8ff-443c-a75c-2fe8c4bcb635"
+
+
+def _id(group, provider, *parts):
+    return f"/subscriptions/{SUB}/resourceGroups/{group}/providers/{provider}/" + "/".join(parts)
+
+
+def _item(resource_id, properties, **more):
+    return {"id": resource_id, "name": resource_id.split("/")[-1], "properties": properties, **more}
+
+
+def _listed(fake, read, *items):
+    fake.answers[_provider_path(read)] = (200, {}, {"value": list(items)})
+
+
+def _estate(fake):
+    """A small made-up estate, in the form Azure answers. Returns the ids it uses."""
+    net = "Microsoft.Network"
+    nsg = _id("Web", net, "networkSecurityGroups", "front")
+    subnet = _id("Web", net, "virtualNetworks", "main", "subnets", "a")
+    card = _id("Web", net, "networkInterfaces", "card1")
+    address = _id("Web", net, "publicIPAddresses", "pip1")
+    machine = _id("Web", "Microsoft.Compute", "virtualMachines", "vm1")
+    disk = _id("Web", "Microsoft.Compute", "disks", "disk1")
+    spare = _id("Web", "Microsoft.Compute", "disks", "spare")
+    here = {"location": "westeurope"}
+    _listed(
+        fake,
+        "network:virtual_networks",
+        _item(
+            _id("Web", net, "virtualNetworks", "main"),
+            {
+                "addressSpace": {"addressPrefixes": ["10.0.0.0/16"]},
+                "subnets": [
+                    _item(
+                        subnet,
+                        {"addressPrefix": "10.0.1.0/24", "networkSecurityGroup": {"id": nsg}},
+                    )
+                ],
+            },
+            tags={"Owner": "ana", "Secret": "x", "Project": f"p-{SUB}"},
+            **here,
+        ),
+    )
+    rule = {
+        "direction": "Inbound",
+        "access": "Allow",
+        "priority": 100,
+        "protocol": "Tcp",
+        "sourceAddressPrefix": "*",
+        "sourceAddressPrefixes": [],
+        "sourcePortRange": "*",
+        "destinationAddressPrefix": "*",
+        "destinationPortRanges": ["22", "3389"],
+    }
+    deny = {**rule, "access": "Deny", "priority": 65500, "destinationPortRanges": []}
+    deny["destinationPortRange"] = "*"
+    _listed(
+        fake,
+        "network:security_groups",
+        _item(
+            nsg,
+            {
+                "securityRules": [_item(nsg + "/securityRules/admin", rule)],
+                "defaultSecurityRules": [_item(nsg + "/defaultSecurityRules/DenyAll", deny)],
+                "subnets": [{"id": subnet}],
+            },
+            **here,
+        ),
+    )
+    _listed(
+        fake,
+        "network:interfaces",
+        _item(
+            card,
+            {
+                "ipConfigurations": [
+                    {
+                        "properties": {
+                            "privateIPAddress": "10.0.1.4",
+                            "subnet": {"id": subnet},
+                            "publicIPAddress": {"id": address},
+                        }
+                    }
+                ],
+                "virtualMachine": {"id": machine},
+            },
+            **here,
+        ),
+    )
+    _listed(
+        fake,
+        "network:public_addresses",
+        _item(
+            address,
+            {"ipAddress": "203.0.113.9", "publicIPAllocationMethod": "Static"},
+            sku={"name": "Standard"},
+            **here,
+        ),
+    )
+    _listed(
+        fake,
+        "compute:virtual_machines",
+        _item(
+            machine,
+            {
+                "hardwareProfile": {"vmSize": "Standard_B2s"},
+                "networkProfile": {"networkInterfaces": [{"id": card}]},
+                "storageProfile": {"osDisk": {"osType": "Linux", "managedDisk": {"id": disk}}},
+            },
+            **here,
+        ),
+    )
+    # Disks come on two pages.
+    path = _provider_path("compute:disks")
+    first = _item(
+        disk,
+        {"diskSizeGB": 30, "encryption": {"type": "EncryptionAtRestWithPlatformKey"}},
+        sku={"name": "Premium_LRS"},
+        managedBy=machine,
+        **here,
+    )
+    more = f"https://management.azure.com{path}?api-version=2026-03-02&page=2"
+    fake.answers[path] = (200, {}, {"value": [first], "nextLink": more})
+    second = _item(spare, {"diskSizeGB": 512}, sku={"name": "Standard_LRS"}, **here)
+    fake.answers[f"{path}?api-version=2026-03-02&page=2"] = (200, {}, {"value": [second]})
+    _listed(
+        fake,
+        "storage:accounts",
+        _item(
+            _id("data", "Microsoft.Storage", "storageAccounts", "files1"),
+            {
+                "supportsHttpsTrafficOnly": False,
+                "allowBlobPublicAccess": True,
+                "publicNetworkAccess": "Enabled",
+                "networkAcls": {"defaultAction": "Allow"},
+            },
+            sku={"name": "Standard_LRS"},
+            **here,
+        ),
+    )
+    open_rule = {"startIpAddress": "0.0.0.0", "endIpAddress": "255.255.255.255"}
+    sql = _id("data", "Microsoft.Sql", "servers", "sql1")
+    _listed(fake, "sql:servers", _item(sql, {"publicNetworkAccess": "Enabled"}, **here))
+    fake.answers[sql + "/firewallRules"] = (
+        200,
+        {},
+        {"value": [_item(sql + "/firewallRules/all", open_rule)]},
+    )
+    pg = _id("data", "Microsoft.DBforPostgreSQL", "flexibleServers", "pg1")
+    _listed(
+        fake,
+        "postgresql:servers",
+        _item(pg, {"network": {"publicNetworkAccess": "Disabled"}}, **here),
+    )
+    given = "/providers/Microsoft.Authorization/roleAssignments/"
+    root = "/providers/Microsoft.Management/managementGroups/" + PEOPLE[1]
+    _listed(
+        fake,
+        "authorization:role_assignments",
+        *[
+            _item(
+                scope + given + name,
+                {
+                    "roleDefinitionId": f"/subscriptions/{SUB}{given[:-16]}roleDefinitions/{OWNER}",
+                    "principalId": who,
+                    "principalType": kind,
+                    "scope": scope,
+                },
+            )
+            for name, who, kind, scope in (
+                ("a1", PEOPLE[0], "User", f"/subscriptions/{SUB}"),
+                ("a2", PEOPLE[1], "Group", root),
+            )
+        ],
+    )
+    return {"nsg": nsg, "subnet": subnet, "machine": machine, "disk": disk}
+
+
+def _short(resource_id):
+    return resource_id.split(SUB + "/")[1].lower()
+
+
+def test_C_04_a_scan_reads_every_kind_and_all_pages(api, csx, azure, monkeypatch, tmp_path):
+    fake = azure()
+    monkeypatch.setenv("CSX_AZURE_SIMULATE", fake.url)
+    ids = _estate(fake)
+    out = tmp_path / "azure.json"
+    status, told = csx("scan", "--azure", "--subscription", SUB, "--snapshot-out", out)
+    assert status == 0 and "Simulated Azure, subscription ...5555" in told, told
+    text = out.read_text(encoding="utf-8")
+    snap = json.loads(text)
+    assert snap["cloud"] == "azure" and snap["account_last4"] == "5555" and snap["region"] == "all"
+    assert len(snap["coverage"]) == 12 and set(snap["coverage"].values()) == {"complete"}
+    kinds = sorted(f"{r['service']}:{r['resource_type']}" for r in snap["resources"])
+    # Counted by hand from the estate.
+    assert kinds == sorted(
+        [
+            "network:virtual_network",
+            "network:subnet",
+            "network:security_group",
+            "network:security_rule",
+            "network:security_rule",
+            "network:interface",
+            "network:public_address",
+            "compute:virtual_machine",
+            "compute:disk",
+            "compute:disk",
+            "storage:account",
+            "sql:server",
+            "sql:firewall_rule",
+            "postgresql:server",
+            "authorization:role_assignment",
+            "authorization:role_assignment",
+        ]
+    )
+    got = {r["aws_id"]: r["attributes"] for r in snap["resources"]}
+    admin = got[_short(ids["nsg"] + "/securityRules/admin")]
+    assert admin["source_prefixes"] == ["*"] and admin["destination_ports"] == ["22", "3389"]
+    assert (admin["priority"], admin["access"], admin["is_default"]) == (100, "Allow", False)
+    assert got[_short(ids["nsg"] + "/defaultSecurityRules/DenyAll")]["is_default"] is True
+    assert got[_short(ids["subnet"])]["security_group_id"] == _short(ids["nsg"])
+    card = next(r["attributes"] for r in snap["resources"] if r["resource_type"] == "interface")
+    assert card["security_group_id"] == "" and card["subnet_ids"] == [_short(ids["subnet"])]
+    assert card["machine_id"] == _short(ids["machine"])
+    assert got[_short(ids["disk"])]["size_gb"] == 30
+    spare = next(r["attributes"] for r in snap["resources"] if r["name"] == "spare")
+    assert spare["size_gb"] == 512 and spare["encryption_type"] is None  # not told, not guessed
+    assert spare["machine_id"] == ""
+    net = next(r for r in snap["resources"] if r["resource_type"] == "virtual_network")
+    assert net["tags"] == {"Owner": "ana", "Project": "p-********5555"}
+    roles = [r["attributes"] for r in snap["resources"] if r["resource_type"] == "role_assignment"]
+    assert sorted(a["scope_level"] for a in roles) == ["management_group", "subscription"]
+    assert {a["role_id"] for a in roles} == {OWNER} and len({a["principal"] for a in roles}) == 2
+    for secret in (SUB, *PEOPLE):
+        assert secret not in text and secret not in told, "a full id was written"
+    # The server takes the file as it is.
+    _, token = api.user("Sam Scan")
+    pid = api.project(token, "azure")
+    answer = _ok(api(token, "POST", f"/v1/projects/{pid}/snapshots", snap))
+    assert answer["cloud"] == "azure" and answer["resource_count"] == 16, answer
+    status, told = csx("scan", "--azure")
+    assert status == 3 and "--subscription" in told, told
