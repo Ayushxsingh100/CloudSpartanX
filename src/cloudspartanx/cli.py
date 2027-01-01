@@ -357,8 +357,14 @@ def _cmd_connect(args: argparse.Namespace) -> int:
             else:
                 simulated = contextlib.nullcontext()
             with simulated:
+                from cloudspartanx import cloud_sets
+
                 results = [
-                    check_connection(c, region=args.region, allow_real_aws=not bool(args.fake))
+                    (
+                        check_connection(c, region=args.region, allow_real_aws=not bool(args.fake))
+                        if c.cloud == "aws"
+                        else cloud_sets.check(c, fake=bool(args.fake))
+                    )
                     for c in conns
                 ]
             if args.json:
