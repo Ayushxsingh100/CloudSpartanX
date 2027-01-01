@@ -264,3 +264,61 @@ repository); the guide now says so. Not followed: the AI worker with a real mode
 | A request of up to 8 MB read before the token | `test_27_04` (401 before one byte of content is sent) |
 | No test with many people, none that kills a program | `test_27_01`, `test_27_06` |
 | A backup brings back only its own moment | `python tools/drill.py`: `"ok": true`; `test_27_08` |
+
+## Final report
+
+**Status.** `python tools/day_gate.py status` prints `ALL PHASES CLOSED`. Nothing is BLOCKED.
+Draft pull request: <https://github.com/Ayushxsingh100/CloudSpartanX/pull/29>. Not merged.
+
+| Phase | Closed at commit | Points | Tests | A real command or request, with its output, is in |
+|---|---|---|---|---|
+| 0 | `3f65ee6` | 6 | 7 | "Phase 0" (`check` gives `NOT_CHECKED`, exit 2) |
+| 21 | `eb7115e` | 16 | 16 | "Phase 21" (chat refuses; 39 of 40 searches first) |
+| 22 | `18cb9eb` | 16 | 16 | "Phase 22" (403, 200 and 409 answers) |
+| 24 | `a3f3f73` | 15 | 16 | "Phase 24" (a connection `needs_secret`, then `broken`) |
+| 25 | `ae559c3` | 18 | 18 | "Phase 25" (messages 200, note 403) |
+| 26 | `ececbbf` | 13 | 13 | "Phase 26" (metrics, 409 `approvals_stopped`) |
+| 27 | `5dd066c` | 9 | 9 | "Phase 27" (load, drill, list of parts) |
+
+93 points of 93, and 95 tests of the day.
+
+**GitHub checks** on commit `73a951e` (run 53091333073): `api` pass (129 passed, none skipped),
+`product` pass, `containers` pass, `web` pass, `secrets` pass, `action` pass, `Vercel` pass,
+`Vercel Preview Comments` pass. Vercel makes a preview of the website on each push by itself.
+
+**`git log -1 --format="%H %T"`** before this report was added:
+`73a951ef1bebd6ef1501c7cc1f85c832198054b1 d1f4d43742b5965722e534fcbfaeb43f68489a38`
+
+**Older tests changed.**
+
+- `web/lib/platform.test.ts`: one shape for each new page of the example data.
+- `tests/api/test_day_22.py` (a test of an earlier phase of this day): one row for each new route.
+- `tools/compose_smoke.py` (a check, not a test): triggers are sorted by table name, because a
+  restore changes the internal table numbers.
+- Nothing was removed, skipped or weakened.
+
+**New packages.**
+
+- `psycopg-pool` 3.3.4 (LGPL-3.0-only): the pool of database connections of the API.
+- `pyarrow` 27.0.0, only in the extra `export`: the export of data.
+- `axe-core` 4.14.1, only for the accessibility test of the website.
+- For tests and CI only: `playwright` 1.66.1 (browser tests), `pixeltable-pgserver` 0.7.2 (a
+  PostgreSQL without an installation).
+
+**Exceptions in a check.** Two lines in `.gitleaksignore`, both for made-up test keys. Please
+look at them.
+
+**The three things I am least sure about.**
+
+1. Speed and memory with much data. The load test found two lists that checked every row. Both
+   have an index now. Other lists may have the same pattern and were not measured.
+2. The tests. They were mostly written after the code, each phase is in few commits, my attacks
+   on my own work were shorter than 30 minutes, and nobody else has reviewed it.
+3. The outside world. Slack, Jira, GitHub, a SIEM, a sign-in provider of a company, an AI model
+   and AWS were fakes or were not there.
+
+**Also to know.** After Phase 27 was closed the first time, GitHub found two faults that the
+closing check could not see (connections used up, slow pages). Both are described above and are
+fixed. One closing run on this computer failed because the computer had no free memory
+(`MemoryError`, `The paging file is too small`); the same code passed when it was run again.
+`test_25_08` fails every day from 00:00 to about 03:00 UTC.
