@@ -743,7 +743,7 @@ def compute_impact(
         bad_reads = sorted(
             k
             for k, v in cov.items()
-            if v in ("partial", "failed")
+            if v in ("partial", "failed", "off")
             or (v == "not_asked" and not (regional and k.split(":")[0] in GLOBAL_SERVICES))
         )
         if bad_reads:

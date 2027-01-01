@@ -13,7 +13,13 @@ from typing import Any, Final
 from urllib.parse import urlencode
 
 from cloudspartanx import clock
-from cloudspartanx.gcp_client import READS, GcpClient, GcpError, GcpRefusedError, url_of
+from cloudspartanx.gcp_client import (
+    GcpClient,
+    GcpError,
+    GcpOffError,
+    GcpRefusedError,
+    url_of,
+)
 from cloudspartanx.identity import AccountRef, build_resource_key, load_or_create_hash_key
 from cloudspartanx.phase15_checks import filter_allowed_tags
 from cloudspartanx.snapshot import SNAPSHOT_SCHEMA, SNAPSHOT_TAGS
@@ -143,12 +149,23 @@ class _Scan:
         self.not_checked.append(f"{read}: {why}")
 
     def failed(self, read: str, error: Exception, *, some: bool = False) -> None:
-        """A read that stopped: partly when something of it came, else failed."""
+        """A read that stopped: partly when something of it came, off when its service is
+        switched off, else failed. None of the three is clean."""
         some = some or any(r["read"] == read for r in self.records)
-        self.coverage[read] = "partial" if some else "failed"
+        stopped = "off" if isinstance(error, GcpOffError) else "failed"
+        self.coverage[read] = "partial" if some else stopped
         status = getattr(error, "status", None)
-        why = f"refused (HTTP {status})" if status in (401, 403) else str(error)
+        refused = status in (401, 403) and stopped != "off"
+        why = f"refused (HTTP {status})" if refused else str(error)
         self.not_checked.append(f"{read}: {why}")
+
+    def needs(self, read: str, first: str) -> None:
+        """A read of each thing of a list is no better than the list."""
+        state = self.coverage.get(first)
+        if state != "complete":
+            some = any(r["read"] == first for r in self.records)
+            self.coverage[read] = "partial" if some else state or "failed"
+            self.not_checked.append(f"{read}: not everything of {first} was listed")
 
     def listed(self, read: str, field: str = "items") -> Any:
         """The items of a plain list."""
@@ -156,17 +173,38 @@ class _Scan:
             items = page.get(field, [])  # an empty list is left out by Google
             if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
                 raise GcpError("the answer has an unknown form", 200)
+            if page.get("unreachable"):
+                self.partly(read, "a part did not answer")
             yield from items
 
     def zoned(self, read: str, inside: str) -> Any:
         """(zone or region, item) of a list that is sorted by zone."""
         for page in self.client.pages(read):
             scopes = page.get("items", {})
-            if not isinstance(scopes, dict):
+            unreached = page.get("unreachables", [])
+            if not isinstance(scopes, dict) or not isinstance(unreached, list):
                 raise GcpError("the answer has an unknown form", 200)
+            for scope in unreached:
+                self.zone(read, str(scope), "it did not answer")
             for scope, held in sorted(scopes.items()):
-                for item in _dicts(_dict(held).get(inside)):
+                code = _dict(_dict(held).get("warning")).get("code")
+                if not isinstance(held, dict) or code not in (None, "NO_RESULTS_ON_PAGE"):
+                    self.zone(read, scope, f"it did not answer ({_printable(str(code))[:40]})")
+                    continue
+                things = _dicts(held.get(inside))
+                if things:
+                    self.zone(read, scope)
+                for item in things:
                     yield scope, item
+
+    def zone(self, read: str, scope: str, why: str = "") -> None:
+        """The state of one zone or region of one read."""
+        name = _printable(scope.rsplit("/", 1)[-1])
+        if why:
+            self.coverage[f"{read}/{name}"] = "failed"
+            self.partly(read, f"{name}: {why}")
+        else:
+            self.coverage.setdefault(f"{read}/{name}", "complete")
 
     # -- the reads ---------------------------------------------------------------------------
 
@@ -278,8 +316,7 @@ class _Scan:
     def effective_firewalls(self, read: str) -> None:
         """The firewall policies that reach each server: of organisation, folder and network."""
         servers = [r for r in self.records if r["read"] == "compute:instances"]
-        if self.coverage.get("compute:instances") != "complete":
-            self.partly(read, "not every server was listed")
+        self.needs(read, "compute:instances")
         for record in servers:
             _, zone, _, name = record["aws_id"].split("/")
             every = bool(record["attributes"]["interfaces"])
@@ -402,8 +439,7 @@ class _Scan:
             )
 
     def bucket_rights(self, read: str) -> None:
-        if self.coverage.get("storage:buckets") != "complete":
-            self.partly(read, "not every bucket was listed")
+        self.needs(read, "storage:buckets")
         for record in [r for r in self.records if r["read"] == "storage:buckets"]:
             name = record["aws_id"].split("/", 1)[1]
             try:
@@ -582,7 +618,7 @@ def scan_gcp(client: GcpClient) -> dict[str, Any]:
         "account_hash": scan.account.account_hash,
         "account_last4": scan.account.account_last4,
         "region": "all",
-        "coverage": {read: scan.coverage[read] for read in sorted(READS)},
+        "coverage": {read: scan.coverage[read] for read in sorted(scan.coverage)},
         "resources": sorted(scan.records, key=lambda r: r["key"]),
         "not_checked": sorted(set(scan.not_checked)),
         "findings": [],

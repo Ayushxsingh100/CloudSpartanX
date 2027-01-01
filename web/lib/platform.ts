@@ -63,7 +63,7 @@ export const readScan = shape({
   region: text,
   captured_at: time,
   freshness: oneOf("fresh", "stale", "partial", "unknown"),
-  coverage: record(oneOf("complete", "partial", "failed", "not_asked")),
+  coverage: record(oneOf("complete", "partial", "failed", "not_asked", "off")),
   not_checked: list(text),
 });
 

@@ -109,6 +109,8 @@ def report(snapshot: dict[str, Any], path: Path, title: str) -> bool:
     """Say what was read of one account. True when all of it was."""
     print(f"{title} (read-only):")
     for read, state in snapshot["coverage"].items():
+        if "/" in read and state == "complete":  # a zone or region that answered
+            continue
         count = sum(r["read"] == read for r in snapshot["resources"])
         print(f"  {read:32} {state:9} {count}")
     complete = all(state == "complete" for state in snapshot["coverage"].values())

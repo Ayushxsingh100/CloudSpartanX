@@ -14,7 +14,7 @@ from typing import Any
 from cloudspartanx.identity import GLOBAL_SERVICES, hide_accounts
 from cloudspartanx.scan_set import load_scan_set, missing_parts, part_label
 
-_WORST = {"not_asked": 0, "complete": 1, "partial": 2, "failed": 3}
+_WORST = {"not_asked": 0, "complete": 1, "partial": 2, "failed": 3, "off": 3}
 
 
 class ScanSet:

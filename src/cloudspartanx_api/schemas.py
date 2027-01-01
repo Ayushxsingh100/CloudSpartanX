@@ -208,7 +208,7 @@ class UploadSnapshotRequest(StrictModel):
     account_hash: str = Field(min_length=16, max_length=128)
     account_last4: str = Field(min_length=4, max_length=4)
     region: str = Field(min_length=1, max_length=64)
-    coverage: dict[str, Literal["complete", "partial", "failed", "not_asked"]]
+    coverage: dict[str, Literal["complete", "partial", "failed", "not_asked", "off"]]
     resources: list[dict[str, Any]] = Field(default_factory=list, max_length=20_000)
     not_checked: list[str] = Field(default_factory=list)
     findings: list[SnapshotFindingInput] = Field(default_factory=list, max_length=20_000)

@@ -24,7 +24,9 @@ from cloudspartanx.phase15_checks import filter_allowed_tags, serves_http
 SNAPSHOT_SCHEMA: Final = "cloudspartanx-snapshot-1"
 # The tags that a snapshot keeps when the user names no other list. ``Name`` has its own field.
 SNAPSHOT_TAGS: Final[tuple[str, ...]] = ("Environment", "ExpiresOn", "Owner", "Project")
-COVERAGE_STATES: Final[frozenset[str]] = frozenset({"complete", "partial", "failed", "not_asked"})
+COVERAGE_STATES: Final[frozenset[str]] = frozenset(
+    {"complete", "partial", "failed", "not_asked", "off"}
+)
 DEFAULT_FRESHNESS_HOURS: Final = 24
 
 
@@ -1307,7 +1309,7 @@ def snapshot_freshness(
     if not isinstance(coverage, dict) or not coverage:
         return "unknown"
     states = states_that_count(coverage)
-    if states & {"partial", "failed"}:
+    if states & {"partial", "failed", "off"}:
         return "partial"
     if states - {"complete", "not_asked"} or "complete" not in states:
         return "unknown"

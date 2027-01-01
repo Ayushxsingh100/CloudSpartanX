@@ -367,3 +367,57 @@ def test_D_03_a_scan_reads_every_kind_all_pages_and_all_zones(
     assert status == 3 and "--region" in told, told
     status, told = csx("scan", "--fake", "--code", ".", "--project", PROJECT)
     assert status == 3 and "--gcp" in told, told
+
+
+def test_D_04_each_read_and_each_zone_has_its_own_state_and_off_is_not_clean(
+    api, csx, server, monkeypatch, tmp_path
+):
+    fake = server()
+    monkeypatch.setenv("CSX_GCP_SIMULATE", fake.url)
+    _estate(fake)
+    off = {"error": {"code": 403, "errors": [{"reason": "accessNotConfigured"}]}}
+    denied = {"error": {"code": 403, "status": "PERMISSION_DENIED"}}
+    fake.answers[_path("sql:instances")] = (403, {}, off)
+    fake.answers[_path("storage:buckets")] = (403, {}, denied)
+    broken = {"code": "UNREACHABLE", "message": "not now"}
+    empty = {"code": "NO_RESULTS_ON_PAGE"}
+    _say(
+        fake,
+        "compute:instances",
+        {
+            "items": {
+                f"zones/{ZONE}": {"instances": [_vm("web-1")]},
+                f"zones/{FAR}": {"warning": broken},
+                "zones/asia-south1-a": {"warning": empty},
+            },
+            "unreachables": ["zones/asia-east1-a"],
+        },
+    )
+    status, told, snap = _scan(csx, tmp_path)
+    assert status == 2, told
+    states = snap["coverage"]
+    zones = {k: v for k, v in states.items() if k.startswith("compute:instances")}
+    # Written by hand: the zone that answered, the two that did not, and the whole read.
+    assert zones == {
+        "compute:instances": "partial",
+        f"compute:instances/{ZONE}": "complete",
+        f"compute:instances/{FAR}": "failed",
+        "compute:instances/asia-east1-a": "failed",
+    }, zones
+    assert states["sql:instances"] == "off" and states["storage:buckets"] == "failed", states
+    # Rights of buckets that were never listed are not "read".
+    assert states["storage:bucket_rights"] == "failed", states
+    assert states["compute:disks"] == states[f"compute:disks/{FAR}"] == "complete", states
+    assert "sql:instances: the service is switched off" in snap["not_checked"], snap
+    assert "off" in told and "sql:instances" in told.split("Missing")[1], told
+    # The server keeps the word "off", and such a snapshot is not a whole one.
+    _, token = api.user("Otto Off")
+    pid = api.project(token, "off")
+    _ok(api(token, "POST", f"/v1/projects/{pid}/snapshots", snap))
+    (kept,) = _ok(api(token, "GET", f"/v1/projects/{pid}/snapshots"))["items"]
+    assert kept["coverage"]["sql:instances"] == "off" and kept["is_complete"] is False, kept
+    assert all(q.count("returnPartialSuccess=true") == 1 for q in _asked(fake, "aggregated"))
+
+
+def _asked(fake, word):
+    return [path for _, path, _ in fake.seen if word in path]

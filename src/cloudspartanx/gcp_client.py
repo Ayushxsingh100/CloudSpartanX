@@ -36,8 +36,13 @@ class Read:
         return f"{self.service}.googleapis.com"
 
 
+# One zone that does not answer must not take the others with it: it is named in the answer.
+_SOME: Final = (("returnPartialSuccess", "true"),)
+
+
 def _compute(path: str, right: str) -> Read:
-    return Read("compute", "/compute/v1/projects/{project}" + path, f"compute.{right}")
+    fixed = _SOME if path.startswith("/aggregated/") else ()
+    return Read("compute", "/compute/v1/projects/{project}" + path, f"compute.{right}", fixed=fixed)
 
 
 READS: Final[dict[str, Read]] = {
@@ -58,7 +63,7 @@ READS: Final[dict[str, Read]] = {
         "/storage/v1/b",
         "storage.buckets.list",
         words=("project", "pageToken", "maxResults", "returnPartialSuccess", "projection"),
-        fixed=(("project", "{project}"), ("projection", "full")),
+        fixed=(("project", "{project}"), ("projection", "full"), *_SOME),
     ),
     "storage:bucket_rights": Read(
         "storage",
