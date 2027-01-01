@@ -917,3 +917,72 @@ def test_C_08_storage_databases_disks_and_owners_are_bad_good_or_unknown(
     snap = json.loads(out.read_text(encoding="utf-8"))
     assert "DISK_WITHOUT_OWN_KEY" not in {f["rule"] for f in snap["findings"]}, told
     assert "asked:disk_customer_key" not in snap["coverage"], snap["coverage"]
+
+
+def test_C_09_the_map_says_what_depends_on_it_and_why_or_unknown(
+    api, csx, azure, monkeypatch, tmp_path
+):
+    fake = azure()
+    monkeypatch.setenv("CSX_AZURE_SIMULATE", fake.url)
+    ids = _estate(fake)
+    out = tmp_path / "azure.json"
+    csx("scan", "--azure", "--subscription", SUB, "--snapshot-out", out)
+    snap = json.loads(out.read_text(encoding="utf-8"))
+    key = {r["aws_id"]: r["key"] for r in snap["resources"]}
+    net = next(r["key"] for r in snap["resources"] if r["resource_type"] == "virtual_network")
+
+    def touched(resource, path=out):
+        status, text = csx("impact", "--snapshot", path, "--resource", resource, "--json")
+        assert status == 0, text
+        told = json.loads(text)
+        rows = told["direct"] + told["indirect"]
+        return told, sorted((r["resource_type"], r["name"]) for r in rows)
+
+    # Worked out by hand from the estate.
+    told, rows = touched(net)
+    assert rows == [("interface", "card1"), ("subnet", "a"), ("virtual_machine", "vm1")], rows
+    assert all(r["reason"] for r in told["direct"] + told["indirect"]), told
+    assert told["impact_level"] == "at least limited" and "peering" in told["not_covered"]
+    told, rows = touched(key[_short(ids["nsg"])])
+    assert rows == [
+        ("interface", "card1"),
+        ("security_rule", "DenyAll"),
+        ("security_rule", "admin"),
+        ("subnet", "a"),
+        ("virtual_machine", "vm1"),
+    ], rows
+    disk = key[_short(ids["disk"])]
+    assert touched(disk)[1] == [("virtual_machine", "vm1")]
+    told, rows = touched(key[_short(ids["machine"])])
+    assert rows == [] and told["impact_level"] == "none found in what was read", told
+    assert "load balancers" in told["not_covered"], told
+    database = next(
+        r["key"]
+        for r in snap["resources"]
+        if (r["service"], r["resource_type"]) == ("sql", "server")
+    )
+    told, rows = touched(database)
+    assert rows == [("firewall_rule", "all")] and "programs that connect" in told["not_covered"]
+    status, text = csx("impact", "--snapshot", out, "--resource", net)
+    assert status == 0 and "the subnet is a part of this network" in text, text
+    # The server gives the same answer.
+    _, token = api.user("Max Map")
+    pid = api.project(token, "map")
+    sid = _ok(api(token, "POST", f"/v1/projects/{pid}/snapshots", snap))["id"]
+    query = f"snapshot_id={sid}&resource={net}"
+    served = _ok(api(token, "GET", f"/v1/projects/{pid}/impact?{query}"))
+    assert len(served["direct"]) == 1 and len(served["indirect"]) == 2, served
+    graph = _ok(api(token, "GET", f"/v1/projects/{pid}/graph?{query}"))
+    assert all(n["key"].startswith("azure:") for n in graph["nodes"]) and graph["edges"]
+    # Old, or read only in part: unknown, whatever was found.
+    old = tmp_path / "old.json"
+    when = (datetime.now(UTC) - timedelta(days=3)).isoformat()
+    old.write_text(json.dumps({**snap, "captured_at": when}), encoding="utf-8")
+    assert touched(net, old)[0]["impact_level"] == "unknown"
+    assert touched(key[_short(ids["machine"])], old)[0]["impact_level"] == "unknown"
+    fake.answers[_provider_path("compute:virtual_machines")] = (403, {}, {})
+    part = tmp_path / "part.json"
+    csx("scan", "--azure", "--subscription", SUB, "--snapshot-out", part)
+    told, rows = touched(net, part)
+    assert told["impact_level"] == "unknown" and ("interface", "card1") in rows, told
+    assert "compute:virtual_machines" in " ".join(told["incomplete_reasons"]), told
