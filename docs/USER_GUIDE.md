@@ -651,6 +651,28 @@ cloudspartanx mcp --root C:\path\to\terraform
 
 The server has four read-only tools: check two folders, explain a finding, show the impact, estimate the cost. It reads only below the folders you name, and it has no network port.
 
+## Read Google Cloud
+
+Set it up with [GCP_SETUP.md](GCP_SETUP.md). It only reads. It has not been tried against real
+Google Cloud.
+
+```
+cloudspartanx gcp connect template
+cloudspartanx gcp connect check --project <id>
+cloudspartanx scan --gcp --project <id> --snapshot-out gcp.json
+cloudspartanx findings --data DATA --snapshot gcp.json
+cloudspartanx impact --snapshot gcp.json --resource <key>
+cloudspartanx money today --snapshot gcp.json
+cloudspartanx watch --gcp --gcp-project <id> --data WATCH --once
+cloudspartanx upload --snapshot gcp.json
+```
+
+* A scan names what is a problem and what is **Not checked**. A service that is switched off is
+  `off`, and that is not clean.
+* `check` on code of `google` only: newly opening SSH, RDP or a database port to the internet is
+  Block. Pass is possible for `labels`, the `description` of a firewall rule, and making public
+  access prevention of a bucket `enforced`. Everything else is Not checked.
+
 ## Read Azure
 
 Set it up with [AZURE_SETUP.md](AZURE_SETUP.md). It only reads. It has not been tried against real

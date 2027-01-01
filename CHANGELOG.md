@@ -4,6 +4,8 @@ All notable changes are recorded here. No `1.0` tag or release has been publishe
 
 ## Unreleased
 
+- **Second day, Phase D:** read Google Cloud: `gcp connect`, `scan --gcp`, problems, the map, the life of findings, `watch --gcp`, costs of disks and addresses from a dated file, and `check` on `google` code. One guard for the reads of Azure and Google. A read can now be `off`. Tested only with a local server that stands for Google. [Set it up](docs/GCP_SETUP.md). New extra package `gcp` (`google-auth`). No migration.
+
 - **Second day, Phase C:** read Azure: `azure connect`, `scan --azure`, problems, the map, the life of findings, `watch --azure`, costs from dated price files of Microsoft's public list, and `check` on `azurerm` code. Tested only with a local server that stands for Azure. [Set it up](docs/AZURE_SETUP.md). Migration `0021`. New extra package `azure` (`azure-identity`).
 
 - **Second day, Phase B:** settings are checked at start; Kubernetes files for two stages (`cloudspartanx stages`), tried in `kind` on GitHub; a check that refuses migrations that would break the version before; Terraform code for AWS, never planned or applied, with our own review and a cost estimate; a release workflow that signs with GitHub's identity and runs only by hand; `admin` commands for backup, restore, passwords, keys, sessions and messages; a [runbook](docs/RUNBOOK.md). Migration `0020`. No new package.

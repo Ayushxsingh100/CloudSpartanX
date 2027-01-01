@@ -801,6 +801,8 @@ def test_D_09_google_findings_live_the_whole_life_everywhere(
     assert len(said[3]) == 2 and said[3][-1] == "0 open problem(s).", said
     status, told = csx(*watch, "--rules", out)
     assert status == 3 and "AWS" in told, told
+    status, told = csx(*watch, "--subscription", SUB)
+    assert status == 3 and "--azure" in told, told
 
 
 DATA = Path(__file__).resolve().parents[2] / "src" / "cloudspartanx" / "data"

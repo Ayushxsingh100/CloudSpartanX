@@ -292,6 +292,12 @@ before. Lists of snapshots and accounts name the `cloud`. A key may now be 900 c
 file whose resources cannot be judged is refused with 400. The rules of a project are about AWS and
 do not run on an Azure file.
 
+## Snapshots of Google Cloud
+
+A file of `scan --gcp` is taken the same way. It has `"cloud": "gcp"`, `"region": "all"`, and its
+keys begin with `gcp:`. A read in `coverage` may be `off`, when the service is not switched on, and
+a zone or region has its own entry such as `compute:instances/europe-west1-b`.
+
 ## Status, incidents and data
 
 | Route (under `/v1`) | Who | What |

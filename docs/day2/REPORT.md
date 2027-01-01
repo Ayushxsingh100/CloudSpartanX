@@ -177,3 +177,62 @@ What I am honest about.
 - A name from Azure with terminal control characters was printed as it was, and a name with
   characters that a Windows pipe cannot write ended `scan` with an error. Both repaired; the second
   at the entry of the program, so it holds for every command.
+
+## Phase D: read Google Cloud
+
+What works, with real output. Everything was run against a server on this computer that answers
+made-up data in the form of Google's documentation. **Real Google Cloud was never used.**
+
+`cloudspartanx scan --gcp --project shop-web-1 --snapshot-out gcp.json`, exit 2:
+
+```
+Simulated Google Cloud, project shop-web-1 (read-only):
+  compute:addresses                complete  1
+  compute:disks                    complete  2
+  compute:effective_firewalls      complete  0
+  compute:firewalls                complete  2
+  compute:instances                complete  2
+  compute:networks                 complete  1
+  compute:subnetworks              complete  1
+  iam:service_accounts             complete  1
+  project:rights                   complete  2
+  sql:instances                    complete  1
+  storage:bucket_rights            complete  0
+  storage:buckets                  complete  1
+Problems: 8
+  High     RDP_OPEN_TO_INTERNET port=3389 web-1
+  High     SSH_OPEN_TO_INTERNET port=22 web-1
+  Medium   RDP_OPEN_TO_INTERNET port=3389 job-1
+  Medium   SSH_OPEN_TO_INTERNET port=22 job-1
+  High     DEFAULT_ACCOUNT_WIDE_RIGHTS role=roles/editor roles/editor
+  High     DATABASE_OPEN_TO_INTERNET networks=everybody orders
+  Medium   DATABASE_WITHOUT_TLS tls=not needed orders
+  High     BUCKET_OPEN_TO_EVERYBODY rights=everybody shop-files
+Not checked (unknown, not clean):
+  Owner role: 1 member(s) where it cannot be told whether they are outside
+```
+
+What I am honest about.
+
+- **The forms of the answers come from documentation**, and some of it is thinner than for Azure.
+  How Google answers for a switched-off service was on no page I read; the field names of firewall
+  policy rules were not on the pages either. [GCP_SETUP.md](../GCP_SETUP.md) lists what is not
+  confirmed. No real sign-in of Google was run.
+- **The rights of the project are read with Cloud Asset**, because `projects.getIamPolicy` is a
+  `POST` and the point allows only `GET`. This needs one more service switched on.
+- **The price file holds little.** Google has no price list a program can read without a key.
+  Only persistent disk and public IPv4 rates could be read from the price pages, and the pages do
+  not name the region of the printed rate; I took it as `us-central1`. There is no server price,
+  so every total with a server says "at least". Unlike Azure, `tools/prices.py` cannot make the
+  file.
+- A firewall policy that could decide about a port makes the port Not checked, also when it only
+  denies. Roles from a folder or the organisation are not read.
+- Owners are mostly Not checked; Google does not say who is outside.
+- A key file is recognised by its content. A sign-in of the kind `external_account` is taken as it
+  is written.
+- For D-03, D-06 and D-08 to D-11 I wrote the code before I had seen the test fail. Each of
+  these tests was then run against the code of the commit before, and failed there. This is not
+  the order the run asks for.
+- New package: `google-auth[requests]==2.63.7`, only in the extra `gcp`. Older tests were not
+  changed.
+

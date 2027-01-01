@@ -54,6 +54,11 @@ def _listed(
     return (str(Decimal(str(value)) * times), "") if value else ("", f"no price for {entry}")
 
 
+def _list(value: Any) -> list[Any]:
+    """An uploaded file may hold anything where a list belongs."""
+    return value if isinstance(value, list) else []
+
+
 def prices_of(
     record: Mapping[str, Any], prices: Mapping[str, Any] | None
 ) -> list[tuple[str, str, Price]]:
@@ -74,7 +79,7 @@ def prices_of(
         if status == "RUNNING":  # an address of a server costs, reserved or not
             found += [
                 (f"#address-{n}", "addresses", _listed(prices, "external_ip_hourly_usd", "in_use"))
-                for n, _ in enumerate(of.get("public_addresses") or [])
+                for n in range(len(_list(of.get("public_addresses"))))
             ]
         return found
     if kind == ("compute", "disk"):
@@ -89,8 +94,8 @@ def prices_of(
             return []
         if of.get("status") == "RESERVED":
             return [("", "addresses", _listed(prices, "external_ip_hourly_usd", "unused"))]
-        users = of.get("user_ids") or []
-        if of.get("status") == "IN_USE" and all("/instances/" in u for u in users):
+        users = _list(of.get("user_ids"))
+        if of.get("status") == "IN_USE" and all("/instances/" in str(u) for u in users):
             return []  # counted with the server that uses it
         return [("", "addresses", ("", "what uses it is not a server that was priced"))]
     name = KINDS.get(kind)

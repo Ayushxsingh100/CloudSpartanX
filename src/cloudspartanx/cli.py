@@ -127,6 +127,8 @@ def _watch_rounds(args: argparse.Namespace) -> int:
         raise ValueError("give exactly one of --fake, --aws, --azure or --gcp")
     if (args.azure or args.gcp) and (args.rules or args.connections or args.region):
         raise ValueError("--rules, --connections and --region are for AWS only")
+    if args.gcp and args.subscription:
+        raise ValueError("--subscription is for --azure, not for --gcp")
     if args.gcp_project and not args.gcp:
         raise ValueError("--gcp-project needs --gcp")
     every = _every(args.every)
