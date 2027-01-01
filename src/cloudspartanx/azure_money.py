@@ -15,6 +15,10 @@ from pathlib import Path
 from typing import Any, Final
 
 HOURS_PER_MONTH: Final = Decimal(730)
+NOTE: Final = (
+    "Estimate from Azure pay-as-you-go list prices only; it is without traffic, taxes and "
+    "discounts. Linux servers, managed disks and public IPv4 addresses only."
+)
 READS: Final = ("compute:virtual_machines", "compute:disks", "network:public_addresses")
 # The kinds that cost money. Databases and storage are named, and have no price here.
 KINDS: Final = {

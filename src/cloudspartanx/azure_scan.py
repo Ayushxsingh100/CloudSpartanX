@@ -82,6 +82,7 @@ class _Scan:
         digest = hmac.new(key, client.subscription.encode(), hashlib.sha256).hexdigest()
         self.account = AccountRef(digest, client.subscription[-4:])
         self.records: list[Record] = []
+        self.seen: set[str | None] = set()
         self.not_checked: list[str] = []
         self.coverage: dict[str, str] = {}
 
@@ -123,6 +124,19 @@ class _Scan:
             self.not_checked.append(f"{read}: an item without an id was not read")
             self.coverage[read] = "partial"
             return None
+        key = build_resource_key(
+            provider="azure",
+            account_hash=self.account.account_hash,
+            region="all",
+            service=service,
+            resource_type=resource_type,
+            aws_id=short,
+        )
+        if key in self.seen:  # a page that moved while it was read: something may be missing
+            self.not_checked.append(f"{read}: an item was listed twice")
+            self.coverage[read] = "partial"
+            return short
+        self.seen.add(key)
         tags = item.get("tags")
         # Masked first: the filter would hide only the end of an id, and leave its start.
         listed = [{"Key": k, "Value": _mask(str(v))} for k, v in _dict(tags).items()]
@@ -130,14 +144,7 @@ class _Scan:
         where = location or item.get("location")
         self.records.append(
             {
-                "key": build_resource_key(
-                    provider="azure",
-                    account_hash=self.account.account_hash,
-                    region="all",
-                    service=service,
-                    resource_type=resource_type,
-                    aws_id=short,
-                ),
+                "key": key,
                 "service": service,
                 "resource_type": resource_type,
                 "aws_id": short,
@@ -170,7 +177,13 @@ class _Scan:
                 "virtual_network",
                 read,
                 item,
-                {"address_prefixes": space if isinstance(space, list) else None},
+                {
+                    "address_prefixes": (
+                        [_mask(p) for p in space if isinstance(p, str)]
+                        if isinstance(space, list)
+                        else None
+                    )
+                },
             )
             for subnet in _dicts(properties.get("subnets")):
                 inner = subnet.get("properties")

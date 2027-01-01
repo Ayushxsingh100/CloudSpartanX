@@ -1,0 +1,243 @@
+"""``check`` on Terraform code of ``azurerm`` (second day, C-12).
+
+Newly opening SSH, RDP or a database port to the internet is Block. A change is a Pass only when it
+is in ``PASS_CHANGES``. Everything else is Not checked. Only what is written out in the code is
+read: a value from a variable or another block is unknown.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Final
+
+from core.terraform_model.config import ParseStatus, load_configuration
+from core.terraform_model.hcl.ast import Attribute, Block
+
+from cloudspartanx.azure_checks import OPEN, PORTS, _ranges, judge_group
+
+_TAGS: Final = "no rule of this check reads tags, and they open and remove nothing"
+_TEXT: Final = "a description is a note and opens nothing"
+_HTTPS: Final = "a Pass only when HTTPS becomes required, never the other way"
+_CLOSE: Final = "a Pass only when the public network access is switched off"
+
+# Kind of resource -> setting -> why a change of it may be a Pass. Nothing else may.
+PASS_CHANGES: Final[dict[str, dict[str, str]]] = {
+    "azurerm_resource_group": {},
+    "azurerm_virtual_network": {},
+    "azurerm_network_security_group": {},
+    "azurerm_network_security_rule": {"description": _TEXT},
+    "azurerm_public_ip": {},
+    "azurerm_linux_virtual_machine": {},
+    "azurerm_managed_disk": {},
+    "azurerm_storage_account": {
+        "https_traffic_only_enabled": _HTTPS,
+        "enable_https_traffic_only": _HTTPS,
+        "public_network_access_enabled": _CLOSE,
+    },
+    "azurerm_mssql_server": {"public_network_access_enabled": _CLOSE},
+    "azurerm_postgresql_flexible_server": {"public_network_access_enabled": _CLOSE},
+}
+for _table in PASS_CHANGES.values():
+    _table["tags"] = _TAGS
+
+# The settings that pass in one direction only: (before, after).
+_ONE_WAY: Final = {_HTTPS: ("false", "true"), _CLOSE: ("true", "false")}
+_FIREWALLS: Final = re.compile(r"azurerm_\w*(sql|postgresql|mysql)\w*_firewall_rule")
+_GROUP_REFERENCE: Final = re.compile(r"(azurerm_network_security_group\.[\w-]+)\.name")
+_NAMES: Final = {22: "SSH", 3389: "RDP"}
+
+
+@dataclass
+class _Resource:
+    kind: str
+    written: dict[str, str]  # setting or inner block -> its text
+    inner: list[dict[str, str]] = field(default_factory=list)  # security_rule blocks
+    unclear: bool = False  # made by a loop: its rules are not all written out
+
+
+@dataclass
+class Verdict:
+    blocks: list[tuple[str, str]] = field(default_factory=list)  # (address, why)
+    existing: list[str] = field(default_factory=list)
+    not_checked: list[str] = field(default_factory=list)
+
+
+def _read(folder: Path) -> dict[str, _Resource] | None:
+    outcome = load_configuration(folder)
+    if outcome.status != ParseStatus.OK or outcome.configuration is None:
+        return None
+    files = {p.name: p.read_bytes() for p in Path(folder).glob("*.tf")}
+
+    def text(node: Any) -> str:
+        raw = files.get(node.range.file, b"")[node.range.start_byte : node.range.end_byte]
+        return raw.replace(b"\r\n", b"\n").decode("utf-8", "replace").strip()
+
+    found: dict[str, _Resource] = {}
+    for body in outcome.configuration.bodies.values():
+        for block in body.items:
+            if not (isinstance(block, Block) and block.type == "resource"):
+                continue
+            kind, name = (label.value for label in block.labels)
+            resource = _Resource(kind, {})
+            for number, item in enumerate(block.body.items):
+                if isinstance(item, Attribute):
+                    resource.written[item.name] = text(item.expr)
+                    continue
+                resource.written[f"{item.type}[{number}]"] = text(item)
+                if item.type == "security_rule":
+                    resource.inner.append(
+                        {i.name: text(i.expr) for i in item.body.items if isinstance(i, Attribute)}
+                    )
+                elif item.type == "dynamic":
+                    resource.unclear = True
+            resource.unclear |= bool({"count", "for_each", "security_rule"} & set(resource.written))
+            found[f"{kind}.{name}"] = resource
+    return found
+
+
+def _literal(text: str | None) -> Any:
+    """The value when it is written out, else None."""
+    if text is None or "${" in text or "%{" in text:
+        return None
+    try:
+        return json.loads(re.sub(r",\s*\]$", "]", text))
+    except ValueError:
+        return None
+
+
+def _values(written: dict[str, str], one: str, many: str) -> list[str] | None:
+    if one in written:
+        value = _literal(written[one])
+        return [value] if isinstance(value, str) else None
+    value = _literal(written.get(many))
+    ok = isinstance(value, list) and all(isinstance(v, str) for v in value)
+    return value if ok and value else None
+
+
+def _rule(written: dict[str, str]) -> dict[str, Any]:
+    """A rule as the port judgement of a snapshot reads it."""
+    priority = _literal(written.get("priority"))
+    protocol = _literal(written.get("protocol"))
+    sources = _values(written, "source_address_prefix", "source_address_prefixes")
+    groups = [k for k in written if k.startswith("source_application_security_group")]
+    return {
+        "direction": _literal(written.get("direction")),
+        "access": _literal(written.get("access")),
+        "priority": priority if isinstance(priority, int) else None,
+        "protocol": {"tcp": "Tcp", "udp": "Udp"}.get(str(protocol).lower(), protocol),
+        "source_prefixes": sources,
+        "source_groups": groups,
+        "source_ports": _values(written, "source_port_range", "source_port_ranges"),
+        "destination_ports": _values(written, "destination_port_range", "destination_port_ranges"),
+        "destination_prefixes": _values(
+            written, "destination_address_prefix", "destination_address_prefixes"
+        ),
+    }
+
+
+def _groups(resources: dict[str, _Resource]) -> dict[str, list[dict[str, Any]]]:
+    """Each security group with its rules, inline and apart."""
+    named = {
+        _literal(r.written.get("name")): address
+        for address, r in resources.items()
+        if r.kind == "azurerm_network_security_group" and _literal(r.written.get("name"))
+    }
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for address, resource in resources.items():
+        if resource.kind == "azurerm_network_security_group":
+            rules = groups.setdefault(address, [])
+            rules += [_rule(inner) for inner in resource.inner]
+            if resource.unclear and ({"security_rule"} & set(resource.written)):
+                written = resource.written.get("security_rule", "")
+                if written.strip() != "[]":
+                    rules.append(_rule({}))  # rules that cannot be seen
+            if any(k.startswith("dynamic[") for k in resource.written):
+                rules.append(_rule({}))
+        elif resource.kind == "azurerm_network_security_rule":
+            written = resource.written.get("network_security_group_name", "")
+            reference = _GROUP_REFERENCE.fullmatch(written)
+            group = reference[1] if reference else named.get(_literal(written), written or address)
+            rule = _rule(resource.written)
+            if resource.unclear:  # it may not be made at all
+                rule["priority"] = None
+            groups.setdefault(group, []).append(rule)
+    return groups
+
+
+def _open(rules: list[dict[str, Any]]) -> set[int]:
+    # A rule that only lets in, and is not clear, can close nothing: it is left out here.
+    usable = [r for r in rules if not (r["access"] == "Allow" and r["priority"] is None)]
+    return {port for port in PORTS if judge_group(usable, port) == OPEN}
+
+
+def _wide(resource: _Resource | None) -> bool:
+    if resource is None or resource.unclear or not _FIREWALLS.fullmatch(resource.kind):
+        return False
+    rule = {
+        "start_address": _literal(resource.written.get("start_ip_address")),
+        "end_address": _literal(resource.written.get("end_ip_address")),
+    }
+    return _ranges([rule])[0]
+
+
+def _judge_ports(old: dict[str, _Resource], new: dict[str, _Resource], verdict: Verdict) -> None:
+    before, after = _groups(old), _groups(new)
+    for group, rules in sorted(after.items()):
+        was = _open(before.get(group, []))
+        for port in sorted(_open(rules)):
+            what = f"port {port} ({_NAMES.get(port, 'database')})"
+            if port in was:
+                verdict.existing.append(f"{group}: {what} was already open to the internet")
+            else:
+                verdict.blocks.append((group, f"{what} is newly open to the internet"))
+    for address, resource in sorted(new.items()):
+        if _wide(resource):
+            why = "the database is open to the internet by this firewall rule"
+            if _wide(old.get(address)):
+                verdict.existing.append(f"{address}: {why}, as before")
+            else:
+                verdict.blocks.append((address, why))
+
+
+def _may_pass(resource: _Resource, name: str, before: str | None, after: str | None) -> bool:
+    reason = PASS_CHANGES.get(resource.kind, {}).get(name)
+    if reason is None:
+        return False
+    return reason not in _ONE_WAY or (before, after) == _ONE_WAY[reason]
+
+
+def is_azure(old_dir: Path, new_dir: Path) -> tuple[bool, bool]:
+    """(some resource is of Azure, every resource is of Azure)."""
+    kinds = [r.kind for d in (old_dir, new_dir) for r in (_read(d) or {}).values()]
+    azure = [k.startswith("azurerm_") for k in kinds]
+    return any(azure), bool(azure) and all(azure)
+
+
+def judge(
+    old_dir: Path, new_dir: Path, outside: Callable[[Path], list[str]] | None = None
+) -> Verdict:
+    """What newly opens a port, and every change that is not proven harmless."""
+    verdict = Verdict()
+    old, new = _read(old_dir), _read(new_dir)
+    if old is None or new is None:
+        verdict.not_checked.append("a folder could not be read as Terraform code")
+        return verdict
+    _judge_ports(old, new, verdict)
+    if outside is not None and outside(old_dir) != outside(new_dir):
+        verdict.not_checked.append("changed code outside the resources is not judged")
+    for address in sorted(set(old) | set(new)):
+        before, after = old.get(address), new.get(address)
+        if before is None or after is None:
+            word = "added" if before is None else "removed"
+            verdict.not_checked.append(f"{address}: a resource was {word}, which is not judged")
+            continue
+        for name in sorted(set(before.written) | set(after.written)):
+            was, now = before.written.get(name), after.written.get(name)
+            if was != now and not _may_pass(after, name, was, now):
+                setting = name.split("[")[0]
+                verdict.not_checked.append(f"changed attribute not judged: {address}.{setting}")
+    return verdict

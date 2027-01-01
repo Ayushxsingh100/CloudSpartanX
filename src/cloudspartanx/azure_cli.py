@@ -23,6 +23,7 @@ from cloudspartanx.azure_client import (
     url_of,
 )
 from cloudspartanx.azure_scan import scan_azure
+from cloudspartanx.finding_states import Store
 from cloudspartanx.scan_set import SCAN_SET_SCHEMA, write_scan_set
 from cloudspartanx.snapshot import write_snapshot
 
@@ -130,6 +131,13 @@ def _report(snapshot: dict[str, Any], path: Path) -> bool:
 
 def run_scan(args: argparse.Namespace) -> int:
     """``scan --azure``: read each subscription and write what is there."""
+    # Options of the AWS scan. Taking one and doing nothing with it would mislead.
+    of_aws = "code profile region all_regions connections state state_s3 findings_out json"
+    for name in [*of_aws.split(), "guard_rules", "tags"]:
+        if getattr(args, name):
+            option = "--" + name.replace("_", "-")
+            print(f"Error: {option} is for an AWS scan, not for --azure", file=sys.stderr)
+            return 3
     asked = args.subscription or []
     if not asked or not (args.out or args.snapshot_out):
         print("Error: --azure needs --subscription, and --snapshot-out or --out", file=sys.stderr)
@@ -154,6 +162,10 @@ def run_scan(args: argparse.Namespace) -> int:
         else:
             path = Path(args.snapshot_out)
         write_snapshot(snapshot, path)
+        if args.data:  # the states of findings on this computer
+            store = Store(Path(args.data))
+            store.apply_scan(snapshot)
+            store.save()
         complete = _report(snapshot, path) and complete
     if not complete:
         print("Next: look at what was not checked. `azure connect check` tries every read.")

@@ -651,6 +651,29 @@ cloudspartanx mcp --root C:\path\to\terraform
 
 The server has four read-only tools: check two folders, explain a finding, show the impact, estimate the cost. It reads only below the folders you name, and it has no network port.
 
+## Read Azure
+
+Set it up with [AZURE_SETUP.md](AZURE_SETUP.md). It only reads. It has not been tried against real
+Azure.
+
+```
+cloudspartanx azure connect template
+cloudspartanx azure connect check --subscription <id>
+cloudspartanx scan --azure --subscription <id> --snapshot-out azure.json
+cloudspartanx findings --data DATA --snapshot azure.json
+cloudspartanx impact --snapshot azure.json --resource <key>
+cloudspartanx money today --snapshot azure.json
+cloudspartanx watch --azure --subscription <id> --data WATCH --once
+cloudspartanx upload --snapshot azure.json
+```
+
+* A scan names what is a problem and what is **Not checked**. Not checked is not clean.
+* A finding is solved only by a later scan that read and judged everything it needs.
+* `check` on code of `azurerm` only: newly opening SSH, RDP or a database port to the internet is
+  Block. Pass is possible for `tags`, the `description` of a security rule, requiring HTTPS on a
+  storage account, and switching off public network access of a storage account or database
+  server. Everything else is Not checked.
+
 ## Key safety rules
 
 - An unknown value is never a Pass.

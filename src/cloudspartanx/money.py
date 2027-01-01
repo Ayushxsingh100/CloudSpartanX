@@ -288,6 +288,10 @@ def cost_record(snapshot: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _note(snapshot: Mapping[str, Any]) -> str:
+    return azure_money.NOTE if cloud_of(snapshot) == "azure" else ESTIMATE_NOTE
+
+
 def _amounts(hourly: Decimal) -> dict[str, str]:
     return {
         "hourly_usd": str(hourly.quantize(_Q4, rounding=ROUND_HALF_UP)),
@@ -352,7 +356,7 @@ def cost_today(
         "unknown": sorted(unknown, key=lambda u: (u["name"], u["key"])),
         "not_read": unread,
         "items": items,
-        "note": ESTIMATE_NOTE,
+        "note": _note(snapshot),
     }
 
 
@@ -697,7 +701,7 @@ def emergency_view(
         "hourly_usd": today["hourly_usd"],
         "at_least": today["at_least"],
         "resources": sorted(_commands(snapshot, price_data), key=_dearest_first),
-        "note": ESTIMATE_NOTE,
+        "note": _note(snapshot),
     }
 
 

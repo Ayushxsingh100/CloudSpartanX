@@ -98,6 +98,12 @@ may pass is in `src/cloudspartanx/pass_table.py`, and a test changes each known 
   its environment. A backup file holds names, findings and token hashes: keep it private.
 - `stop-messages` holds the messages of the sender. A sender of an older version does not see it.
 
+- Azure is read with `GET` only, on a fixed address and listed paths; redirects are not
+  followed. The role of `azure connect template` holds only those read rights. No listed path
+  returns a key or a secret. The subscription and the ids of people are kept only as keyed hashes.
+- A server that stands for Azure (`CSX_AZURE_SIMULATE`) can only be on this computer, and gets no
+  real token.
+
 ## Packages
 
 Checked on 30 December 2026: `pip-audit` for `requirements-api.lock` and `npm audit` for `web/` found no known problem. All versions of the API image are fixed with hashes. See [PACKAGES.md](PACKAGES.md).
@@ -115,6 +121,7 @@ Checked on 30 December 2026: `pip-audit` for `requirements-api.lock` and `npm au
 ## Not yet verified / Out of scope
 
 - Real AWS account scanning (`--aws` tested only with `moto` / fakes).
+- Real Azure subscriptions: tested only with a local server that answers made-up data.
 - Live production hosting, TLS termination, and live Supabase SSO end-to-end.
 - Real AI model runs and adversarial red-teaming against live LLMs.
 - Automated `terraform apply` (not built; see `docs/decisions/0002-apply.md`).

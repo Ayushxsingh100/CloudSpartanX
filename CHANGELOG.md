@@ -4,6 +4,8 @@ All notable changes are recorded here. No `1.0` tag or release has been publishe
 
 ## Unreleased
 
+- **Second day, Phase C:** read Azure: `azure connect`, `scan --azure`, problems, the map, the life of findings, `watch --azure`, costs from dated price files of Microsoft's public list, and `check` on `azurerm` code. Tested only with a local server that stands for Azure. [Set it up](docs/AZURE_SETUP.md). Migration `0021`. New extra package `azure` (`azure-identity`).
+
 - **Second day, Phase B:** settings are checked at start; Kubernetes files for two stages (`cloudspartanx stages`), tried in `kind` on GitHub; a check that refuses migrations that would break the version before; Terraform code for AWS, never planned or applied, with our own review and a cost estimate; a release workflow that signs with GitHub's identity and runs only by hand; `admin` commands for backup, restore, passwords, keys, sessions and messages; a [runbook](docs/RUNBOOK.md). Migration `0020`. No new package.
 
 - **Second day, Phase A:** website pages for organisations, teams, invitations, approval rules and AI settings; the Jobs page checks a change and registers a fix; `tools/try_locally.py` and a story to Trusted in the user guide; `tools/mutate.py` with 35 mistakes put in on purpose. Repaired: one list of names took more than a minute with some hundred people and projects; a role taken away at the same moment as an approval could leave the approval counting; a crash could make a second ticket; two simulated scans shared no resource, so a fix could never become Trusted; blank or hidden-character names of organisations and teams were accepted. Errors say what to do next. Migrations `0014` to `0019`. No new package.

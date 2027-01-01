@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from cloudspartanx import azure_client
+from cloudspartanx.azure_check import PASS_CHANGES
 
 DATA = Path(__file__).resolve().parents[2] / "src" / "cloudspartanx" / "data"
 HASH = "a" * 64
@@ -155,6 +156,8 @@ def test_C_01_a_snapshot_says_its_cloud_and_an_old_one_counts_as_aws(api, csx, t
     status, text = csx("guardian", "--snapshot", path)
     assert status == 0 and "for AWS only" in text and "SSH_OPEN_TO_INTERNET" in text, text
     assert "CLOUDTRAIL" not in text, text
+    status, text = csx("drift", "--snapshot", path, "--state", path)
+    assert status == 3 and "AWS only" in text, text
 
 
 SUB = "11111111-2222-3333-4444-" + "5" * 12
@@ -551,6 +554,26 @@ def test_C_04_a_scan_reads_every_kind_and_all_pages(api, csx, azure, monkeypatch
     assert answer["cloud"] == "azure" and answer["resource_count"] == 16, answer
     status, told = csx("scan", "--azure")
     assert status == 3 and "--subscription" in told, told
+    base = ("scan", "--azure", "--subscription", SUB, "--snapshot-out", out)
+    for option, value in (("--code", "."), ("--region", "x"), ("--json", "j"), ("--tags", "a")):
+        status, told = csx(*base, option, value)
+        assert status == 3 and option in told, (option, told)
+    status, told = csx("scan", "--fake", "--code", ".", "--subscription", SUB)
+    assert status == 3 and "--azure" in told, told
+    address = _id("g", "Microsoft.Network", "publicIPAddresses", "twice")
+    net = _id("g", "Microsoft.Network", "virtualNetworks", "odd")
+    _listed(fake, "network:public_addresses", _item(address, {}), _item(address, {}))
+    odd = {"addressSpace": {"addressPrefixes": ["10.0.0.0/8", {"a": 1}]}}
+    _listed(fake, "network:virtual_networks", _item(net, odd))
+    status, told = csx(*base, "--data", tmp_path / "data")
+    again = json.loads(out.read_text(encoding="utf-8"))
+    assert status == 2 and again["coverage"]["network:public_addresses"] == "partial", told
+    keys = [r["key"] for r in again["resources"]]
+    assert len(keys) == len(set(keys)), "one resource twice"
+    net = next(r for r in again["resources"] if r["resource_type"] == "virtual_network")
+    assert net["attributes"]["address_prefixes"] == ["10.0.0.0/8"], net
+    _ok(api(token, "POST", f"/v1/projects/{pid}/snapshots", again))
+    assert (tmp_path / "data" / "finding-states.json").is_file(), "--data was ignored"
 
 
 def test_C_05_each_read_has_its_own_state_and_a_slow_down_loses_no_page(
@@ -1133,6 +1156,7 @@ def test_C_11_costs_come_from_a_dated_price_file_and_unknown_stays_unknown(
     # + small disk 7.30/730 + big disk 21.90/730 + address 0.005 = 0.145
     assert cost["hourly_usd"] == "0.1450" and cost["price_date"] == "2026-12-01", cost
     assert cost["at_least"] is True and cost["monthly_label"] == "at least $105.85/month", cost
+    assert "Azure" in cost["note"] and "AWS" not in cost["note"], cost["note"]
     assert sorted(u["name"] for u in cost["unknown"]) == ["mute", "rare", "ultra", "win"]
     # No price file for the region: unknown, not nothing.
     (prices / "azure_prices_westeurope.json").unlink()
@@ -1187,3 +1211,188 @@ def test_C_11_the_tool_takes_only_the_plain_price_of_each_thing():
         ]
     )
     assert disks == {"disk_monthly_usd": {"Premium_LRS|P10": "21.68"}}, disks
+
+
+# One example of each kind the Pass table names: attribute -> (as it is, as it is changed to).
+EXAMPLES = {
+    "azurerm_resource_group": {"name": ('"a"', '"b"'), "location": ('"westeurope"', '"eastus"')},
+    "azurerm_virtual_network": {
+        "name": ('"v"', '"w"'),
+        "location": ('"westeurope"', '"eastus"'),
+        "address_space": ('["10.0.0.0/16"]', '["10.0.0.0/8"]'),
+        "dns_servers": ('["10.0.0.4"]', '["203.0.113.5"]'),
+    },
+    "azurerm_network_security_group": {
+        "name": ('"n"', '"m"'),
+        "location": ('"westeurope"', '"eastus"'),
+        "security_rule": ("[]", "var.rules"),
+    },
+    "azurerm_network_security_rule": {
+        "name": ('"r"', '"s"'),
+        "priority": ("200", "100"),
+        "direction": ('"Inbound"', '"Outbound"'),
+        "access": ('"Deny"', '"Allow"'),
+        "protocol": ('"Tcp"', '"*"'),
+        "source_port_range": ('"*"', '"1024"'),
+        "destination_port_range": ('"8080"', '"8081"'),
+        "source_address_prefix": ('"10.0.0.0/8"', '"VirtualNetwork"'),
+        "destination_address_prefix": ('"*"', '"10.0.0.4"'),
+        "network_security_group_name": ('"n"', '"m"'),
+        "description": ('"one"', '"two"'),
+    },
+    "azurerm_public_ip": {
+        "name": ('"p"', '"q"'),
+        "sku": ('"Standard"', '"Basic"'),
+        "allocation_method": ('"Static"', '"Dynamic"'),
+    },
+    "azurerm_linux_virtual_machine": {
+        "name": ('"vm"', '"vn"'),
+        "size": ('"Standard_B2s"', '"Standard_B4ms"'),
+        "disable_password_authentication": ("true", "false"),
+        "network_interface_ids": ('["a"]', '["a", "b"]'),
+        "custom_data": ('"eA=="', '"eQ=="'),
+    },
+    "azurerm_managed_disk": {
+        "name": ('"d"', '"e"'),
+        "disk_size_gb": ("32", "64"),
+        "storage_account_type": ('"Premium_LRS"', '"Standard_LRS"'),
+        "public_network_access_enabled": ("false", "true"),
+    },
+    "azurerm_storage_account": {
+        "name": ('"s"', '"t"'),
+        "account_tier": ('"Standard"', '"Premium"'),
+        "min_tls_version": ('"TLS1_2"', '"TLS1_0"'),
+        "https_traffic_only_enabled": ("true", "false"),
+        "enable_https_traffic_only": ("true", "false"),
+        "public_network_access_enabled": ("false", "true"),
+        "allow_nested_items_to_be_public": ("false", "true"),
+    },
+    "azurerm_mssql_server": {
+        "name": ('"s"', '"t"'),
+        "version": ('"12.0"', '"2.0"'),
+        "public_network_access_enabled": ("false", "true"),
+        "minimum_tls_version": ('"1.2"', '"1.0"'),
+    },
+    "azurerm_postgresql_flexible_server": {
+        "name": ('"s"', '"t"'),
+        "sku_name": ('"B_Standard_B1ms"', '"GP_Standard_D2s_v3"'),
+        "public_network_access_enabled": ("false", "true"),
+    },
+}
+
+
+def _tf(kind, attributes):
+    lines = "".join(f"  {name} = {value}\n" for name, value in attributes.items())
+    return f'resource "{kind}" "x" {{\n{lines}}}\n'
+
+
+def _checked(csx, tmp_path, name, old, new):
+    for side, text in (("old", old), ("new", new)):
+        folder = tmp_path / name / side
+        folder.mkdir(parents=True)
+        (folder / "main.tf").write_text(text, encoding="utf-8")
+    return csx("check", "--old", tmp_path / name / "old", "--new", tmp_path / name / "new")
+
+
+def _nsg_rule(name, **more):
+    of = {
+        "name": f'"{name}"',
+        "priority": "100",
+        "direction": '"Inbound"',
+        "access": '"Allow"',
+        "protocol": '"Tcp"',
+        "source_port_range": '"*"',
+        "destination_port_range": '"22"',
+        "source_address_prefix": '"*"',
+        "destination_address_prefix": '"*"',
+        "network_security_group_name": "azurerm_network_security_group.x.name",
+        **more,
+    }
+    return _tf("azurerm_network_security_rule", of).replace('"x" {', f'"{name}" {{', 1)
+
+
+def test_C_12_opening_a_dangerous_port_is_block_and_unproven_is_not_checked(csx, tmp_path):
+    nsg = _tf("azurerm_network_security_group", {"name": '"n"'})
+    inline = _nsg_rule("a").split("{", 1)[1].split("network_security_group_name")[0]
+    inline = nsg.replace("}\n", "  security_rule {" + inline + "  }\n}\n")
+    wall = _nsg_rule("wall", priority="90", access='"Deny"', destination_port_range='"*"')
+    sql = {"start_ip_address": '"0.0.0.0"', "end_ip_address": '"255.255.255.255"'}
+    blocked = {
+        "rule": (nsg, nsg + _nsg_rule("a")),
+        "inline": (nsg, inline),
+        "range": (nsg, nsg + _nsg_rule("a", destination_port_range='"3000-4000"')),
+        "wallgone": (nsg + _nsg_rule("a") + wall, nsg + _nsg_rule("a")),
+        "database": ("", _tf("azurerm_mssql_firewall_rule", sql)),
+    }
+    for name, (old, new) in blocked.items():
+        status, told = _checked(csx, tmp_path, name, old, new)
+        assert status == 1 and "Result: BLOCK" in told and "internet" in told, (name, told)
+        assert "INV-SEC" not in told, "a rule of AWS was said about Azure"
+    unproven = {
+        "shadowed": (nsg + wall, nsg + wall + _nsg_rule("a")),
+        "variable": (nsg, nsg + _nsg_rule("a", source_address_prefix="var.who")),
+        "web": (nsg, nsg + _nsg_rule("a", destination_port_range='"443"')),
+        "office": (nsg, nsg + _nsg_rule("a", source_address_prefix='"203.0.113.0/24"')),
+        "unknownwall": (
+            nsg + wall.replace('"90"', "var.p").replace("90", "var.p"),
+            nsg + wall.replace("90", "var.p") + _nsg_rule("a"),
+        ),
+        "already": (
+            nsg + _nsg_rule("a"),
+            nsg + _nsg_rule("a").replace('name = "a"', 'name = "renamed"'),
+        ),
+        "gone": (nsg + _nsg_rule("a"), nsg),
+        "other": ("", 'resource "azurerm_key_vault" "k" {\n  name = "k"\n}\n'),
+        "local": ("locals {\n  a = 1\n}\n" + nsg, "locals {\n  a = 2\n}\n" + nsg),
+    }
+    for name, (old, new) in unproven.items():
+        status, told = _checked(csx, tmp_path, name, old, new)
+        assert status == 2 and "Result: NOT_CHECKED" in told, (name, status, told)
+    assert "already open" in _checked(csx, tmp_path, "again", *unproven["already"])[1]
+    for side, words in (("old", "one"), ("new", "two")):
+        (tmp_path / "notes" / side).mkdir(parents=True)
+        (tmp_path / "notes" / side / "main.tf").write_text(nsg, encoding="utf-8")
+        (tmp_path / "notes" / side / "README.md").write_text(words, encoding="utf-8")
+    sides = (tmp_path / "notes" / "old", tmp_path / "notes" / "new")
+    status, told = csx("check", "--old", sides[0], "--new", sides[1])
+    assert status == 0 and "Result: PASS" in told, told
+    status, told = _checked(csx, tmp_path, "same", nsg + wall, nsg + wall)
+    assert status == 0 and "Result: PASS" in told, told
+
+
+def test_C_12_only_the_changes_of_the_short_table_may_pass(csx, tmp_path):
+    assert set(EXAMPLES) == set(PASS_CHANGES), sorted(PASS_CHANGES)
+    assert all(reason for table in PASS_CHANGES.values() for reason in table.values())
+    passed = []
+    for kind, attributes in EXAMPLES.items():
+        start = {name: old for name, (old, _new) in attributes.items()}
+        changes = {name: new for name, (_old, new) in attributes.items()}
+        changes["tags"] = '{ Owner = "x" }'
+        changes["count"] = "2"
+        changes["something_unknown"] = '"x"'
+        for name, new in changes.items():
+            status, told = _checked(
+                csx,
+                tmp_path,
+                f"{kind}-{name}",
+                _tf(kind, start),
+                _tf(kind, {**start, name: new}),
+            )
+            assert status in (0, 1, 2), told
+            if status == 0:
+                passed.append((kind, name))
+    # Every Pass is in the table, and what the table names does pass when tried the safe way.
+    assert all(name in PASS_CHANGES[kind] for kind, name in passed), passed
+    assert sorted(passed) == sorted(
+        [(kind, "tags") for kind in EXAMPLES] + [("azurerm_network_security_rule", "description")]
+    ), passed
+    # The safe way of the one-way settings passes; each was tried the unsafe way above.
+    for kind, name, old, new in (
+        ("azurerm_storage_account", "https_traffic_only_enabled", "false", "true"),
+        ("azurerm_storage_account", "public_network_access_enabled", "true", "false"),
+        ("azurerm_mssql_server", "public_network_access_enabled", "true", "false"),
+    ):
+        status, told = _checked(
+            csx, tmp_path, f"safe-{kind}-{name}", _tf(kind, {name: old}), _tf(kind, {name: new})
+        )
+        assert status == 0 and name in PASS_CHANGES[kind], told

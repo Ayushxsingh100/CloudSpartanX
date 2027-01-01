@@ -437,6 +437,9 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         return 3
     if args.azure:
         return azure_cli.run_scan(args)
+    if args.subscription or args.disks_need_own_key:
+        print("Error: --subscription and --disks-need-own-key need --azure", file=sys.stderr)
+        return 3
     if args.connections:
         if args.data:
             print("Error: with --connections use findings --data --scan-set", file=sys.stderr)

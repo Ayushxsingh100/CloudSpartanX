@@ -23,7 +23,7 @@ function addFolder(root, folder) {
 addFolder(join(repo, "engine"), "core");
 addFolder(join(repo, "engine"), "evidence");
 const modules = [
-  "__init__", "capacity", "change_rules", "checker", "clock", "cost", "direction_rules",
+  "__init__", "azure_check", "azure_checks", "capacity", "change_rules", "checker", "clock", "cost", "direction_rules",
   "engine_view", "expand", "pass_table", "rules", "safe_directions", "source_copy",
 ];
 for (const name of modules) {

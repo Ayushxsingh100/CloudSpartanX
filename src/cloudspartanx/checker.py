@@ -51,6 +51,7 @@ from core.terraform_model.normalize import (
 from core.terraform_model.security_rules import _FIELDS as SG_RULE_FIELDS
 from core.terraform_model.security_rules import CanonicalSecurityRule, index_rules
 
+from cloudspartanx import azure_check
 from cloudspartanx.capacity import CapacityReport, judge_capacity, still_open
 from cloudspartanx.direction_rules import DirectionReport, judge_directions
 from cloudspartanx.engine_view import engine_view, real_names
@@ -1188,8 +1189,14 @@ def check_folders(old_dir: Path, new_dir: Path) -> CheckReport:
             report.not_checked.extend(_changed_other_files(old_raw, new_raw))
         report.not_checked.extend(_values_from_variable_files(old_raw, new_raw, old_path, new_path))
 
-        _check_effective_folders(old_path, new_path, report)
-        report.cost = _cost_of_change(old_path, new_path)
+        some_azure, only_azure = azure_check.is_azure(old_path, new_path)
+        if only_azure:  # the rules of AWS say nothing about Azure
+            _check_azure(old_path, new_path, report)
+        else:
+            _check_effective_folders(old_path, new_path, report)
+            if some_azure:
+                _add_azure_blocks(azure_check.judge(old_path, new_path), report)
+            report.cost = _cost_of_change(old_path, new_path)
         if report.cost and "label" in report.cost:
             # Names inside the expanded copy mean nothing to a person.
             for exp in (new_exp, old_exp):
@@ -1197,6 +1204,30 @@ def check_folders(old_dir: Path, new_dir: Path) -> CheckReport:
         _translate_report(report, old_exp, new_exp)
 
     return report
+
+
+def _add_azure_blocks(verdict: azure_check.Verdict, report: CheckReport) -> None:
+    report.existing_problems.extend(verdict.existing)
+    for address, why in verdict.blocks:
+        report.rules.append(RuleOutcome("AZURE-RULE", "", BLOCK, "", why, resource=address))
+        report.reasons.insert(0, f"AZURE-RULE: {address}: {why}")
+        report.outcome = BLOCK
+
+
+def _check_azure(old_path: Path, new_path: Path, report: CheckReport) -> None:
+    # Everything outside the resources. Other files are looked at by _changed_other_files.
+    verdict = azure_check.judge(old_path, new_path, lambda d: _snapshot_folder(d)[1:3])
+    report.not_checked.extend(_changed_other_files(old_path, new_path))
+    report.not_checked.extend(verdict.not_checked)
+    _add_azure_blocks(verdict, report)
+    if report.outcome == BLOCK:
+        return
+    if report.not_checked:
+        report.outcome = NOT_CHECKED
+        report.reasons.append(report.not_checked[0])
+    else:
+        report.outcome = PASS
+        report.reasons.append("only changes that the Azure table allows, and no port opened")
 
 
 def _cost_of_change(old_path: Path, new_path: Path) -> dict[str, Any] | None:

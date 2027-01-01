@@ -284,6 +284,14 @@ All take a token. A project of somebody else answers `404`.
 `GET /v1/messages` and `POST /v1/messages/read` `{"ids", "read"}` give the news of your projects.
 A token of one project sees only that project.
 
+## Snapshots of Azure
+
+`POST /v1/projects/{id}/snapshots` takes a file of `scan --azure`. It has `"cloud": "azure"` and
+`"region": "all"`, and its keys begin with `azure:`. A file without `cloud` counts as AWS, as
+before. Lists of snapshots and accounts name the `cloud`. A key may now be 900 characters long. A
+file whose resources cannot be judged is refused with 400. The rules of a project are about AWS and
+do not run on an Azure file.
+
 ## Status, incidents and data
 
 | Route (under `/v1`) | Who | What |
