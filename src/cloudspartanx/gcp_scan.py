@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 from typing import Any, Final
 from urllib.parse import urlencode
 
@@ -28,9 +29,23 @@ Record = dict[str, Any]
 _FAILURES: Final = (GcpError, GcpRefusedError)
 
 
+_ADDRESS: Final = re.compile(r"[\w.+%-]+@[\w-]+(?:\.[\w-]+)+")
+_LONG_NUMBER: Final = re.compile(r"\d{9,}")  # project and organisation numbers are this long
+
+
 def _printable(text: str) -> str:
-    """A name from a cloud is data: nothing in it may steer a terminal."""
-    return "".join(c if c.isprintable() else "?" for c in text)
+    """A name from a cloud is data: nothing in it may steer a terminal, and no address of a
+    person or an account and no long number is kept. A short hash keeps two names apart."""
+
+    def number(match: re.Match[str]) -> str:
+        found = match.group(0)
+        return f"********{found[-4:]}~{hashlib.sha256(found.encode()).hexdigest()[:8]}"
+
+    def address(match: re.Match[str]) -> str:
+        return f"********@~{hashlib.sha256(match.group(0).lower().encode()).hexdigest()[:8]}"
+
+    text = "".join(c if c.isprintable() else "?" for c in text)
+    return _LONG_NUMBER.sub(number, _ADDRESS.sub(address, text))
 
 
 def _dict(value: Any) -> dict[str, Any]:
@@ -85,6 +100,8 @@ class _Scan:
         self.account = AccountRef(digest, client.project[-4:])
         self.records: list[Record] = []
         self.by_id: dict[str, Record] = {}
+        # What Google calls a thing, for the next request. What is written may be masked.
+        self.real: dict[str, str] = {}
         self.not_checked: list[str] = []
         self.coverage: dict[str, str] = {}
 
@@ -215,7 +232,7 @@ class _Scan:
                 "compute",
                 "network",
                 read,
-                f"global/networks/{name}",
+                f"global/networks/{_printable(name)}",
                 name,
                 {"auto_subnets": _flag(item.get("autoCreateSubnetworks"))},
             )
@@ -227,7 +244,7 @@ class _Scan:
                 "compute",
                 "subnetwork",
                 read,
-                f"{scope}/subnetworks/{name}",
+                f"{scope}/subnetworks/{_printable(name)}",
                 name,
                 {
                     "network_id": self.short(item.get("network")),
@@ -245,7 +262,7 @@ class _Scan:
                 "compute",
                 "firewall",
                 read,
-                f"global/firewalls/{name}",
+                f"global/firewalls/{_printable(name)}",
                 name,
                 {
                     "network_id": self.short(item.get("network")),
@@ -270,6 +287,7 @@ class _Scan:
     def instances(self, read: str) -> None:
         for scope, item in self.zoned(read, "instances"):
             name = str(item.get("name") or "")
+            self.real[f"{scope}/instances/{_printable(name)}"] = name
             cards = item.get("networkInterfaces")
             told = isinstance(cards, list)
             cards = _dicts(cards)
@@ -278,7 +296,7 @@ class _Scan:
                 "compute",
                 "instance",
                 read,
-                f"{scope}/instances/{name}",
+                f"{scope}/instances/{_printable(name)}",
                 name,
                 {
                     "machine_type": _last(item.get("machineType")),
@@ -287,13 +305,13 @@ class _Scan:
                     "network_ids": self.shorts([c.get("network") for c in cards]) if told else None,
                     "subnetwork_ids": self.shorts([c.get("subnetwork") for c in cards]),
                     "private_addresses": (
-                        sorted(str(c["networkIP"]) for c in cards if c.get("networkIP"))
+                        sorted(_printable(str(c["networkIP"])) for c in cards if c.get("networkIP"))
                         if told
                         else None
                     ),
                     "public_addresses": (
                         sorted(
-                            str(a["natIP"])
+                            _printable(str(a["natIP"]))
                             for c in cards
                             for a in _dicts(c.get("accessConfigs"))
                             if a.get("natIP")
@@ -306,7 +324,9 @@ class _Scan:
                         self.hidden(str(a.get("email"))) for a in _dicts(accounts) if a.get("email")
                     ),
                     "disk_ids": self.shorts([d.get("source") for d in _dicts(item.get("disks"))]),
-                    "interfaces": sorted(str(c.get("name")) for c in cards if c.get("name")),
+                    "interfaces": sorted(
+                        _printable(str(c.get("name"))) for c in cards if c.get("name")
+                    ),
                     "policy_told": False,
                 },
                 region=_region_of(scope),
@@ -318,7 +338,8 @@ class _Scan:
         servers = [r for r in self.records if r["read"] == "compute:instances"]
         self.needs(read, "compute:instances")
         for record in servers:
-            _, zone, _, name = record["aws_id"].split("/")
+            zone = record["aws_id"].split("/")[1]
+            name = self.real[record["aws_id"]]
             every = bool(record["attributes"]["interfaces"])
             for card in record["attributes"]["interfaces"]:
                 url = url_of(read, self.client.project, zone=zone, instance=name)
@@ -364,7 +385,7 @@ class _Scan:
                 "compute",
                 "disk",
                 read,
-                f"{scope}/disks/{name}",
+                f"{scope}/disks/{_printable(name)}",
                 name,
                 {
                     "size_gb": _number(item.get("sizeGb")),
@@ -385,7 +406,7 @@ class _Scan:
                 "compute",
                 "address",
                 read,
-                f"{scope}/addresses/{name}",
+                f"{scope}/addresses/{_printable(name)}",
                 name,
                 {
                     "ip_address": _text(item.get("address")),
@@ -399,6 +420,7 @@ class _Scan:
     def buckets(self, read: str) -> None:
         for item in self.listed(read):
             name = str(item.get("name") or "")
+            self.real[f"buckets/{_printable(name)}"] = name
             iam = item.get("iamConfiguration")
             of = _dict(iam)
             acl = item.get("acl")
@@ -406,7 +428,7 @@ class _Scan:
                 "storage",
                 "bucket",
                 read,
-                f"buckets/{name}",
+                f"buckets/{_printable(name)}",
                 name,
                 {
                     "public_access_prevention": (
@@ -434,14 +456,14 @@ class _Scan:
                     "public_roles": [],
                     "public_with_condition": [],
                 },
-                region=str(item.get("location") or "unknown").lower(),
+                region=_printable(str(item.get("location") or "unknown").lower()),
                 tags=item.get("labels"),
             )
 
     def bucket_rights(self, read: str) -> None:
         self.needs(read, "storage:buckets")
         for record in [r for r in self.records if r["read"] == "storage:buckets"]:
-            name = record["aws_id"].split("/", 1)[1]
+            name = self.real[record["aws_id"]]
             try:
                 answer = self.client.page(url_of(read, self.client.project, bucket=name))
             except _FAILURES as exc:  # the next bucket is still asked
@@ -469,7 +491,7 @@ class _Scan:
                 "sql",
                 "instance",
                 read,
-                f"instances/{name}",
+                f"instances/{_printable(name)}",
                 name,
                 {
                     "engine": _text(item.get("databaseVersion")),
@@ -489,7 +511,7 @@ class _Scan:
                     "ssl_mode": _text(of.get("sslMode")),
                     "require_ssl": _flag(of.get("requireSsl")),
                 },
-                region=str(item.get("region") or "unknown"),
+                region=_printable(str(item.get("region") or "unknown")),
                 tags=settings.get("userLabels"),
             )
 

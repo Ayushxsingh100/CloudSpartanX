@@ -421,3 +421,39 @@ def test_D_04_each_read_and_each_zone_has_its_own_state_and_off_is_not_clean(
 
 def _asked(fake, word):
     return [path for _, path, _ in fake.seen if word in path]
+
+
+def test_D_05_many_projects_each_with_its_own_state_and_nobody_is_named(
+    csx, server, monkeypatch, tmp_path
+):
+    fake = server()
+    monkeypatch.setenv("CSX_GCP_SIMULATE", fake.url)
+    _estate(fake)
+    other = "shop-data-2"
+    mate = "sam.mate@" + "example.org"
+    # Two machines whose names differ only in a project number, and names that hold an address.
+    one, two = f"job-{NUMBER}", "job-" + "5" * 12
+    vms = [_vm(one, labels={"Owner": mate, "Project": NUMBER}), _vm(two)]
+    _zoned(fake, "compute:instances", "instances", zones__europe_west1_b=vms)
+    _say(fake, "iam:service_accounts", {"accounts": [{"email": f"ci@{PROJECT}.iam.test"}]})
+    for path, answer in list(fake.answers.items()):  # the second project answers the same
+        fake.answers[path.replace(PROJECT, other)] = answer
+    refused = (403, {}, {"error": {"status": "PERMISSION_DENIED"}})
+    fake.answers[_path("compute:disks").replace(PROJECT, other)] = refused
+    folder = tmp_path / "out"
+    asked = ("--project", PROJECT, "--project", other, "--project", PROJECT)
+    status, told = csx("scan", "--gcp", *asked, "--out", folder)
+    assert status == 2, told
+    files = {p.name[:8]: p.read_text(encoding="utf-8") for p in folder.glob("gcp-*.json")}
+    assert sorted(files) == ["gcp-eb-1", "gcp-ta-2"], files.keys()  # the last four of each id
+    first, second = json.loads(files["gcp-eb-1"]), json.loads(files["gcp-ta-2"])
+    assert first["account_hash"] != second["account_hash"]
+    assert first["coverage"]["compute:disks"] == "complete", first["coverage"]
+    assert second["coverage"]["compute:disks"] == "failed", second["coverage"]
+    for text in (*files.values(), told):
+        for hidden in (NUMBER, "5" * 12, mate, PERSON, ROBOT, "sam.mate", "pat.person"):
+            assert hidden not in text, hidden
+    names = [r["name"] for r in first["resources"] if r["read"] == "compute:instances"]
+    assert len(names) == len(set(names)) == 2, "two machines became one"
+    keys = [r["key"] for r in first["resources"]]
+    assert len(keys) == len(set(keys)), keys
