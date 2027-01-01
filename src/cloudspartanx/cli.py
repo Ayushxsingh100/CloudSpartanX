@@ -1423,7 +1423,7 @@ def _impact_code(args: argparse.Namespace) -> int:
         for row in rows:
             print(format_code_line(row))
         if not rows:
-            print("  The state lists no AWS resource.")
+            print("  The state lists no resource.")
     return 0
 
 

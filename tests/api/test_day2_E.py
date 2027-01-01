@@ -735,3 +735,80 @@ def test_E_08_open_ports_and_public_storage_get_a_checked_repair_the_rest_a_pers
             "check", "--old", tmp_path / name / "old", "--new", tmp_path / name / "new"
         )
         assert status == wanted, (name, told)
+
+
+def _state(path, entries):
+    resources = [
+        {
+            "mode": "managed",
+            "type": kind,
+            "name": name,
+            "instances": [{"attributes": {"id": found, "admin_password": "kept-nowhere-1"}}],
+        }
+        for kind, name, found in entries
+    ]
+    path.write_text(json.dumps({"version": 4, "resources": resources}), encoding="utf-8")
+
+
+def test_E_09_azure_and_google_are_matched_with_the_code_through_the_state_file(
+    csx, server, monkeypatch, tmp_path
+):
+    path, _azure, _google = _three(tmp_path, server, monkeypatch)
+    out = tmp_path / "set"
+    csx("scan", "--fake", "--connections", path, "--out", out)
+    _, parts = _entries(out)
+    top = f"/subscriptions/{SUB}/resourceGroups/Web/providers"
+    nsg = f"{top}/Microsoft.Network/networkSecurityGroups/front"
+    elsewhere = f"{top}/Microsoft.Compute/virtualMachines/vm1".replace(SUB, "0" * 36)
+    zone = f"projects/{PROJECT}/zones/europe-west1-b"
+    cases = {
+        "shop-azure": (
+            [
+                ("azurerm_network_security_group", "front", nsg),
+                # The same names in another subscription are another resource.
+                ("azurerm_linux_virtual_machine", "other", elsewhere),
+            ],
+            # Written by hand: (name of the resource, state of the match, address, file and line)
+            [
+                ("front", "in_code", "azurerm_network_security_group.front", "main.tf:1"),
+                ("vm1", "not in the code", "", ""),
+            ],
+        ),
+        "shop-google": (
+            [
+                ("google_compute_instance", "web", f"{zone}/instances/web-1"),
+                ("google_storage_bucket", "files", "shop-files"),
+                (
+                    "google_compute_instance",
+                    "other",
+                    "projects/another-project/zones/us-central1-a/instances/job-1",
+                ),
+            ],
+            [
+                ("web-1", "in_code", "google_compute_instance.web", "main.tf:1"),
+                ("shop-files", "in_code", "google_storage_bucket.files", "main.tf:4"),
+                ("job-1", "not in the code", "", ""),
+            ],
+        ),
+    }
+    for name, (entries, expected) in cases.items():
+        code = tmp_path / name
+        code.mkdir()
+        text = "".join(f'resource "{k}" "{n}" {{\n  name = "x"\n}}\n' for k, n, _ in entries)
+        (code / "main.tf").write_text(text, encoding="utf-8", newline="\n")
+        _state(tmp_path / f"{name}.tfstate", entries)
+        snapshot = out / parts[name]["snapshot_file"]
+        records = json.loads(snapshot.read_text(encoding="utf-8"))["resources"]
+        for called, status, address, place in expected:
+            # A disk can have the name of its server: the kind tells them apart.
+            key = next(
+                r["key"] for r in records if r["name"] == called and r["resource_type"] != "disk"
+            )
+            code_status, told = csx(
+                "impact", "--snapshot", snapshot, "--resource", key,
+                "--state", tmp_path / f"{name}.tfstate", "--code", code, "--json",
+            )  # fmt: skip
+            assert code_status == 0, told
+            row = next(r for r in json.loads(told)["code"] if r["key"] == key)
+            assert (row["status"], row["address"], row["detail"]) == (status, address, place), row
+            assert "kept-nowhere-1" not in told and SUB not in told, told
