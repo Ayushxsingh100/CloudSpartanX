@@ -271,7 +271,8 @@ def narrowed(before: str | None, after: str | None) -> bool:
 def _lets_in(resource: _Resource, name: str, text: str) -> bool:
     """Only a rule that allows may name fewer senders: a narrower deny lets more in."""
     if name.startswith("security_rule["):
-        return re.search(r'\baccess\s*=\s*"Allow"', text) is not None
+        # The text has its comments too: only one mention, and that one says Allow.
+        return re.findall(r"\baccess\s*=\s*(\S+)", text) == ['"Allow"']
     if resource.kind == "google_compute_firewall":
         return not any(path == "deny" for path, _ in resource.nested)
     return resource.written.get("access") == '"Allow"'

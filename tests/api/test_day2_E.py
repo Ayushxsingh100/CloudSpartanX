@@ -722,7 +722,11 @@ def test_E_08_open_ports_and_public_storage_get_a_checked_repair_the_rest_a_pers
         'source_address_prefix      = "*"', 'source_address_prefix      = "10.0.0.0/8"'
     )
     deny = nsg.replace('"Allow"', '"Deny"')
+    # A comment that says Allow does not make a deny rule one that lets in.
+    noted = deny.replace('"Deny"\n', '"Deny"\n    # was: access = "Allow"\n')
+    assert noted != deny
     cases = {
+        "noted-deny": (noted, noted.replace('prefix      = "*"', 'prefix      = "10.0.0.0/8"'), 2),
         "narrowed": (nsg, safe, 0),
         "widened": (safe, nsg, 1),
         "narrowed-deny": (deny, deny.replace('prefix      = "*"', 'prefix      = "10.0.0.0/8"'), 2),
@@ -812,3 +816,176 @@ def test_E_09_azure_and_google_are_matched_with_the_code_through_the_state_file(
             row = next(r for r in json.loads(told)["code"] if r["key"] == key)
             assert (row["status"], row["address"], row["detail"]) == (status, address, place), row
             assert "kept-nowhere-1" not in told and SUB not in told, told
+
+
+def test_E_10_watch_over_three_clouds_gives_the_hand_written_messages_for_a_day(
+    csx, server, monkeypatch, tmp_path
+):
+    from urllib.parse import urlsplit
+
+    import boto3
+    from moto import mock_aws
+
+    from cloudspartanx import azure_client, clock, gcp_client
+
+    azure, google = server(), server()
+    monkeypatch.setenv("CSX_AZURE_SIMULATE", azure.url)
+    monkeypatch.setenv("CSX_GCP_SIMULATE", google.url)
+    monkeypatch.setenv("CSX_TEST_EXTERNAL", "made-up-external-id")
+    path = tmp_path / "connections.toml"
+    path.write_text(
+        f'[[connections]]\nname = "shop-aws"\nrole_arn = "arn:aws:iam::{AWS_ACCOUNT}:role/csx"\n'
+        'external_id_env = "CSX_TEST_EXTERNAL"\nregions = ["us-east-1"]\n\n'
+        f'[[connections]]\nname = "shop-azure"\ncloud = "azure"\nsubscription = "{SUB}"\n\n'
+        f'[[connections]]\nname = "shop-google"\ncloud = "gcp"\nproject = "{PROJECT}"\n',
+        encoding="utf-8",
+    )
+    top = f"/subscriptions/{SUB}/resourceGroups/web/providers"
+    nsg = f"{top}/Microsoft.Network/networkSecurityGroups/front"
+    files = f"{top}/Microsoft.Storage/storageAccounts/shopfiles"
+    base = f"https://www.googleapis.com/compute/v1/projects/{PROJECT}"
+
+    def azure_says(read, *items):
+        spot = f"/subscriptions/{SUB}{azure_client.READS[read].path}"
+        azure.answers[spot] = (200, {}, {"value": list(items)})
+
+    def group(opened):
+        rule = {
+            "id": f"{nsg}/securityRules/ssh",
+            "name": "ssh",
+            "properties": {
+                "direction": "Inbound",
+                "access": "Allow",
+                "priority": 100,
+                "protocol": "Tcp",
+                "sourceAddressPrefix": "*",
+                "sourcePortRange": "*",
+                "destinationAddressPrefix": "*",
+                "destinationPortRange": "22",
+            },
+        }
+        inner = {"securityRules": [rule] if opened else [], "defaultSecurityRules": []}
+        azure_says("network:security_groups", {"id": nsg, "name": "front", "properties": inner})
+
+    def storage(public):
+        of = {
+            "supportsHttpsTrafficOnly": True,
+            "allowBlobPublicAccess": public,
+            "publicNetworkAccess": "Enabled",
+            "networkAcls": {"defaultAction": "Allow"},
+        }
+        item = {"id": files, "name": "shopfiles", "properties": of, "location": "westeurope"}
+        azure_says("storage:accounts", item)
+
+    def google_says(read, body, **names):
+        google.answers[urlsplit(gcp_client.url_of(read, PROJECT, **names)).path] = (200, {}, body)
+
+    def firewall(opened):
+        wall = {
+            "name": "ssh",
+            "network": f"{base}/global/networks/main",
+            "direction": "INGRESS",
+            "priority": 1000,
+            "sourceRanges": ["0.0.0.0/0"],
+            "allowed": [{"IPProtocol": "tcp", "ports": ["22"]}],
+        }
+        google_says("compute:firewalls", {"items": [wall] if opened else []})
+
+    def bucket(public):
+        rights = [{"role": "roles/storage.objectViewer", "members": ["allUsers"]}]
+        one = {"name": "shop-files", "location": "EU", "iamConfiguration": {}, "acl": []}
+        google_says("storage:buckets", {"items": [one]})
+        google_says("storage:bucket_rights", {"bindings": rights if public else []},
+                    bucket="shop-files")  # fmt: skip
+
+    time = [datetime.now(UTC).replace(microsecond=0)]
+    start = time[0]
+    monkeypatch.setattr(clock, "utc_now", lambda: time[0])
+    group(False)
+    storage(False)
+    firewall(False)
+    bucket(False)
+    messages = []
+    with mock_aws():
+        sts = boto3.client("sts", region_name="us-east-1")
+        role = sts.assume_role(
+            RoleArn=f"arn:aws:iam::{AWS_ACCOUNT}:role/csx", RoleSessionName="test"
+        )["Credentials"]
+        ec2 = boto3.client(
+            "ec2",
+            region_name="us-east-1",
+            aws_access_key_id=role["AccessKeyId"],
+            aws_secret_access_key=role["SecretAccessKey"],
+            aws_session_token=role["SessionToken"],
+        )
+        sg = ec2.create_security_group(GroupName="front", Description="front")["GroupId"]
+        ssh = {"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22,
+               "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}  # fmt: skip
+        rules = tmp_path / "rules.json"
+        status, told = csx(
+            "guard", "explain", "--rule", "port 22 must not be open to the internet", "--out", rules
+        )
+        assert status == 0, told
+        changes = {
+            8: lambda: ec2.authorize_security_group_ingress(GroupId=sg, IpPermissions=[ssh]),
+            16: lambda: firewall(True),
+            24: lambda: group(True),
+            32: lambda: storage(True),
+            40: lambda: bucket(True),
+            # Azure refuses one read for eight rounds: nothing is solved by that.
+            48: lambda: azure.answers.update(
+                {
+                    f"/subscriptions/{SUB}{azure_client.READS['network:security_groups'].path}": (
+                        403,
+                        {},
+                        {"error": {"code": "AuthorizationFailed"}},
+                    )
+                }
+            ),
+            56: lambda: group(True),
+            64: lambda: ec2.revoke_security_group_ingress(GroupId=sg, IpPermissions=[ssh]),
+            72: lambda: (group(False), storage(False)),
+            80: lambda: (firewall(False), bucket(False)),
+        }
+        for number in range(96):
+            time[0] = start + timedelta(minutes=15 * number)
+            if number in changes:
+                changes[number]()
+            status, told = csx(
+                "watch", "--once", "--fake", "--connections", path, "--rules", rules,
+                "--data", tmp_path / "d",
+            )  # fmt: skip
+            assert status in (0, 2), told
+            for line in told.splitlines():
+                if not line.startswith("Message: "):
+                    continue
+                subject, body = line.removeprefix("Message: ").split(" | ", 1)
+                if "guard cannot see" in subject or "guard sees again" in subject:
+                    messages.append((number, subject.removeprefix("CloudSpartanX: ")))
+                    continue
+                word, rule = subject.removeprefix("CloudSpartanX ").split(": ", 1)
+                rule = rule if rule.isupper() else "the port rule"
+                kind = body.split(" (...")[0]
+                messages.append((number, word, rule, kind, body.rsplit(" (", 1)[1].rstrip(")")))
+
+    aws = f"account ...{AWS_ACCOUNT[-4:]}, us-east-1"
+    az, gc = "Azure, account ...5555", "Google Cloud, connection shop-google"
+    port = "the port rule"
+    public, everybody = "STORAGE_PUBLIC_ACCESS_ALLOWED", "BUCKET_OPEN_TO_EVERYBODY"
+    # Written by hand from the day above.
+    assert sorted(messages) == sorted(
+        [
+            (8, "alert", port, "security group", aws),
+            (16, "alert", port, "firewall rule", gc),
+            (24, "alert", port, "security group", az),
+            (32, "alert", public, "storage account", az),
+            (40, "alert", everybody, "bucket", gc),
+            (50, f"guard cannot see: {az}"),
+            (56, f"guard sees again: {az}"),
+            (64, "solved", port, "security group", aws),
+            (72, "solved", port, "security group", az),
+            (72, "solved", public, "storage account", az),
+            (80, "solved", port, "firewall rule", gc),
+            (80, "solved", everybody, "bucket", gc),
+        ]
+    ), sorted(messages)
