@@ -310,3 +310,7 @@ export const readOrganisation = shape({ id: text, name: text, owner: flag });
 export const readTeam = shape({ id: text, name: text, members: list(text) });
 export const readPerson = shape({ user_id: text, display_name: text, administrator: flag, off: flag });
 export const readProjectTeam = shape({ id: text, name: text, role: text });
+
+export const readInvitation = shape({ id: text, role: text, expires_at: time, used: flag, revoked: flag });
+export const readNewInvitation = shape({ id: text, code: text, role: text, expires_at: time });
+export const readAccepted = shape({ project_id: text, role: text });

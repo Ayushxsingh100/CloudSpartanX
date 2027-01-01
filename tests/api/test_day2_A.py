@@ -80,3 +80,73 @@ def _open_without_project(page, name):
     menu = page.get_by_role("navigation", name="Project pages")
     menu.get_by_role("link", name=name, exact=True).click()
     _settled(page)
+
+
+def _use(page, code):
+    page.get_by_label("Invitation code").fill(code)
+    page.get_by_role("button", name="Use this code").click()
+
+
+def _make_code(page, role):
+    page.get_by_label("Role of the new member").select_option(label=role)
+    page.get_by_role("button", name="Make invitation").click()
+    shown = page.get_by_role("status").filter(has_text="shown only once")
+    code = shown.locator(".mono").inner_text()
+    shown.get_by_role("button", name="I have it").click()
+    return code
+
+
+def test_A_02_pages_for_invitations(api, site):
+    _, olga = api.user("Olga Owner")
+    _, ben = api.user("Ben Builder")
+    _, cara = api.user("Cara Late")
+    pid = api.project(olga, "shop")
+    path = f"/v1/projects/{pid}"
+
+    page = site()
+    _enter(page, olga)
+    _open(page, "Invitations")
+    first = _make_code(page, "Engineer")
+    assert first.startswith("inv_") and first not in _text(page)  # shown once
+
+    # Ben has no project yet. The code brings him in, and only once.
+    _sign_in_again(page, ben)
+    _open_without_project(page, "Invitations")
+    _use(page, first)
+    page.get_by_text("You are now in the project").wait_for()
+    assert [(p["id"], p["role"]) for p in _ok(api(ben, "GET", "/v1/projects"))["items"]] == [
+        (pid, "engineer")
+    ]
+    _sign_in_again(page, cara)
+    _open_without_project(page, "Invitations")
+    _use(page, first)  # already used
+    page.get_by_text("This code does not work").wait_for()
+    assert "Ask an Administrator of the project for a new one" in _text(page)
+    page.problems.clear()  # the refusal of the API is also in the console of the browser
+
+    # A code that was taken back, and one that is too old, get the same clear message.
+    _sign_in_again(page, olga)
+    _open(page, "Invitations")
+    taken, old = _make_code(page, "Viewer"), _make_code(page, "Auditor")
+    waiting = page.get_by_role("listitem").filter(has_text="Viewer")
+    waiting.get_by_role("button", name="Take it back").click()
+    waiting.get_by_text("taken back").wait_for()
+    api.sql(
+        "UPDATE invitations SET expires_at = now() - interval '1 day' "
+        "WHERE project_id = %s AND role = 'auditor'",
+        (pid,),
+    )
+    _sign_in_again(page, cara)
+    _open_without_project(page, "Invitations")
+    for code in (taken, old):
+        _use(page, code)
+        page.get_by_text("This code does not work").wait_for()
+        page.get_by_label("Invitation code").fill("")
+    page.problems.clear()
+    assert _ok(api(cara, "GET", "/v1/projects"))["items"] == []
+    states = _ok(api(olga, "GET", f"{path}/invitations"))["items"]
+    assert [(i["role"], i["used"], i["revoked"]) for i in states] == [
+        ("engineer", True, False),
+        ("viewer", False, True),
+        ("auditor", False, False),
+    ]
