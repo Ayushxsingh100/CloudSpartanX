@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import time
+from pathlib import Path
 from typing import Any, Final
 
 from cloudspartanx.ai_model import CappedOllama, model_text
@@ -151,8 +153,10 @@ def main() -> int:
     database_url = os.environ.get("CSX_DATABASE_URL", "").strip()
     observe.NUMBERS.count("csx_ai_requests_total", 0)
     observe.serve_program(database_url, ("csx_ai",))
+    alive = Path(tempfile.gettempdir()) / "csx-ai-alive"  # a health check looks at its time
     while True:
         try:
+            alive.touch()
             if run_once(database_url, cfg) is None:
                 time.sleep(POLL_SECONDS)
         except KeyboardInterrupt:

@@ -1,0 +1,130 @@
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {
+    "name": "cloudspartanx-worker",
+    "namespace": "cloudspartanx",
+    "labels": {
+      "app": "cloudspartanx-worker"
+    }
+  },
+  "spec": {
+    "replicas": 1,
+    "selector": {
+      "matchLabels": {
+        "app": "cloudspartanx-worker"
+      }
+    },
+    "strategy": {
+      "type": "RollingUpdate",
+      "rollingUpdate": {
+        "maxUnavailable": 0,
+        "maxSurge": 1
+      }
+    },
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "cloudspartanx-worker"
+        }
+      },
+      "spec": {
+        "automountServiceAccountToken": false,
+        "terminationGracePeriodSeconds": 150,
+        "securityContext": {
+          "runAsNonRoot": true,
+          "runAsUser": 10001,
+          "runAsGroup": 10001,
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        },
+        "containers": [
+          {
+            "name": "worker",
+            "image": "cloudspartanx",
+            "command": [
+              "python",
+              "-m",
+              "cloudspartanx_api.worker"
+            ],
+            "envFrom": [
+              {
+                "configMapRef": {
+                  "name": "cloudspartanx-settings"
+                }
+              }
+            ],
+            "env": [
+              {
+                "name": "CSX_DATABASE_URL",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "name": "csx-db-worker",
+                    "key": "CSX_DATABASE_URL"
+                  }
+                }
+              }
+            ],
+            "securityContext": {
+              "readOnlyRootFilesystem": true,
+              "allowPrivilegeEscalation": false,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              }
+            },
+            "resources": {
+              "requests": {
+                "cpu": "50m",
+                "memory": "128Mi"
+              },
+              "limits": {
+                "cpu": "1",
+                "memory": "512Mi"
+              }
+            },
+            "volumeMounts": [
+              {
+                "name": "tmp",
+                "mountPath": "/tmp"
+              }
+            ],
+            "livenessProbe": {
+              "exec": {
+                "command": [
+                  "python",
+                  "-c",
+                  "import os, sys, time; sys.exit(time.time() - os.path.getmtime('/tmp/csx-worker-alive') > 300)"
+                ]
+              },
+              "periodSeconds": 10,
+              "timeoutSeconds": 5,
+              "initialDelaySeconds": 20
+            },
+            "readinessProbe": {
+              "exec": {
+                "command": [
+                  "python",
+                  "-c",
+                  "import os, sys, time; sys.exit(time.time() - os.path.getmtime('/tmp/csx-worker-alive') > 300)"
+                ]
+              },
+              "periodSeconds": 10,
+              "timeoutSeconds": 5
+            }
+          }
+        ],
+        "volumes": [
+          {
+            "name": "tmp",
+            "emptyDir": {
+              "sizeLimit": "64Mi"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

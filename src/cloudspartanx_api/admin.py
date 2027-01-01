@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from pathlib import Path
 
 from cloudspartanx_api.auth import clamp_token_expiry, generate_api_token
 from cloudspartanx_api.check_config import PROGRAMS, check, stage_of
@@ -51,6 +52,36 @@ def broken_audit_chains(database_url: str) -> tuple[int, list[str]]:
         return len(chains), [c or "accounts" for c in chains if not verify_audit_chain(cur, c)]
 
 
+def migrate() -> int:
+    """The step before the programs start: the database tables, and a sign-in for each role."""
+    from alembic import command
+    from alembic.config import Config
+    from psycopg import sql
+
+    url = os.environ.get("CSX_MIGRATION_DATABASE_URL", "").strip()
+    passwords = {
+        role: os.environ.get(f"CSX_DB_{name}_PASSWORD", "")
+        for role, name in (
+            ("csx_api", "API"),
+            ("csx_worker", "WORKER"),
+            ("csx_sender", "SENDER"),
+            ("csx_ai", "AI"),
+        )
+    }
+    if not url or not passwords["csx_api"] or not passwords["csx_worker"]:
+        print("Error: set CSX_MIGRATION_DATABASE_URL, CSX_DB_API_PASSWORD and", file=sys.stderr)
+        print("CSX_DB_WORKER_PASSWORD, then run it again", file=sys.stderr)
+        return 1
+    command.upgrade(Config(str(Path(__file__).parent / "migrations" / "alembic.ini")), "head")
+    with connect(url, autocommit=True) as conn, conn.cursor() as cur:
+        for role, password in passwords.items():
+            if password:  # the sender and the AI worker are off without one
+                alter = sql.SQL("ALTER ROLE {} WITH LOGIN PASSWORD {}")
+                cur.execute(alter.format(sql.Identifier(role), sql.Literal(password)))
+    print("The database is up to date, and the programs can sign in.")
+    return 0
+
+
 def _check_config(program: str | None) -> int:
     """All programs share these settings here, so their roles are compared only for one."""
     asked = (program,) if program else PROGRAMS
@@ -72,6 +103,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--name", required=True, help="Display name (no email)")
     p.add_argument("--days", type=int, default=30, help="Token lifetime (1-90 days)")
     audit = sub.add_parser("check-audit", help="Check that no audit event was changed or removed")
+    sub.add_parser("migrate", help="Bring the database up to date and let the programs sign in")
     config = sub.add_parser("check-config", help="Say what is missing, wrong or dangerous")
     config.add_argument("--program", choices=PROGRAMS, help="Only this program (normally: all)")
     for command in (p, audit):
@@ -81,6 +113,8 @@ def main(argv: list[str] | None = None) -> int:
             or os.environ.get("CSX_DATABASE_URL", ""),
         )
     args = parser.parse_args(argv)
+    if args.command == "migrate":
+        return migrate()
     if args.command == "check-config":
         return _check_config(args.program)
     if not args.database_url:

@@ -1,0 +1,146 @@
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {
+    "name": "cloudspartanx-api",
+    "namespace": "cloudspartanx",
+    "labels": {
+      "app": "cloudspartanx-api"
+    }
+  },
+  "spec": {
+    "replicas": 2,
+    "selector": {
+      "matchLabels": {
+        "app": "cloudspartanx-api"
+      }
+    },
+    "strategy": {
+      "type": "RollingUpdate",
+      "rollingUpdate": {
+        "maxUnavailable": 0,
+        "maxSurge": 1
+      }
+    },
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "cloudspartanx-api"
+        }
+      },
+      "spec": {
+        "automountServiceAccountToken": false,
+        "terminationGracePeriodSeconds": 30,
+        "securityContext": {
+          "runAsNonRoot": true,
+          "runAsUser": 10001,
+          "runAsGroup": 10001,
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        },
+        "containers": [
+          {
+            "name": "api",
+            "image": "cloudspartanx",
+            "command": [
+              "uvicorn",
+              "cloudspartanx_api.app:app",
+              "--host",
+              "0.0.0.0",
+              "--port",
+              "8000",
+              "--no-access-log"
+            ],
+            "envFrom": [
+              {
+                "configMapRef": {
+                  "name": "cloudspartanx-settings"
+                }
+              }
+            ],
+            "env": [
+              {
+                "name": "CSX_DATABASE_URL",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "name": "csx-db-api",
+                    "key": "CSX_DATABASE_URL"
+                  }
+                }
+              }
+            ],
+            "securityContext": {
+              "readOnlyRootFilesystem": true,
+              "allowPrivilegeEscalation": false,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              }
+            },
+            "resources": {
+              "requests": {
+                "cpu": "50m",
+                "memory": "128Mi"
+              },
+              "limits": {
+                "cpu": "1",
+                "memory": "512Mi"
+              }
+            },
+            "volumeMounts": [
+              {
+                "name": "tmp",
+                "mountPath": "/tmp"
+              }
+            ],
+            "ports": [
+              {
+                "containerPort": 8000,
+                "name": "http"
+              }
+            ],
+            "livenessProbe": {
+              "httpGet": {
+                "path": "/healthz",
+                "port": 8000
+              },
+              "periodSeconds": 10,
+              "timeoutSeconds": 3,
+              "initialDelaySeconds": 10
+            },
+            "readinessProbe": {
+              "httpGet": {
+                "path": "/readyz",
+                "port": 8000
+              },
+              "periodSeconds": 2,
+              "timeoutSeconds": 3,
+              "failureThreshold": 2
+            },
+            "lifecycle": {
+              "preStop": {
+                "exec": {
+                  "command": [
+                    "python",
+                    "-c",
+                    "import time; time.sleep(5)"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "volumes": [
+          {
+            "name": "tmp",
+            "emptyDir": {
+              "sizeLimit": "64Mi"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

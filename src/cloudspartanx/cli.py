@@ -1992,6 +1992,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_mcp.set_defaults(func=_cmd_mcp)
 
     from cloudspartanx.approval_cli import add_commands
+    from cloudspartanx.stages import add_commands as add_stages
+
+    add_stages(sub)
 
     add_commands(sub)
 

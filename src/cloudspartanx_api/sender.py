@@ -13,11 +13,13 @@ import os
 import socket
 import ssl
 import sys
+import tempfile
 import time
 import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Final
 
 from cloudspartanx.webhook import (
@@ -191,8 +193,10 @@ def main() -> int:
     for result in ("sent", "waiting", "failed"):
         observe.NUMBERS.count("csx_messages_processed_total", 0, result=result)
     observe.serve_program(database_url, ("csx_message",))
+    alive = Path(tempfile.gettempdir()) / "csx-sender-alive"  # a health check looks at its time
     while True:
         try:
+            alive.touch()
             sent = send_next(settings) if settings else None
             if not run_connections(database_url) and sent is None:
                 time.sleep(POLL_SECONDS)

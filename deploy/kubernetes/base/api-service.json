@@ -1,0 +1,20 @@
+{
+  "apiVersion": "v1",
+  "kind": "Service",
+  "metadata": {
+    "name": "cloudspartanx-api",
+    "namespace": "cloudspartanx"
+  },
+  "spec": {
+    "selector": {
+      "app": "cloudspartanx-api"
+    },
+    "ports": [
+      {
+        "port": 8000,
+        "targetPort": 8000,
+        "name": "http"
+      }
+    ]
+  }
+}

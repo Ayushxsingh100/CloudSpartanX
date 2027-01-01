@@ -1,0 +1,135 @@
+{
+  "apiVersion": "batch/v1",
+  "kind": "Job",
+  "metadata": {
+    "name": "cloudspartanx-migrate",
+    "namespace": "cloudspartanx",
+    "labels": {
+      "app": "cloudspartanx-migrate"
+    }
+  },
+  "spec": {
+    "backoffLimit": 6,
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "cloudspartanx-migrate"
+        }
+      },
+      "spec": {
+        "automountServiceAccountToken": false,
+        "terminationGracePeriodSeconds": 30,
+        "securityContext": {
+          "runAsNonRoot": true,
+          "runAsUser": 10001,
+          "runAsGroup": 10001,
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        },
+        "containers": [
+          {
+            "name": "migrate",
+            "image": "cloudspartanx",
+            "command": [
+              "python",
+              "-m",
+              "cloudspartanx_api.admin",
+              "migrate"
+            ],
+            "envFrom": [
+              {
+                "configMapRef": {
+                  "name": "cloudspartanx-settings"
+                }
+              }
+            ],
+            "env": [
+              {
+                "name": "CSX_MIGRATION_DATABASE_URL",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "name": "csx-db-migrate",
+                    "key": "CSX_MIGRATION_DATABASE_URL"
+                  }
+                }
+              },
+              {
+                "name": "CSX_DB_API_PASSWORD",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "name": "csx-db-migrate",
+                    "key": "CSX_DB_API_PASSWORD"
+                  }
+                }
+              },
+              {
+                "name": "CSX_DB_WORKER_PASSWORD",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "name": "csx-db-migrate",
+                    "key": "CSX_DB_WORKER_PASSWORD"
+                  }
+                }
+              },
+              {
+                "name": "CSX_DB_SENDER_PASSWORD",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "name": "csx-db-migrate",
+                    "key": "CSX_DB_SENDER_PASSWORD",
+                    "optional": true
+                  }
+                }
+              },
+              {
+                "name": "CSX_DB_AI_PASSWORD",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "name": "csx-db-migrate",
+                    "key": "CSX_DB_AI_PASSWORD",
+                    "optional": true
+                  }
+                }
+              }
+            ],
+            "securityContext": {
+              "readOnlyRootFilesystem": true,
+              "allowPrivilegeEscalation": false,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              }
+            },
+            "resources": {
+              "requests": {
+                "cpu": "50m",
+                "memory": "128Mi"
+              },
+              "limits": {
+                "cpu": "500m",
+                "memory": "256Mi"
+              }
+            },
+            "volumeMounts": [
+              {
+                "name": "tmp",
+                "mountPath": "/tmp"
+              }
+            ]
+          }
+        ],
+        "volumes": [
+          {
+            "name": "tmp",
+            "emptyDir": {
+              "sizeLimit": "64Mi"
+            }
+          }
+        ],
+        "restartPolicy": "OnFailure"
+      }
+    }
+  }
+}

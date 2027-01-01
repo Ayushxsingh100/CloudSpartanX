@@ -1,12 +1,17 @@
 """Second day, phase B: ready to run on servers."""
 
+import json
 import os
 import subprocess
 import sys
 import uuid
+from pathlib import Path
+
+import psycopg
 
 from cloudspartanx_api.admin import main as admin
 
+ROOT = Path(__file__).resolve().parents[2]
 # Made in the test, so no key is written down anywhere.
 PASSWORD = uuid.uuid4().hex
 HOOK_KEY = uuid.uuid4().hex
@@ -124,4 +129,97 @@ def test_B_01_each_program_checks_itself_at_the_start(api):
         assert done.returncode != 0 and f"{program} does not start" in said, (program, said[-800:])
         assert f"{program}: dangerous: CSX_DATABASE_URL: " in said, (program, said[-800:])
         assert PASSWORD not in said
+    assert api(token, "GET", "/v1/me")[0] == 200
+
+
+def _rendered(csx, stage):
+    code, text = csx("stages", "show", stage, "--root", str(ROOT / "deploy" / "kubernetes"))
+    assert code == 0, text
+    objects = json.loads(text)["items"]
+    return {(o["kind"], o["metadata"]["name"]): o for o in objects}
+
+
+def _pods(objects):
+    for (kind, name), o in objects.items():
+        if kind in ("Deployment", "Job"):
+            yield name, o["spec"]["template"]
+
+
+def test_B_02_kubernetes_files_give_no_extra_rights_and_hold_no_secret(csx):
+    objects = _rendered(csx, "production")
+    assert sorted(name for name, _ in _pods(objects)) == [
+        "cloudspartanx-ai-worker",
+        "cloudspartanx-api",
+        "cloudspartanx-migrate",
+        "cloudspartanx-sender",
+        "cloudspartanx-worker",
+    ]
+    assert objects[("Deployment", "cloudspartanx-ai-worker")]["spec"]["replicas"] == 0
+    for name, pod in _pods(objects):
+        spec = pod["spec"]
+        assert spec["automountServiceAccountToken"] is False, name
+        assert spec["securityContext"]["runAsNonRoot"] is True, name
+        assert spec["securityContext"]["runAsUser"] == 10001, name
+        assert spec["securityContext"]["seccompProfile"] == {"type": "RuntimeDefault"}, name
+        for box in spec["containers"]:
+            locked = box["securityContext"]
+            assert locked["readOnlyRootFilesystem"] is True, name
+            assert locked["allowPrivilegeEscalation"] is False, name
+            assert locked["capabilities"] == {"drop": ["ALL"]}, name
+            limits, asked = box["resources"]["limits"], box["resources"]["requests"]
+            assert {"cpu", "memory"} <= set(limits) and {"cpu", "memory"} <= set(asked), name
+            if name != "cloudspartanx-migrate":  # a step that ends has no health check
+                assert box["livenessProbe"] and box["readinessProbe"], name
+            # A secret is named, never written down.
+            for value in box.get("env", []):
+                if any(w in value["name"] for w in ("URL", "PASSWORD", "SECRET", "KEY")):
+                    assert set(value) == {"name", "valueFrom"}, (name, value["name"])
+    assert not [k for k, _ in objects if k == "Secret"]
+    # Nothing gets in or out unless a rule says so, and each program has its rule.
+    rules = {n: o["spec"] for (k, n), o in objects.items() if k == "NetworkPolicy"}
+    closed = rules.pop("deny-all")
+    assert closed == {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]}
+    covered = {r["podSelector"]["matchLabels"]["app"] for r in rules.values()}
+    assert covered == {name for name, _ in _pods(objects)}
+    for name, rule in rules.items():
+        ports = sorted({p["port"] for e in rule.get("egress", []) for p in e["ports"]})
+        wanted = {"api": [53, 443, 5432], "sender": [53, 443, 5432]}
+        assert ports == wanted.get(name, [53, 5432]), name
+        assert ("ingress" in rule) == (name == "api"), name
+
+
+def test_B_03_a_command_shows_how_the_stages_differ(csx):
+    root = str(ROOT / "deploy" / "kubernetes")
+    code, text = csx("stages", "diff", "test", "production", "--root", root)
+    assert code == 0, text
+    lines = text.splitlines()
+    assert 'ConfigMap/cloudspartanx-settings data.CSX_ENVIRONMENT: "test" -> "production"' in lines
+    assert "Deployment/cloudspartanx-api spec.replicas: 1 -> 3" in lines
+    # Both stages are the same files with small changes: nothing exists in only one of them.
+    assert "only in" not in text and len(lines) < 15, text
+    same_code, same = csx("stages", "diff", "test", "test", "--root", root)
+    assert (same_code, same.strip()) == (0, "No difference between test and test.")
+    production = _rendered(csx, "production")[("ConfigMap", "cloudspartanx-settings")]["data"]
+    assert production["CSX_ENVIRONMENT"] == "production"
+    bad, said = csx("stages", "show", "live", "--root", root)
+    assert bad == 3 and "Next: choose one of: production, test" in said
+
+
+def test_B_02_the_migration_step_brings_the_database_up_and_lets_programs_sign_in(
+    api, capsys, monkeypatch
+):
+    owner = api.owner_url
+    _settings(monkeypatch, {"CSX_MIGRATION_DATABASE_URL": owner})
+    assert admin(["migrate"]) == 1  # without the passwords of the roles it does nothing
+    assert "CSX_DB_API_PASSWORD" in capsys.readouterr().err
+    words = {role: uuid.uuid4().hex for role in ("API", "WORKER")}
+    for name, word in words.items():
+        monkeypatch.setenv(f"CSX_DB_{name}_PASSWORD", word)
+    assert admin(["migrate"]) == 0, capsys.readouterr().err
+    said = capsys.readouterr().out
+    assert "up to date" in said and not any(w in said for w in words.values())
+    place = owner.split("@", 1)[1]
+    with psycopg.connect(f"postgresql://csx_worker:{words['WORKER']}@{place}") as conn:
+        assert conn.execute("SELECT current_user").fetchone()[0] == "csx_worker"
+    _, token = api.user("Mia Migration")
     assert api(token, "GET", "/v1/me")[0] == 200

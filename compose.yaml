@@ -39,21 +39,7 @@ services:
       CSX_DB_WORKER_PASSWORD: ${CSX_DB_WORKER_PASSWORD:?Run py -3.12 tools/dev_env.py first}
       CSX_DB_SENDER_PASSWORD: ${CSX_DB_SENDER_PASSWORD:-}
       CSX_DB_AI_PASSWORD: ${CSX_DB_AI_PASSWORD:-}
-    command:
-      - sh
-      - -ec
-      - |
-        alembic -c /opt/venv/lib/python3.12/site-packages/cloudspartanx_api/migrations/alembic.ini upgrade head
-        python -c "import os, psycopg; from psycopg import sql; \
-          conn = psycopg.connect(os.environ['CSX_MIGRATION_DATABASE_URL'], autocommit=True); \
-          cur = conn.cursor(); \
-          cur.execute(sql.SQL('ALTER ROLE csx_api WITH LOGIN PASSWORD {}').format(sql.Literal(os.environ['CSX_DB_API_PASSWORD']))); \
-          cur.execute(sql.SQL('ALTER ROLE csx_worker WITH LOGIN PASSWORD {}').format(sql.Literal(os.environ['CSX_DB_WORKER_PASSWORD']))); \
-          pw = os.environ.get('CSX_DB_SENDER_PASSWORD', ''); \
-          pw and cur.execute(sql.SQL('ALTER ROLE csx_sender WITH LOGIN PASSWORD {}').format(sql.Literal(pw))); \
-          pw = os.environ.get('CSX_DB_AI_PASSWORD', ''); \
-          pw and cur.execute(sql.SQL('ALTER ROLE csx_ai WITH LOGIN PASSWORD {}').format(sql.Literal(pw))); \
-          conn.close()"
+    command: ["python", "-m", "cloudspartanx_api.admin", "migrate"]
     depends_on:
       db:
         condition: service_healthy
