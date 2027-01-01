@@ -101,7 +101,8 @@ What I am honest about.
   the nodes. That is repaired.
 - The cost estimate leaves out the EKS cluster itself, which is a large part (no saved price).
 - The stream of B-04 asks a read again when it got no answer, as a client of several copies does.
-  It does not show that a write is never lost. In the run above no request had to be asked again.
+  It does not show that a write is never lost. In the run above no request had to be asked again;
+  in run 53153709191 four had to be, and none was lost.
 - The migration check reads SQL as text. It can miss a way to break the old version that it has no
   rule for, and data changes are not checked.
 - `backup` and `restore` need `pg_dump` of the server's version where they run. The image has none.

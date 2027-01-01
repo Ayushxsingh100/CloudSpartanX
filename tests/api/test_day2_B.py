@@ -837,6 +837,14 @@ def test_B_10_every_command_of_the_runbook_runs_in_trial_mode(csx, monkeypatch, 
             == []
         )
         assert look() == before, "a command of the runbook changed something"
+        # The kind job sets only what its kubectl commands need. Ours are not run there.
+        assert runbook.run(text, {}, "none") == []
+        sample = (
+            "## X\n```sh\nkubectl create secret generic s --from-env-file=$SECRETS\n"
+            'python -m cloudspartanx_api.admin backup "$BACKUP"\n```\n'
+        )
+        only = runbook.run(sample, {}, "kubectl")
+        assert len(only) == 1 and "SECRETS is not set" in only[0], only
         # A command nobody can try is a failure, never passed over.
         added = text + "\n## Broken chain\n```sh\nrm -rf /var/lib/postgresql\n```\n"
         assert runbook.run(added, values, "none") == [

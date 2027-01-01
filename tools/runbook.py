@@ -87,8 +87,12 @@ def run(text: str, values: Mapping[str, str], kind: str) -> list[str]:
     """Run the commands of one kind. Returns what failed."""
     wrong = []
     for heading, command in commands(text):
+        theirs = "kubectl" if command.startswith("kubectl ") else "ours"
+        # A command of the other kind does not run here: its form is looked at, not its names.
+        named = re.findall(r"\$([A-Z_]+)", command)
+        names = values if theirs == kind else dict.fromkeys(named, "x")
         try:
-            of, args = trial(command, values)
+            of, args = trial(command, names)
         except ValueError as exc:
             wrong.append(f"{heading}: {command}: {exc}")
             continue
