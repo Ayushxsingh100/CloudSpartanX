@@ -1701,12 +1701,14 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         if captured_at > now + timedelta(minutes=MAX_FUTURE_MINUTES):
             raise ApiError(400, "invalid_timestamp", "captured_at is in the future")
         for raw in body.resources:
-            problem = check_resource_record(raw, account_hash=body.account_hash, region=body.region)
+            problem = check_resource_record(
+                raw, account_hash=body.account_hash, region=body.region, cloud=body.cloud
+            )
             if problem:
                 raise ApiError(400, "invalid_resource", "Resource refused", problem)
         own_prefixes = (
-            f"aws:{body.account_hash.lower()}:{body.region.lower()}:",
-            f"aws:{body.account_hash.lower()}:global:",
+            f"{body.cloud}:{body.account_hash.lower()}:{body.region.lower()}:",
+            f"{body.cloud}:{body.account_hash.lower()}:global:",
         )
         if not all(f.resource_key.startswith(own_prefixes) for f in body.findings):
             raise ApiError(
@@ -1733,13 +1735,14 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             cur.execute(
                 """
                 INSERT INTO snapshots
-                  (project_id, account_hash, account_last4, region, captured_at,
+                  (cloud, project_id, account_hash, account_last4, region, captured_at,
                    is_complete, coverage, not_checked, payload, created_by)
-                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s)
-                RETURNING id, project_id, account_hash, account_last4, region,
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s)
+                RETURNING id, cloud, project_id, account_hash, account_last4, region,
                           captured_at, is_complete, coverage, not_checked, created_at
                 """,
                 (
+                    body.cloud,
                     pid,
                     body.account_hash,
                     body.account_last4,
@@ -2005,6 +2008,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         return {
             "id": snap_id,
             "source": "uploaded",
+            "cloud": snap_row["cloud"],
             "project_id": pid,
             "account_hash": snap_row["account_hash"],
             "account_last4": snap_row["account_last4"],
@@ -2034,7 +2038,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             _require_project_access(cur, principal, pid, action="read")
             cur.execute(
                 f"""
-                SELECT id, account_hash, account_last4, region, captured_at,
+                SELECT id, cloud, account_hash, account_last4, region, captured_at,
                        is_complete, coverage, not_checked, created_at
                 FROM snapshots
                 WHERE project_id = %s {after_sql}
@@ -2054,6 +2058,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 {
                     "id": str(r["id"]),
                     "source": "uploaded",
+                    "cloud": r["cloud"],
                     "account_hash": r["account_hash"],
                     "account_last4": r["account_last4"],
                     "region": r["region"],
@@ -2085,7 +2090,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             cur.execute(
                 """
                 SELECT DISTINCT ON (account_hash, region)
-                       id, account_hash, account_last4, region,
+                       id, cloud, account_hash, account_last4, region,
                        captured_at, is_complete, coverage
                 FROM snapshots
                 WHERE project_id = %s
@@ -2101,6 +2106,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             age_seconds = max(0, int((now - captured).total_seconds()))
             items.append(
                 {
+                    "cloud": r["cloud"],
                     "account_hash": r["account_hash"],
                     "account_last4": r["account_last4"],
                     "region": r["region"],

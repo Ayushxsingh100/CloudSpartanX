@@ -212,12 +212,29 @@ SNAPSHOT_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
         frozenset({"inline_policies", "policy_arns", "public_trust"}),
     ),
 }
+# The same for Azure. What a read of Azure may put into a snapshot.
+AZURE_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
+    ("network", "security_rule"): (
+        "network:security_groups",
+        frozenset({"direction", "access", "priority"}),
+    ),
+}
+SHAPES: Final = {"aws": SNAPSHOT_SHAPE, "azure": AZURE_SHAPE}
+
+
+def cloud_of(snapshot: dict[str, Any]) -> str:
+    """Which cloud a snapshot is from. One that names none is from before Azure: AWS."""
+    return str(snapshot.get("cloud") or "aws")
+
+
 _RECORD_FIELDS: Final[frozenset[str]] = frozenset(
     {"key", "service", "resource_type", "aws_id", "region", "name", "read", "attributes"}
 )
 
 
-def check_resource_record(rec: Any, *, account_hash: str, region: str) -> str | None:
+def check_resource_record(
+    rec: Any, *, account_hash: str, region: str, cloud: str = "aws"
+) -> str | None:
     """Return why an uploaded resource record is refused, or None when it is fine.
 
     Values are never repeated in the message, because a refused value may be a secret.
@@ -225,7 +242,7 @@ def check_resource_record(rec: Any, *, account_hash: str, region: str) -> str | 
     # ``tags`` is newer than the other fields, so a record without it is still accepted.
     if not isinstance(rec, dict) or set(rec) - {"tags"} != _RECORD_FIELDS:
         return "a resource record has missing or unknown fields"
-    shape = SNAPSHOT_SHAPE.get((str(rec["service"]), str(rec["resource_type"])))
+    shape = SHAPES.get(cloud, {}).get((str(rec["service"]), str(rec["resource_type"])))
     if shape is None:
         return "a resource record has an unknown service or type"
     read_name, allowed = shape
@@ -254,6 +271,7 @@ def check_resource_record(rec: Any, *, account_hash: str, region: str) -> str | 
             if isinstance(part, str) and len(part) > 300:
                 return "a resource record has a value that is too long"
     expected = build_resource_key(
+        provider=cloud,
         account_hash=account_hash,
         region=region,
         service=rec["service"],
@@ -1029,6 +1047,7 @@ def build_snapshot(
 
     return {
         "schema": SNAPSHOT_SCHEMA,
+        "cloud": "aws",
         "captured_at": ts,
         "account_hash": account_ref.account_hash,
         "account_last4": account_ref.account_last4,

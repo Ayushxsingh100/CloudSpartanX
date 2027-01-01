@@ -620,8 +620,30 @@ def _same(key: str) -> str:
     return ":".join(str(key).split(":")[3:]) or str(key)
 
 
+def _other_cloud(snapshot: Mapping[str, Any]) -> dict[str, Any]:
+    """The checks here are for AWS. For another cloud only what its scan found, and that said."""
+    found = []
+    for finding in snapshot.get("findings") or []:
+        rule, key = str(finding.get("rule") or ""), str(finding.get("resource_key") or "")
+        check = Check(
+            rule,
+            "security",
+            str(finding.get("severity") or "Medium"),
+            (),
+            rule.replace("_", " ").capitalize(),
+            str(finding.get("description") or "The scan reported this."),
+            "Read the finding and decide what to change.",
+        )
+        found.append(_result(check, key, key.split(":")[-1]))
+    found.sort(key=lambda f: (-_WEIGHT.get(f["severity"], 0), f["check_id"], f["resource_key"]))
+    reason = "the guardian's own checks are for AWS only, so they did not run"
+    return {"findings": found, "not_checked": [{"check_id": "GUARDIAN", "reason": reason}]}
+
+
 def run_all_checks(snapshot: Mapping[str, Any]) -> dict[str, Any]:
     """Every check, and the findings of the scan itself, without doubles."""
+    if str(snapshot.get("cloud") or "aws") != "aws":
+        return _other_cloud(snapshot)
     coverage = snapshot.get("coverage") or {}
     resources = [r for r in (snapshot.get("resources") or []) if isinstance(r, Mapping)]
     seen = _context(snapshot, resources)
