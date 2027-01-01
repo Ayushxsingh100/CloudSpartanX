@@ -218,10 +218,12 @@ class _Estate:
         return [g for i, g in self.of("network:security_group").items() if i not in used]
 
 
-def _finding(record: Record, port: int, severity: str, reads: list[str], public: Any) -> Record:
+def _finding(
+    record: Record, port: int, rule: str, severity: str, reads: list[str], public: Any
+) -> Record:
     return {
         "resource_key": record["key"],
-        "rule": PORTS[port],
+        "rule": rule,
         "cause": f"port={port}",
         "severity": severity,
         "required_reads": reads,
@@ -248,33 +250,33 @@ class _Judged:
         self.unjudged.update((record["key"], rule) for rule in rules)
 
 
-def open_ports(estate: _Estate, judged: _Judged) -> None:
+def open_ports(estate: _Estate, judged: _Judged, ports: dict[int, str] = PORTS) -> None:
     findings, not_checked = judged.findings, judged.not_checked
     if estate.coverage.get("network:interfaces") != "complete":
         not_checked.append("open ports: not every network card was read")
     for card in estate.of("network:interface").values():
         public = bool(card["attributes"].get("public_address_ids")) or None
         unknown = []
-        for port in PORTS:
+        for port in ports:
             result = estate.card(card, port)
             if result == OPEN:
                 severity = "High" if public else "Medium"
-                findings.append(_finding(card, port, severity, _CARD_READS, public))
+                findings.append(_finding(card, port, ports[port], severity, _CARD_READS, public))
             elif result == UNKNOWN:
                 unknown.append(port)
-                judged.unknown(card, None, PORTS[port])
+                judged.unknown(card, None, ports[port])
         if unknown:
             listed = ", ".join(str(p) for p in sorted(unknown))
             word = "port" if len(unknown) == 1 else "ports"
             not_checked.append(f"network card {card['name']}: {word} {listed} could not be judged")
     reads = ["network:interfaces", "network:security_groups", "network:virtual_networks"]
     for group in estate.unused_groups():
-        for port in PORTS:
+        for port in ports:
             result = estate.level(group["aws_id"], port, None, None)
             if result == OPEN:
-                findings.append(_finding(group, port, "Medium", reads, False))
+                findings.append(_finding(group, port, ports[port], "Medium", reads, False))
             elif result == UNKNOWN:
-                judged.unknown(group, None, PORTS[port])
+                judged.unknown(group, None, ports[port])
 
 
 OWNER_ROLE: Final = "8e3af657-a8ff-443c-a75c-2fe8c4bcb635"

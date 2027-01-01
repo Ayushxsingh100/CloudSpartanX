@@ -9,9 +9,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Final
 
+from cloudspartanx.guard_clouds import clouds_of, evaluate_other, not_counted, regions_not_of
 from cloudspartanx.guard_eval import _parse_iso, evaluate_guard_policy
 from cloudspartanx.guard_policy import validate_policy
-from cloudspartanx.snapshot import SNAPSHOT_TAGS, snapshot_freshness
+from cloudspartanx.snapshot import SNAPSHOT_TAGS, cloud_of, snapshot_freshness
 
 READS_FOR_RESOURCE: Final[dict[str, tuple[str, ...]]] = {
     "aws.ec2": ("ec2:instances",),
@@ -151,6 +152,10 @@ def check_policy_on_snapshot(
     """Evaluate one guard rule on a stored snapshot."""
     fields = validate_policy(policy)
     resource = str(policy["resource"])
+    if cloud_of(snapshot) not in clouds_of(policy):
+        return not_counted(policy, snapshot)
+    if cloud_of(snapshot) != "aws":
+        return evaluate_other(policy, snapshot, now=now)
     needed = [
         *READS_FOR_RESOURCE[resource],
         *(_S3_FIELD_READS[f] for f in fields if resource == "aws.s3" and f in _S3_FIELD_READS),
@@ -171,6 +176,12 @@ def check_policy_on_snapshot(
         now=min(taken, now) if taken else now,
         snapshot_state=state,
     )
+    if regions_not_of(policy, "aws"):  # every server would be "outside": that is no answer
+        why = "the rule names no region of AWS"
+        result["not_checked"] = [
+            {"resource": r, "missing_fields": [], "reason": why} for r in resources
+        ]
+        result["breaches"], result["status"] = [], "not_checked"
     result["reads"] = reads
     result["captured_at"] = snapshot.get("captured_at")
     return result

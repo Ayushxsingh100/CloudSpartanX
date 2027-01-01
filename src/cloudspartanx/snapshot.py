@@ -303,7 +303,8 @@ GCP_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
             "instance",
             "compute:instances",
             "machine_type status purchase network_ids subnetwork_ids private_addresses "
-            "public_addresses tags accounts disk_ids interfaces policy_told",
+            "public_addresses tags accounts disk_ids interfaces policy_told started_at "
+            "accelerators",
         ),
         (
             "compute",
@@ -337,6 +338,13 @@ GCP_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
     )
 }
 SHAPES: Final = {"aws": SNAPSHOT_SHAPE, "azure": AZURE_SHAPE, "gcp": GCP_SHAPE}
+
+
+def canonical_tags(tags: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Azure reads a tag name in any spelling, and a label of Google is in small letters. The names
+    that rules ask for are written the one way the rules write them."""
+    known = {name.casefold(): name for name in SNAPSHOT_TAGS}
+    return [{**t, "Key": known.get(str(t["Key"]).casefold(), t["Key"])} for t in tags]
 
 
 def cloud_of(snapshot: dict[str, Any]) -> str:

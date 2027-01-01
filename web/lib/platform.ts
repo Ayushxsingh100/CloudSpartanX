@@ -122,6 +122,7 @@ const ruleFields = {
   policy_hash: text,
   severity: oneOf(...SEVERITIES),
   state: text,
+  clouds: list(text),
   last_result: maybe(
     shape({
       status: oneOf(...RESULT_WORDS),

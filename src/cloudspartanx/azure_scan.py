@@ -23,7 +23,7 @@ from cloudspartanx.azure_client import (
 )
 from cloudspartanx.identity import AccountRef, build_resource_key, load_or_create_hash_key
 from cloudspartanx.phase15_checks import filter_allowed_tags
-from cloudspartanx.snapshot import SNAPSHOT_SCHEMA, SNAPSHOT_TAGS
+from cloudspartanx.snapshot import SNAPSHOT_SCHEMA, SNAPSHOT_TAGS, canonical_tags
 
 _GUID: Final = re.compile(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}")
 
@@ -146,7 +146,7 @@ class _Scan:
         tags = item.get("tags")
         # Masked first: the filter would hide only the end of an id, and leave its start.
         listed = [{"Key": k, "Value": _mask(str(v))} for k, v in _dict(tags).items()]
-        kept = filter_allowed_tags(listed, allowed=SNAPSHOT_TAGS)
+        kept = filter_allowed_tags(canonical_tags(listed), allowed=SNAPSHOT_TAGS)
         where = location or item.get("location")
         self.records.append(
             {

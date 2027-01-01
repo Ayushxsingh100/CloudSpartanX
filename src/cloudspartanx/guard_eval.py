@@ -340,4 +340,8 @@ def describe_policy_plain(policy: dict[str, Any]) -> str:
     """Say in plain English what a policy really checks. Made from its filters, never by AI."""
     kind = _KINDS.get(str(policy.get("resource")), str(policy.get("resource")))
     where = " and ".join(_filter_words(f) for f in policy.get("filters") or [])
-    return f"Finds {kind} where {where}. A value that was not read gives Not checked."
+    said = f"Finds {kind} where {where}. A value that was not read gives Not checked."
+    if policy.get("clouds"):
+        names = {"aws": "AWS", "azure": "Azure", "gcp": "Google Cloud"}
+        said += f" Counts only for {' and '.join(names[c] for c in policy['clouds'])}."
+    return said

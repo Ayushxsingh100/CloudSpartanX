@@ -1,11 +1,12 @@
 """Second day, phase E: all clouds in one place. No real cloud was used: answers are made up."""
 
 import json
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from test_day2_C import SUB, _aws_snapshot, _Azure
 from test_day2_C import _estate as _azure_estate
-from test_day2_D import PROJECT
+from test_day2_D import FAR, PROJECT, _vm, _zoned
 from test_day2_D import _estate as _google_estate
 from test_day_25 import _enter, _open, _settled, _text
 
@@ -257,3 +258,91 @@ def test_E_03_the_website_has_the_cloud_as_a_filter_a_label_and_the_right_names(
     example = "\n".join(_rows(shown))
     assert all(word in example for word in ("AWS", "Azure", "Google Cloud")), example
     assert "Virtual machine" in example and "VM instance" in example, example
+
+
+def _switch_on(api, token, pid, template, params):
+    body = {"words": f"{template} {params}"[:100], "template": template, "params": params}
+    rule = _ok(api(token, "POST", f"/v1/projects/{pid}/guard/rules", {**body, "severity": "High"}))
+    on = {"policy_hash": rule["policy_hash"]}
+    _ok(api(token, "POST", f"/v1/projects/{pid}/guard/rules/{rule['id']}/on", on))
+    return rule
+
+
+def test_E_04_guard_rules_count_for_all_clouds_and_say_not_checked_where_they_cannot_judge(
+    api, csx, server, monkeypatch, tmp_path
+):
+    path, _azure, google = _three(tmp_path, server, monkeypatch)
+    # One Google server says when it started: two days ago. The other one does not.
+    started = (datetime.now(UTC) - timedelta(days=2)).isoformat()
+    labels = {"labels": {"owner": "ana"}}  # a label of Google is in small letters
+    zones = {
+        "zones__europe_west1_b": [_vm("web-1", lastStartTimestamp=started, **labels)],
+        "zones__us_central1_a": [_vm("job-1", FAR, public=None, **labels)],
+    }
+    _zoned(google, "compute:instances", "instances", **zones)
+    out = tmp_path / "set"
+    csx("scan", "--fake", "--connections", path, "--out", out)
+    _, parts = _entries(out)
+    _, token = api.user("Gia Guard")
+    pid = api.project(token, "guard")
+    base = f"/v1/projects/{pid}"
+    rules = {
+        "ssh": _switch_on(api, token, pid, "no_open_port", {"port": 22}),
+        "store": _switch_on(api, token, pid, "s3_block_public", {}),
+        "owner": _switch_on(
+            api, token, pid, "missing_tag", {"resource": "aws.ec2", "tag": "Owner"}
+        ),
+        "hours": _switch_on(api, token, pid, "max_hours", {"hours": 12}),
+        "where": _switch_on(
+            api, token, pid, "outside_regions", {"resource": "aws.ec2", "regions": ["westeurope"]}
+        ),
+        "google": _switch_on(api, token, pid, "no_open_port", {"port": 3389, "clouds": ["gcp"]}),
+    }
+    assert rules["ssh"]["clouds"] == ["aws", "azure", "gcp"], rules["ssh"]
+    assert rules["google"]["clouds"] == ["gcp"] and "Google Cloud" in rules["google"]["plain"]
+    ids = {}
+    for name in ("shop-azure", "shop-google"):
+        body = json.loads((out / parts[name]["snapshot_file"]).read_text(encoding="utf-8"))
+        ids[body["cloud"]] = _ok(api(token, "POST", f"{base}/snapshots", body))["id"]
+
+    def tried(rule, cloud):
+        url = f"{base}/guard/rules/{rules[rule]['id']}/try?snapshot_id={ids[cloud]}"
+        got = _ok(api(token, "GET", url))
+        names = sorted(k.split("/")[-1] for k in got["resource_keys"])
+        return got["status"], names, sorted(k.split("/")[-1] for k in got["not_judged_keys"])
+
+    # By hand from the two estates.
+    assert tried("ssh", "azure")[:2] == ("breach", ["card1"])
+    assert tried("ssh", "gcp")[:2] == ("breach", ["job-1", "web-1"])
+    assert tried("store", "azure")[:2] == ("breach", ["files1"])
+    assert tried("store", "gcp")[:2] == ("breach", ["shop-files"])
+    assert tried("owner", "azure")[:2] == ("breach", ["vm1"])  # the server has no tag
+    assert tried("owner", "gcp") == ("clean", [], [])  # "owner" is the label Owner
+    # Azure does not tell when a server started, and one Google server did not say it either.
+    assert tried("hours", "azure") == ("not_checked", [], ["vm1"])
+    assert tried("hours", "gcp") == ("breach", ["web-1"], ["job-1"])
+    assert tried("where", "azure") == ("clean", [], [])
+    # The rule names no region of Google, so it cannot say that a server there is wrong.
+    assert tried("where", "gcp")[:2] == ("not_checked", [])
+    assert tried("google", "gcp")[:2] == ("breach", ["job-1", "web-1"])
+    assert tried("google", "azure") == ("not_counted", [], [])
+    items = _findings(api, token, pid)
+    guard = {
+        (f["rule"].split(":")[1], f["cloud"]) for f in items if f["title"] == "Guard rule broken"
+    }
+    assert (rules["ssh"]["id"], "azure") in guard and (rules["ssh"]["id"], "gcp") in guard, [
+        (f["rule"], f["title"]) for f in items
+    ]
+    assert (rules["google"]["id"], "azure") not in guard
+    listed = {r["id"]: r for r in _ok(api(token, "GET", f"{base}/guard/rules"))["items"]}
+    # The last answer of a rule holds every cloud: a clean cloud does not hide a broken one.
+    last = listed[rules["ssh"]["id"]]["last_result"]
+    assert last["status"] == "breach" and sorted(last["clouds"]) == ["azure", "gcp"], last
+    last = listed[rules["where"]["id"]]["last_result"]
+    assert last["status"] == "not_checked" and last["clouds"]["azure"]["status"] == "clean", last
+    # An AWS scan is judged as before, and is said beside the others.
+    _ok(api(token, "POST", f"{base}/snapshots", _aws_snapshot()))
+    listed = {r["id"]: r for r in _ok(api(token, "GET", f"{base}/guard/rules"))["items"]}
+    last = listed[rules["ssh"]["id"]]["last_result"]
+    assert last["status"] == "breach" and sorted(last["clouds"]) == ["aws", "azure", "gcp"], last
+    assert sorted(listed[rules["google"]["id"]]["last_result"]["clouds"]) == ["gcp"]

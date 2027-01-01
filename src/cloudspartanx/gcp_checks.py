@@ -136,10 +136,12 @@ def _outer_may_decide(rules: list[Record], port: int) -> bool:
     return False
 
 
-def _finding(record: Record, port: int, severity: str, reads: list[str], public: Any) -> Record:
+def _finding(
+    record: Record, port: int, rule: str, severity: str, reads: list[str], public: Any
+) -> Record:
     return {
         "resource_key": record["key"],
-        "rule": PORTS[port],
+        "rule": rule,
         "cause": f"port={port}",
         "severity": severity,
         "required_reads": reads,
@@ -149,7 +151,7 @@ def _finding(record: Record, port: int, severity: str, reads: list[str], public:
     }
 
 
-def open_ports(snapshot: dict[str, Any], judged: _Judged) -> None:
+def open_ports(snapshot: dict[str, Any], judged: _Judged, ports: dict[int, str] = PORTS) -> None:
     coverage = snapshot.get("coverage") or {}
     rules: dict[str, list[Record]] = {}
     for record in _of(snapshot, "compute:firewalls"):
@@ -169,7 +171,7 @@ def open_ports(snapshot: dict[str, Any], judged: _Judged) -> None:
         public = bool(server.get("public_addresses")) or None
         networks = server.get("network_ids")
         unknown = []
-        for port in PORTS:
+        for port in ports:
             results = {_network_rules(rules.get(n, []), port, server) for n in networks or []}
             told = server.get("policy_told") is True and every_rule and bool(networks)
             if not told or _outer_may_decide(outer.get(record["aws_id"], []), port):
@@ -178,20 +180,24 @@ def open_ports(snapshot: dict[str, Any], judged: _Judged) -> None:
                 result = next((w for w in (OPEN, UNKNOWN) if w in results), CLOSED)
             if result == OPEN:
                 severity = "High" if public else "Medium"
-                judged.findings.append(_finding(record, port, severity, _PORT_READS, public))
+                judged.findings.append(
+                    _finding(record, port, ports[port], severity, _PORT_READS, public)
+                )
             elif result == UNKNOWN:
                 unknown.append(port)
-                judged.unknown(record, None, PORTS[port])
+                judged.unknown(record, None, ports[port])
         if unknown:
             listed = ", ".join(str(p) for p in sorted(unknown))
             word = "port" if len(unknown) == 1 else "ports"
             judged.not_checked.append(
                 f"server {record['name']}: {word} {listed} could not be judged"
             )
-    _unused(snapshot, servers, judged)
+    _unused(snapshot, servers, judged, ports)
 
 
-def _unused(snapshot: dict[str, Any], servers: list[Record], judged: _Judged) -> None:
+def _unused(
+    snapshot: dict[str, Any], servers: list[Record], judged: _Judged, ports: dict[int, str]
+) -> None:
     """A rule that opens a port and reaches no server now: the next server gets it."""
     coverage = snapshot.get("coverage") or {}
     if any(coverage.get(r) != "complete" for r in ("compute:instances", "compute:firewalls")):
@@ -205,13 +211,13 @@ def _unused(snapshot: dict[str, Any], servers: list[Record], judged: _Judged) ->
         )
         if used or rule.get("denied"):
             continue
-        for port in PORTS:
+        for port in ports:
             result = _network_rules([rule], port, None)
             if result == OPEN:
                 reads = ["compute:firewalls", "compute:instances"]
-                judged.findings.append(_finding(record, port, "Medium", reads, False))
+                judged.findings.append(_finding(record, port, ports[port], "Medium", reads, False))
             elif result == UNKNOWN:
-                judged.unknown(record, None, PORTS[port])
+                judged.unknown(record, None, ports[port])
 
 
 def _problem(record: Record, rule: str, cause: str, severity: str, *reads: str) -> Record:

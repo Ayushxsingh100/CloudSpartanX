@@ -12,6 +12,7 @@ from typing import Any
 import psycopg
 from fastapi import Depends, FastAPI, Query, Response
 
+from cloudspartanx.guard_clouds import clouds_of
 from cloudspartanx.guard_compare import compare_rules, replay_rule
 from cloudspartanx.guard_rules import (
     MAX_RULES,
@@ -21,6 +22,7 @@ from cloudspartanx.guard_rules import (
     run_rule,
 )
 from cloudspartanx.guard_words import read_rule
+from cloudspartanx.snapshot import cloud_of
 from cloudspartanx_api.auth import Principal
 from cloudspartanx_api.db import append_audit_event, connect, tx_lock, user_tx
 from cloudspartanx_api.schemas import (
@@ -41,7 +43,32 @@ def _shown(row: dict[str, Any]) -> dict[str, Any]:
     out["id"] = str(row["id"])
     out["created_at"] = row["created_at"].isoformat()
     out["updated_at"] = row["updated_at"].isoformat()
+    out["clouds"] = clouds_of(row["policy"])
     return out
+
+
+_STATES = ("unknown", "partial", "stale", "fresh")  # the worst first
+
+
+def _together(clouds: dict[str, dict[str, Any]], unjudged: set[str]) -> dict[str, Any]:
+    """One answer for all clouds: a clean cloud never hides another one."""
+    said = list(clouds.values())
+    status = "clean"
+    if any(s["status"] == "breach" for s in said):
+        status = "breach"
+    elif unjudged or any(s["status"] != "clean" for s in said):
+        status = "not_checked"
+    return {
+        "status": status,
+        "breaches": sum(s["breaches"] for s in said),
+        "not_checked": sum(s["not_checked"] for s in said) + len(unjudged),
+        "snapshot_state": min(
+            (s["snapshot_state"] for s in said),
+            key=lambda state: _STATES.index(state) if state in _STATES else 0,
+        ),
+        "captured_at": max(s["captured_at"] for s in said),
+        "clouds": dict(sorted(clouds.items())),
+    }
 
 
 def _latest_snapshot(
@@ -106,9 +133,15 @@ def run_rules_on_upload(
     )
     found: list[SnapshotFindingInput] = []
     not_judged: set[tuple[str, str]] = set()
-    for row in cur.fetchall():
+    rules = cur.fetchall()
+    cur.execute("SELECT DISTINCT cloud FROM snapshots WHERE project_id = %s", (pid,))
+    cloud = cloud_of(snapshot)
+    scanned = {r["cloud"] for r in cur.fetchall()} | {cloud}
+    for row in rules:
         policy, name = row["policy"], f"{RULE_PREFIX}{row['id']}"
         short, breaches, unjudged = run_rule(policy, snapshot, now=captured_at)
+        if short["status"] == "not_counted":
+            continue
         for res in breaches:
             found.append(
                 SnapshotFindingInput(
@@ -116,16 +149,22 @@ def run_rules_on_upload(
                     rule=name,
                     cause=str(policy["description"])[:500],
                     severity=row["severity"],
-                    required_reads=reads_of(policy),
+                    required_reads=res.get("Reads") or reads_of(policy),
                 )
             )
         not_judged.update((key, name) for key in unjudged)
-        before = (row["last_result"] or {}).get("captured_at")
+        last = row["last_result"] or {}
+        # An answer from before there were clouds was one of AWS.
+        per = dict(last.get("clouds") or ({"aws": last} if last else {}))
+        before = (per.get(cloud) or {}).get("captured_at")
         if before is None or datetime.fromisoformat(before.replace("Z", "+00:00")) <= captured_at:
             short["captured_at"] = captured_at.isoformat()
+            per[cloud] = short
+            # A cloud that was scanned and that this rule has not judged yet is not clean.
+            waiting = (scanned & set(clouds_of(policy))) - set(per)
             cur.execute(
                 "UPDATE guard_rules SET last_result = %s::jsonb WHERE id = %s",
-                (json.dumps(short), row["id"]),
+                (json.dumps(_together(per, waiting)), row["id"]),
             )
     return found, frozenset(not_judged)
 

@@ -24,7 +24,7 @@ from cloudspartanx.gcp_client import (
 )
 from cloudspartanx.identity import AccountRef, build_resource_key, load_or_create_hash_key
 from cloudspartanx.phase15_checks import filter_allowed_tags
-from cloudspartanx.snapshot import SNAPSHOT_SCHEMA, SNAPSHOT_TAGS
+from cloudspartanx.snapshot import SNAPSHOT_SCHEMA, SNAPSHOT_TAGS, canonical_tags
 
 Record = dict[str, Any]
 _FAILURES: Final = (GcpError, GcpRefusedError)
@@ -164,7 +164,7 @@ class _Scan:
             "name": _printable(name),
             "read": read,
             "attributes": attributes,
-            "tags": filter_allowed_tags(listed, allowed=SNAPSHOT_TAGS),
+            "tags": filter_allowed_tags(canonical_tags(listed), allowed=SNAPSHOT_TAGS),
         }
         self.by_id[aws_id] = record
         self.records.append(record)
@@ -331,6 +331,8 @@ class _Scan:
                         _printable(str(c.get("name"))) for c in cards if c.get("name")
                     ),
                     "policy_told": False,
+                    "started_at": _text(item.get("lastStartTimestamp")),
+                    "accelerators": len(_dicts(item.get("guestAccelerators"))),
                 },
                 region=_region_of(scope),
                 tags=item.get("labels"),

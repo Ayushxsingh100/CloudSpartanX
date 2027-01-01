@@ -1547,6 +1547,7 @@ def _guard_check_rules(args: argparse.Namespace, now: Any) -> int:
 
 def _guard_explain(args: argparse.Namespace, now: Any) -> int:
     """Show what a sentence would check: 0 is a proven rule, 2 a question or a refusal."""
+    from cloudspartanx.guard_clouds import NAMES as CLOUD_NAMES
     from cloudspartanx.guard_rules import add_to_rules_file, prepare_rule, run_rule
     from cloudspartanx.guard_words import read_rule
     from cloudspartanx.snapshot import load_snapshot
@@ -1573,6 +1574,7 @@ def _guard_explain(args: argparse.Namespace, now: Any) -> int:
     rule = prepare_rule(reading.template, reading.params)
     print(f"Your words:     {args.rule}")
     print(f"It checks this: {rule['plain']}")
+    print(f"It counts for:  {', '.join(CLOUD_NAMES[c] for c in rule['clouds'])}")
     if reader == "ai":
         print("An AI model chose the kind of rule. Read the line above with care.")
     print("Proven on made-up examples, for instance:")

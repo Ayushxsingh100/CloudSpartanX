@@ -1874,10 +1874,9 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 )
                 id_by_fp[fr["fingerprint"]] = str(fr["id"])
 
-            if body.cloud != "aws":  # the rules of a project are about AWS
-                guard_found, not_judged = [], _cloud_unjudged(clean_payload)
-            else:
-                guard_found, not_judged = run_rules_on_upload(cur, pid, clean_payload, captured_at)
+            guard_found, not_judged = run_rules_on_upload(cur, pid, clean_payload, captured_at)
+            if body.cloud != "aws":  # and what the checks of that cloud could not judge
+                not_judged = not_judged | _cloud_unjudged(clean_payload)
             all_found = [*body.findings, *guard_found]
             obs_list = [f.model_dump() for f in all_found]
             updated_map, events = apply_scan_to_findings(

@@ -13,6 +13,8 @@ import {
 } from "@/components/Platform";
 import { call, callItems } from "@/lib/api";
 import {
+  CLOUDS,
+  type Cloud,
   guardLabel,
   plain,
   readGuardRule,
@@ -69,6 +71,7 @@ function Rule({ c, rule, notes, changed }: {
       <p>
         <strong>What is really checked:</strong> {rule.plain}
       </p>
+      <p>Counts for: {rule.clouds.map((c) => CLOUDS[c as Cloud] ?? c).join(", ")}.</p>
       {on && last ? (
         <p className="muted">
           Last scan{last.captured_at ? ` (${formatDate(last.captured_at)})` : ""}: {last.breaches}{" "}
