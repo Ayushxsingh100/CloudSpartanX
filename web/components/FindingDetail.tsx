@@ -13,7 +13,9 @@ import {
   scoreText,
   severityTone,
   shortKey,
+  cloudOf,
 } from "@/lib/platform";
+import { CloudTag } from "@/components/Cloud";
 import { formatDate } from "@/lib/run";
 import { anything, nothing } from "@/lib/shape";
 
@@ -46,7 +48,7 @@ export function FindingDetail({ c, id, changed }: { c: PlatformContext; id: stri
               <Badge {...findingLabel(f.state)} />
             </p>
             <p className="break">
-              {shortKey(f.resource_key)}
+              <CloudTag of={cloudOf(f.resource_key)} /> {shortKey(f.resource_key)}
               <br />
               <span className="muted">{f.cause}</span>
             </p>

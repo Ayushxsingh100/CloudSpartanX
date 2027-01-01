@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 
+import { CloudChoice, CloudTag } from "@/components/Cloud";
 import { Loaded, PlatformPage, useAction, useLoad, type PlatformContext } from "@/components/Platform";
 import { call, isExample } from "@/lib/api";
-import { plain } from "@/lib/platform";
+import { cloudOf, kindName, plain } from "@/lib/platform";
 import { anything } from "@/lib/shape";
 import { readMoney, readWhatIf, readWhy } from "@/lib/web";
 
@@ -130,13 +131,25 @@ function Budget({ c, budget, zone, changed }: {
   );
 }
 
+/** The kind of a priced thing, in the words of its cloud. The key names its service. */
+function kindOf(key: string, type: string): string {
+  const cloud = cloudOf(key);
+  return cloud === "aws" ? plain(type) : kindName(cloud, key.split(":")[3] ?? "", type);
+}
+
 function Money({ c }: { c: PlatformContext }) {
   const url = `${c.base}/money`;
   const { value, again } = useLoad(url, (signal) => call(url, readMoney, { signal }));
+  const cloud = c.param("cloud");
+  const chosen = (key: string) => !cloud || cloudOf(key) === cloud;
   return (
     <Loaded value={value}>
       {(m) => (
         <>
+          <div className="filters no-print">
+            <CloudChoice c={c} />
+            {cloud ? <span className="muted">The lists show one cloud. The totals are for all.</span> : null}
+          </div>
           {m.today === null ? (
             <p className="notice">No data yet: there is no scan to price.</p>
           ) : (
@@ -148,16 +161,21 @@ function Money({ c }: { c: PlatformContext }) {
                 {m.today.at_least ? ", at least: not all prices or reads are known" : ""}.
               </p>
               <ul>
-                {m.today.items.map((i) => (
-                  <li key={i.key} className="break">
-                    {i.name || i.key} ({plain(i.resource_type)}): ${i.monthly_usd} a month
-                  </li>
-                ))}
-                {m.today.unknown.map((u) => (
-                  <li key={`${u.key} ${u.why}`} className="break">
-                    {u.name || u.key}: price unknown ({u.why})
-                  </li>
-                ))}
+                {m.today.items
+                  .filter((i) => chosen(i.key))
+                  .map((i) => (
+                    <li key={i.key} className="break">
+                      <CloudTag of={cloudOf(i.key)} /> {i.name || i.key} (
+                      {kindOf(i.key, i.resource_type)}): ${i.monthly_usd} a month
+                    </li>
+                  ))}
+                {m.today.unknown
+                  .filter((u) => chosen(u.key))
+                  .map((u) => (
+                    <li key={`${u.key} ${u.why}`} className="break">
+                      <CloudTag of={cloudOf(u.key)} /> {u.name || u.key}: price unknown ({u.why})
+                    </li>
+                  ))}
               </ul>
               {m.today.not_read.length > 0 ? (
                 <p className="muted break">Not read: {m.today.not_read.join(", ")}</p>
@@ -197,9 +215,10 @@ function Money({ c }: { c: PlatformContext }) {
               <h2>Emergency list</h2>
               <p>The dearest first. Nothing is run here: copy a command if you want it.</p>
               <ul className="plain-list">
-                {m.emergency.resources.map((r) => (
+                {m.emergency.resources.filter((r) => chosen(r.key)).map((r) => (
                   <li key={r.key} className="break">
-                    <strong>{r.name || r.key}</strong> ({plain(r.resource_type)}, {r.region}):{" "}
+                    <CloudTag of={cloudOf(r.key)} /> <strong>{r.name || r.key}</strong> (
+                    {kindOf(r.key, r.resource_type)}, {r.region}):{" "}
                     {r.monthly_usd === null ? "price unknown" : `$${r.monthly_usd} a month`}.{" "}
                     {plain(r.safety_note)}.
                     {r.stop_command ? (

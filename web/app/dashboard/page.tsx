@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { Badge, Loaded, PlatformPage, useAction, useLoad, type PlatformContext } from "@/components/Platform";
+import { CloudTag } from "@/components/Cloud";
 import { Overdue } from "@/components/Overdue";
 import { call, callAll, callItems, isExample } from "@/lib/api";
 import {
@@ -17,6 +18,7 @@ import {
   readGuardRule,
   readScan,
   ruleTitle,
+  cloudOf,
   scanLabel,
   scoreText,
   SEVERITIES,
@@ -237,7 +239,9 @@ function Dashboard({ c }: { c: PlatformContext }) {
                       <Badge word={f.severity} tone={severityTone(f.severity)} />{" "}
                       <Link href={c.to("/finding", { id: f.id })}>{ruleTitle(f.rule)}</Link>, score{" "}
                       {scoreText(f)}
-                      <div className="muted break">{shortKey(f.resource_key)}</div>
+                      <div className="muted break">
+                        <CloudTag of={cloudOf(f.resource_key)} /> {shortKey(f.resource_key)}
+                      </div>
                     </li>
                   ))}
                 </ul>

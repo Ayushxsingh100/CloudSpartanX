@@ -58,6 +58,7 @@ export const readNewToken = shape({ token: text, label: text, expires_at: time }
 
 export const readScan = shape({
   id: text,
+  cloud: oneOf("aws", "azure", "gcp"),
   account_last4: text,
   account_hash: text,
   region: text,
@@ -69,6 +70,7 @@ export const readScan = shape({
 
 export const readResource = shape({
   id: text,
+  snapshot_id: text,
   resource_key: maybe(text), // null: AWS gave no ID, so nothing can be matched with it
   service: text,
   resource_type: text,
@@ -245,8 +247,65 @@ export function plain(word: string): string {
   return (low.charAt(0).toUpperCase() + low.slice(1)).replace(KEEP_BIG, (w) => w.toUpperCase());
 }
 
+// Problems that only Azure or Google Cloud have: the same words as the command line says.
+const OTHER_TITLES: Record<string, string> = {
+  STORAGE_PUBLIC_ACCESS_ALLOWED: "Storage is not closed to the public",
+  BUCKET_OPEN_TO_EVERYBODY: "Storage is not closed to the public",
+  DATABASE_OPEN_TO_INTERNET: "Database open to the internet",
+  DATABASE_OPEN_TO_ALL_OF_AZURE: "Database open to every Azure customer",
+  DATABASE_WITHOUT_TLS: "Database takes connections without TLS",
+  STORAGE_WITHOUT_HTTPS: "Storage takes requests without HTTPS",
+  DISK_WITHOUT_OWN_KEY: "Disk without a key of your own",
+  OWNER_FOR_OUTSIDERS: "Outside people hold full control",
+  DEFAULT_ACCOUNT_WIDE_RIGHTS: "A default account holds wide rights",
+};
+
+// --- The three clouds (second day, E-03). A key of a resource begins with its cloud. ---
+
+export type Cloud = "aws" | "azure" | "gcp";
+export const CLOUDS: Record<Cloud, string> = { aws: "AWS", azure: "Azure", gcp: "Google Cloud" };
+
+export function cloudOf(key: string | null): Cloud {
+  const word = (key ?? "").split(":", 1)[0];
+  return word === "azure" || word === "gcp" ? word : "aws";
+}
+
+const KINDS: Record<string, string> = {
+  "azure network/virtual_network": "Virtual network",
+  "azure network/subnet": "Subnet",
+  "azure network/security_group": "Network security group",
+  "azure network/security_rule": "Security rule",
+  "azure network/interface": "Network interface",
+  "azure network/public_address": "Public IP address",
+  "azure compute/virtual_machine": "Virtual machine",
+  "azure compute/disk": "Managed disk",
+  "azure storage/account": "Storage account",
+  "azure sql/server": "SQL server",
+  "azure sql/firewall_rule": "SQL firewall rule",
+  "azure postgresql/server": "PostgreSQL server",
+  "azure postgresql/firewall_rule": "PostgreSQL firewall rule",
+  "azure authorization/role_assignment": "Role assignment",
+  "gcp compute/network": "VPC network",
+  "gcp compute/subnetwork": "Subnet",
+  "gcp compute/firewall": "Firewall rule",
+  "gcp compute/policy_rule": "Firewall policy rule",
+  "gcp compute/instance": "VM instance",
+  "gcp compute/disk": "Persistent disk",
+  "gcp compute/address": "IP address",
+  "gcp storage/bucket": "Cloud Storage bucket",
+  "gcp sql/instance": "Cloud SQL instance",
+  "gcp iam/service_account": "Service account",
+  "gcp project/binding": "Project role",
+};
+
+/** What the cloud itself calls this kind of thing. */
+export function kindName(cloud: Cloud, service: string, type: string): string {
+  return KINDS[`${cloud} ${service}/${type}`] ?? plain(type);
+}
+
 export function ruleTitle(rule: string): string {
   if (rule.startsWith("GUARD_RULE:")) return "Guard rule broken";
+  if (rule in OTHER_TITLES) return OTHER_TITLES[rule];
   return plain(rule);
 }
 
@@ -323,6 +382,13 @@ export function latestScans(scans: Scan[]): Scan[] {
 /** The key without the long account code, for people. */
 export function shortKey(key: string): string {
   const parts = key.split(":");
+  if ((parts[0] === "azure" || parts[0] === "gcp") && parts.length > 5) {
+    const path = parts.slice(5).join(":").split("/");
+    // A rule or a subnet is named with the thing that holds it: its own name says too little.
+    const inner = /rule|subnet$/.test(parts[4]) && path.length > 2;
+    const name = inner ? `${path[path.length - 3]}/${path[path.length - 1]}` : path[path.length - 1];
+    return `${kindName(parts[0], parts[3], parts[4])} ${name}`;
+  }
   return parts[0] === "aws" && parts.length > 5
     ? `${parts[3]} ${plain(parts[4]).toLowerCase()} ${parts.slice(5).join(":")}`
     : key;

@@ -265,7 +265,7 @@
  },
  "GET /v1/projects/{project_id}/resources": {
   "by": "web/components/ScanChoice.tsx",
-  "text": "const url = `${c.base}/resources?snapshot_id=${scan.id}`"
+  "text": "const urls = scans.map((s) => `${c.base}/resources?snapshot_id=${s.id}`)"
  },
  "GET /v1/projects/{project_id}/retention": {
   "why_not": "How long data is kept is set once, through the API (docs/API.md)."

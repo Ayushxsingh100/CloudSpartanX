@@ -7,6 +7,7 @@ from test_day2_C import SUB, _aws_snapshot, _Azure
 from test_day2_C import _estate as _azure_estate
 from test_day2_D import PROJECT
 from test_day2_D import _estate as _google_estate
+from test_day_25 import _enter, _open, _settled, _text
 
 AWS_ACCOUNT = "1234" * 3  # made up
 
@@ -178,3 +179,81 @@ def test_E_02_one_list_with_the_cloud_the_same_words_and_the_same_score(
     query = f"limit=100&cloud=azure&cursor={first['next_cursor']}"
     rest = _ok(api(token, "GET", f"/v1/projects/{pid}/findings?{query}"))["items"]
     assert len(first["items"]) + len(rest) == len(_findings(api, token, pid, "&cloud=azure"))
+
+
+def _rows(page):
+    """The rows of the table of the page, without its head."""
+    return page.locator("main table tbody tr").all_inner_texts()
+
+
+def _cloud(page, name):
+    page.get_by_role("combobox", name="Cloud", exact=True).select_option(label=name)
+    _settled(page)
+
+
+def test_E_03_the_website_has_the_cloud_as_a_filter_a_label_and_the_right_names(
+    api, csx, site, server, monkeypatch, tmp_path
+):
+    path, _azure, _google = _three(tmp_path, server, monkeypatch)
+    out = tmp_path / "set"
+    csx("scan", "--fake", "--connections", path, "--out", out)
+    _, parts = _entries(out)
+    _, token = api.user("Wen Web")
+    pid = api.project(token, "web")
+    _ok(api(token, "POST", f"/v1/projects/{pid}/snapshots", _aws_snapshot()))
+    for name in ("shop-azure", "shop-google"):
+        body = json.loads((out / parts[name]["snapshot_file"]).read_text(encoding="utf-8"))
+        _ok(api(token, "POST", f"/v1/projects/{pid}/snapshots", body))
+
+    page = site()
+    _enter(page, token)
+    _open(page, "Resources")
+    page.get_by_role("link", name="web-1", exact=True).first.wait_for()
+    every = "\n".join(_rows(page))
+    assert all(word in every for word in ("AWS", "Azure", "Google Cloud")), every
+    _cloud(page, "Azure")
+    azure = _rows(page)
+    assert azure and all("Azure" in row and "Google" not in row for row in azure), azure
+    assert any("vm1" in row and "Virtual machine" in row for row in azure), azure
+    assert any("Network security group" in row for row in azure), azure
+    _cloud(page, "Google Cloud")
+    google = _rows(page)
+    assert google and all("Google Cloud" in row for row in google), google
+    assert any("VM instance" in row and "web-1" in row for row in google), google
+    assert any("Cloud Storage bucket" in row for row in google), google
+    _cloud(page, "AWS")
+    assert [r for r in _rows(page) if "EC2 security group rule" in r and "AWS" in r], _rows(page)
+
+    _open(page, "Findings")
+    _cloud(page, "All")
+    every = _rows(page)
+    tags = set(page.locator("main table .cloud-tag").all_inner_texts())
+    assert tags == {"AWS", "Azure", "Google Cloud"}, (tags, every)
+    _cloud(page, "Google Cloud")
+    rows = _rows(page)
+    assert rows and len(rows) < len(every) and all("Google Cloud" in r for r in rows), rows
+    # A key of another cloud is said with its kind and name, not as a long row of parts.
+    assert not any("gcp:" in r for r in rows), rows
+    assert any("Cloud Storage bucket shop-files" in r for r in rows), rows
+
+    _open(page, "Map")
+    _cloud(page, "Azure")
+    page.get_by_label("Start with").select_option(label="Virtual machine: vm1")
+    page.get_by_text("The same as a list").wait_for()
+    drawn = _text(page)
+    assert "Azure" in drawn and "Network interface" in drawn and "azure:" not in drawn, drawn
+
+    _open(page, "Spending")
+    _cloud(page, "Google Cloud")
+    page.get_by_role("heading", name="Today").wait_for()
+    spent = page.locator("main li").all_inner_texts()
+    assert spent and all("Google Cloud" in line for line in spent), spent
+    assert any("Persistent disk" in line for line in spent), spent
+
+    shown = site(example=True)
+    shown.get_by_role("link", name="Dashboard").first.click()
+    _open(shown, "Resources")
+    shown.locator("main table tbody tr").first.wait_for()
+    example = "\n".join(_rows(shown))
+    assert all(word in example for word in ("AWS", "Azure", "Google Cloud")), example
+    assert "Virtual machine" in example and "VM instance" in example, example

@@ -3,9 +3,10 @@
 import Link from "next/link";
 
 import { Badge, Loaded, PlatformPage, useLoad, type PlatformContext } from "@/components/Platform";
+import { CloudTag } from "@/components/Cloud";
 import { Notes } from "@/components/Notes";
 import { call } from "@/lib/api";
-import { findingLabel, plain, ruleTitle, shortKey } from "@/lib/platform";
+import { cloudOf, findingLabel, kindName, plain, ruleTitle, shortKey } from "@/lib/platform";
 import { formatDate } from "@/lib/run";
 import { readResourcePage } from "@/lib/web";
 
@@ -39,8 +40,11 @@ function One({ c, id }: { c: PlatformContext; id: string }) {
             <section className="card">
               <h2 className="break">{r.name}</h2>
               <p>
-                {r.service.toUpperCase()} {plain(r.resource_type).toLowerCase()} in {r.region}. Last
-                read {formatDate(r.captured_at)}.
+                <CloudTag of={cloudOf(r.resource_key)} />{" "}
+                {cloudOf(r.resource_key) === "aws"
+                  ? `${r.service.toUpperCase()} ${plain(r.resource_type).toLowerCase()}`
+                  : kindName(cloudOf(r.resource_key), r.service, r.resource_type)}{" "}
+                in {r.region}. Last read {formatDate(r.captured_at)}.
               </p>
               {r.in_newest_scan ? null : (
                 <p className="notice notice-warn">The newest scan of this region does not have it.</p>

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 
+import { CloudTag } from "@/components/Cloud";
 import {
   Badge,
   Choice,
@@ -15,8 +16,11 @@ import {
 import { ScanChoice } from "@/components/ScanChoice";
 import { callAll } from "@/lib/api";
 import {
+  CLOUDS,
+  cloudOf,
   findingLabel,
   isOpen,
+  kindName,
   plain,
   readFinding,
   ruleTitle,
@@ -28,6 +32,14 @@ import {
 function say(value: unknown): string {
   if (value === null) return "not known";
   return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+/** AWS says its service first. Azure and Google Cloud have their own names for each kind. */
+function kindOf(r: Resource): string {
+  const cloud = cloudOf(r.resource_key);
+  return cloud === "aws"
+    ? `${r.service.toUpperCase()} ${plain(r.resource_type).toLowerCase()}`
+    : kindName(cloud, r.service, r.resource_type);
 }
 
 function Table({
@@ -50,7 +62,9 @@ function Table({
   const shown = resources.filter(
     (r) =>
       (!service || r.service === service) &&
-      `${r.name} ${r.aws_id} ${plain(r.resource_type)} ${r.service}`.toLowerCase().includes(words)
+      `${r.name} ${r.aws_id} ${plain(r.resource_type)} ${r.service} ${kindOf(r)}`
+        .toLowerCase()
+        .includes(words)
   );
   const open = (r: Resource) =>
     findings.filter((f) => f.resource_key === r.resource_key && isOpen(f)).length;
@@ -69,10 +83,10 @@ function Table({
             </button>
           </div>
           <p>
-            {chosen.service.toUpperCase()} {plain(chosen.resource_type).toLowerCase()} in{" "}
+            <CloudTag of={cloudOf(chosen.resource_key)} /> {kindOf(chosen)} in{" "}
             {chosen.region}.{" "}
             {chosen.resource_key === null ? null : (
-              <Link href={c.to("/map", { scan: scan.id, resource: chosen.id })}>
+              <Link href={c.to("/map", { scan: chosen.snapshot_id, resource: chosen.id })}>
                 Show on the map
               </Link>
             )}
@@ -129,8 +143,16 @@ function Table({
         <ExportButtons
           name="resources"
           rows={[
-            ["Name", "ID", "Service", "Kind", "Region", "Open findings"],
-            ...shown.map((r) => [r.name, r.aws_id, r.service, r.resource_type, r.region, open(r)]),
+            ["Name", "ID", "Service", "Kind", "Region", "Open findings", "Cloud"],
+            ...shown.map((r) => [
+              r.name,
+              r.aws_id,
+              r.service,
+              r.resource_type,
+              r.region,
+              open(r),
+              CLOUDS[cloudOf(r.resource_key)],
+            ]),
           ]}
         />
         <div className="table-wrap">
@@ -151,7 +173,7 @@ function Table({
                       className="break"
                       href={
                         r.resource_key === null
-                          ? c.to("/resources", { scan: scan.id, resource: r.id })
+                          ? c.to("/resources", { scan: r.snapshot_id, resource: r.id })
                           : c.to("/resource", { key: r.resource_key })
                       }
                     >
@@ -162,7 +184,7 @@ function Table({
                     ) : null}
                   </td>
                   <td>
-                    {r.service.toUpperCase()} {plain(r.resource_type).toLowerCase()}
+                    <CloudTag of={cloudOf(r.resource_key)} /> {kindOf(r)}
                   </td>
                   <td>{r.region}</td>
                   <td>{open(r)}</td>
@@ -179,7 +201,7 @@ function Table({
 function Resources({ c }: { c: PlatformContext }) {
   const { value } = useLoad(c.base, (s) => callAll(`${c.base}/findings`, readFinding, s));
   return (
-    <ScanChoice c={c}>
+    <ScanChoice c={c} together>
       {(scan, resources, more) => (
         <Loaded value={value}>
           {(findings) => (

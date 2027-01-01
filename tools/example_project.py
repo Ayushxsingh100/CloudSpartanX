@@ -23,6 +23,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
+from example_clouds import snapshots as other_clouds
 from moto import mock_aws
 
 from cloudspartanx.api_client import ApiClient
@@ -105,6 +106,9 @@ def fill(api: ApiClient) -> None:
         if on:
             body = {"policy_hash": rule["policy_hash"]}
             api.call("POST", f"/guard/rules/{rule['id']}/on", body)
+    # Azure and Google Cloud first, so the newest scan stays the one of AWS.
+    for snap in other_clouds():
+        api.call("POST", "/snapshots", snap)
     with mock_aws():
         session = simulated_deploy(FIXTURES / "baseline").session
         s3, ec2 = session.client("s3"), session.client("ec2")
@@ -205,7 +209,8 @@ def record(url: str, token: str, pid: str) -> str:
     snaps = rec.get(f"{base}/snapshots?{page}")["items"]
     for snap in snaps:
         resources = rec.get(f"{base}/resources?snapshot_id={snap['id']}&{page}")["items"]
-        for res in resources if snap is snaps[0] else []:
+        newest = next(s for s in snaps if s["cloud"] == snap["cloud"])
+        for res in resources if snap is newest else []:
             where = f"snapshot_id={snap['id']}&resource={urllib.parse.quote(res['resource_key'])}"
             rec.get(f"{base}/graph?{where}&depth=1")
             rec.get(f"{base}/impact?{where}")

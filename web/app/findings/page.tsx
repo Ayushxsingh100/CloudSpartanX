@@ -11,9 +11,12 @@ import {
   useLoad,
   type PlatformContext,
 } from "@/components/Platform";
+import { CloudChoice, CloudTag } from "@/components/Cloud";
 import { FindingDetail } from "@/components/FindingDetail";
 import { callAll } from "@/lib/api";
 import {
+  CLOUDS,
+  cloudOf,
   findingLabel,
   FINDING_STATES,
   isOpen,
@@ -28,10 +31,11 @@ import {
 function Findings({ c }: { c: PlatformContext }) {
   const { value, again } = useLoad(c.base, (s) => callAll(`${c.base}/findings`, readFinding, s));
   const [state, severity] = [c.param("state") || "now", c.param("severity")];
-  const chosen = c.param("finding");
+  const [chosen, cloud] = [c.param("finding"), c.param("cloud")];
   return (
     <>
       <div className="filters no-print">
+        <CloudChoice c={c} />
         <Choice
           label="State"
           value={state}
@@ -55,7 +59,8 @@ function Findings({ c }: { c: PlatformContext }) {
           const shown = items.filter(
             (f) =>
               (state === "all" || (state === "now" ? isOpen(f) : f.state === state)) &&
-              (!severity || f.severity === severity)
+              (!severity || f.severity === severity) &&
+              (!cloud || cloudOf(f.resource_key) === cloud)
           );
           return (
             <section className="card">
@@ -74,7 +79,7 @@ function Findings({ c }: { c: PlatformContext }) {
                   <ExportButtons
                     name="findings"
                     rows={[
-                      ["Rule", "Severity", "State", "Score", "Resource", "Cause", "First seen"],
+                      ["Rule", "Severity", "State", "Score", "Resource", "Cause", "First seen", "Cloud"],
                       ...shown.map((f) => [
                         ruleTitle(f.rule),
                         f.severity,
@@ -83,6 +88,7 @@ function Findings({ c }: { c: PlatformContext }) {
                         f.resource_key,
                         f.cause,
                         f.first_seen_at,
+                        CLOUDS[cloudOf(f.resource_key)],
                       ]),
                     ]}
                   />
@@ -101,7 +107,9 @@ function Findings({ c }: { c: PlatformContext }) {
                           <tr key={f.id}>
                             <td>
                               <Link href={c.to("/finding", { id: f.id })}>{ruleTitle(f.rule)}</Link>
-                              <div className="muted break">{shortKey(f.resource_key)}</div>
+                              <div className="muted break">
+                                <CloudTag of={cloudOf(f.resource_key)} /> {shortKey(f.resource_key)}
+                              </div>
                             </td>
                             <td>
                               <Badge word={f.severity} tone={severityTone(f.severity)} />

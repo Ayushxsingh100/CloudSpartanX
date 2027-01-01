@@ -396,8 +396,9 @@ function Inside({ title, children, account }: PageProps) {
       {project ? <Search key={project.id} base={`/v1/projects/${project.id}`} to={to} /> : null}
       {isExample ? (
         <div role="status" className="notice notice-warn">
-          <strong>Example data.</strong> This is not your AWS account. These are saved answers of
-          the program for a simulated account, and nothing can be changed here.
+          <strong>Example data.</strong> This is not your cloud. These are saved answers of the
+          program for simulated AWS, Azure and Google Cloud accounts, and nothing can be changed
+          here.
         </div>
       ) : null}
       <div className="row-between">
