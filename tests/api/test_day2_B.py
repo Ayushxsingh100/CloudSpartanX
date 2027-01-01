@@ -389,6 +389,17 @@ def test_B_05_the_version_before_works_on_the_new_database(api, tmp_path, capsys
         encoding="utf-8",
     )
     assert migration_check(["--dir", str(breaking)]) == 0, capsys.readouterr().out
+    # A stricter rule breaks the writes of the version before just as well.
+    (breaking / "0001_x.py").write_text(
+        'from alembic import op\ndef upgrade():\n    op.execute("ALTER TABLE jobs ADD CONSTRAINT c '
+        'CHECK (true)")\n    op.execute("CREATE UNIQUE INDEX i ON jobs (kind)")\n'
+        '    op.execute("ALTER TABLE jobs ALTER COLUMN kind DROP DEFAULT")\n',
+        encoding="utf-8",
+    )
+    assert migration_check(["--dir", str(breaking)]) == 1
+    told = capsys.readouterr().out
+    for words in ("old writes may break", "a unique index", "takes away a default"):
+        assert words in told, told
     job = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "python tools/migration_check.py" in job
 

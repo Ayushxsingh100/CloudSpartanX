@@ -28,6 +28,9 @@ RULES = {
     "adds a required column without a default": (
         r"\bADD\s+COLUMN\b(?:(?!DEFAULT|,\s*ADD|;).)*?\bNOT\s+NULL\b(?:(?!DEFAULT|,\s*ADD).)*?(?=;|,\s*ADD|\Z)"
     ),
+    "adds a rule that old writes may break": r"\bADD\s+(CONSTRAINT|UNIQUE|CHECK|FOREIGN\s+KEY)\b",
+    "adds a unique index": r"\bCREATE\s+UNIQUE\s+INDEX\b",
+    "takes away a default": r"\bDROP\s+DEFAULT\b",
     "takes a right from a program": r"\bREVOKE\b[^;]*\bFROM\b[^;]*\bcsx_(api|worker|sender|ai)\b",
     "empties a table": r"\bTRUNCATE\s+(TABLE\s+)?\w",
 }
@@ -39,6 +42,25 @@ ALLOWED = {
         "projects.organisation_id is filled by the trigger projects_organisation, "
         "so a version that does not know the column can still create a project."
     ),
+    ("0004_guard_rules.py", "adds a rule that old writes may break"): (
+        "The list of states of a finding only gets longer."
+    ),
+    ("0005_fixes_and_outbox.py", "adds a rule that old writes may break"): (
+        "The rule is about new columns, which the version before leaves empty."
+    ),
+    ("0005_fixes_and_outbox.py", "adds a unique index"): (
+        "The index covers a new column, and only where it is filled."
+    ),
+    ("0006_finding_repair_states.py", "adds a rule that old writes may break"): (
+        "The list of states of a finding only gets longer."
+    ),
+    ("0008_teams_and_approvals.py", "adds a rule that old writes may break"): (
+        "The lists of roles and of message kinds get longer; the other rule is on new columns."
+    ),
+    ("0008_teams_and_approvals.py", "adds a unique index"): (
+        "The index is on the new table fix_approvals."
+    ),
+    ("0011_watching.py", "adds a unique index"): ("The index is on the new table incidents."),
 }
 
 
@@ -59,9 +81,7 @@ def upward(source: str) -> tuple[str, list[str]]:
         for part in ast.walk(node):
             if isinstance(part, ast.JoinedStr):
                 texts.append(
-                    "".join(
-                        v.value if isinstance(v, ast.Constant) else " x " for v in part.values
-                    )
+                    "".join(v.value if isinstance(v, ast.Constant) else " x " for v in part.values)
                 )
             elif isinstance(part, ast.Constant) and isinstance(part.value, str):
                 texts.append(part.value)
