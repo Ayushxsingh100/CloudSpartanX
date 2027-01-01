@@ -115,6 +115,7 @@ export const readGuardian = shape({
   remaining_count: count,
   not_checked: list(text),
   habits: maybe(shape({ status: text, habits: list(shape({ habit: text })), not_judged: list(text) })),
+  checks: list(shape({ title: text, aws: flag, azure: flag, gcp: flag })),
 });
 
 export const readArchitect = shape({

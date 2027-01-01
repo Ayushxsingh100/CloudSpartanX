@@ -325,6 +325,17 @@ def rights(snapshot: dict[str, Any], judged: _Judged) -> None:
         judged.not_checked.append("roles given on a folder or the organisation are not read")
 
 
+# Every check there is for Google Cloud, and the reads it needs (second day, E-07).
+CHECKS: Final[dict[str, tuple[str, ...]]] = {
+    **{rule: tuple(_PORT_READS) for rule in sorted(set(PORTS.values()))},
+    "BUCKET_OPEN_TO_EVERYBODY": ("storage:buckets", "storage:bucket_rights"),
+    "DATABASE_OPEN_TO_INTERNET": ("sql:instances",),
+    "DATABASE_WITHOUT_TLS": ("sql:instances",),
+    "OWNER_FOR_OUTSIDERS": ("project:rights",),
+    "DEFAULT_ACCOUNT_WIDE_RIGHTS": ("project:rights",),
+}
+
+
 def judge(
     snapshot: dict[str, Any],
 ) -> tuple[list[Record], list[str], frozenset[tuple[str, str]]]:

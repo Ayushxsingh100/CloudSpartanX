@@ -530,3 +530,58 @@ def test_E_06_money_has_one_total_with_the_part_of_each_cloud_and_says_at_least(
     told = _text(page)
     assert "AWS: $8.00 a month" in told and "Azure: at least $0.00 a month" in told, told
     assert "Google Cloud: $17.00 a month" in told and "at least $25.00/month" in told, told
+
+
+def test_E_07_one_table_says_which_checks_exist_for_which_cloud(
+    api, csx, site, server, monkeypatch, tmp_path
+):
+    status, told = csx("guardian", "--checks")
+    assert status == 0, told
+    rows = {}
+    for line in told.splitlines()[2:]:
+        cells = [c.strip() for c in line.split("|")]
+        if len(cells) == 4:
+            rows[cells[0]] = tuple(cells[1:])
+    # Written by hand from what each cloud's checks look at.
+    assert rows["SSH open to the internet"] == ("yes", "yes", "yes"), told
+    assert rows["Storage is not closed to the public"] == ("yes", "yes", "yes"), told
+    assert rows["A disk that no server uses"] == ("yes", "missing", "missing"), told
+    assert rows["Database takes connections without TLS"] == ("missing", "missing", "yes"), told
+    assert rows["Database open to every Azure customer"] == ("missing", "yes", "missing"), told
+    assert rows["Outside people hold full control"] == ("missing", "yes", "yes"), told
+
+    path, azure, _google = _three(tmp_path, server, monkeypatch)
+    storage = [p for p in azure.answers if p.endswith("/storageAccounts")]
+    azure.answers[storage[0]] = (403, {}, {"error": {"code": "AuthorizationFailed"}})
+    out = tmp_path / "set"
+    csx("scan", "--fake", "--connections", path, "--out", out)
+    _, parts = _entries(out)
+    _, token = api.user("Gus Guardian")
+    base = f"/v1/projects/{api.project(token, 'guardian')}"
+    for name in ("shop-azure", "shop-google"):
+        body = json.loads((out / parts[name]["snapshot_file"]).read_text(encoding="utf-8"))
+        _ok(api(token, "POST", f"{base}/snapshots", body))
+    got = _ok(api(token, "GET", f"{base}/guardian"))
+    table = {r["title"]: (r["aws"], r["azure"], r["gcp"]) for r in got["checks"]}
+    assert table == {k: tuple(v == "yes" for v in cells) for k, cells in rows.items()}
+    said = got["not_checked"]
+    # A check that does not exist is said, and so is one whose read failed: neither is clean.
+    assert "WASTE_UNATTACHED_VOLUME: there is no check for Azure" in said, said
+    assert "WASTE_UNATTACHED_VOLUME: there is no check for Google Cloud" in said, said
+    failed = "STORAGE_PUBLIC_ACCESS_ALLOWED: incomplete reads: storage:accounts"
+    assert failed in said, said
+    assert not [s for s in said if s.startswith("SSH_OPEN_TO_INTERNET: there is no")], said
+    # What the scans found is in the table too: no check is hidden from it.
+    for item in got["findings"]:
+        assert item["check_id"] and item["title"], item
+    page = site()
+    _enter(page, token)
+    _open(page, "Guardian")
+    page.get_by_role("heading", name="Which checks exist").wait_for()
+    cells = page.locator("main table tbody tr", has_text="A disk that no server uses")
+    assert cells.inner_text().split("\t") == [
+        "A disk that no server uses",
+        "yes",
+        "missing",
+        "missing",
+    ]

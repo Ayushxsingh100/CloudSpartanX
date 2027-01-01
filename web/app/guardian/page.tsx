@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 
+import { CloudTag } from "@/components/Cloud";
 import { Badge, Loaded, PlatformPage, useLoad, type PlatformContext } from "@/components/Platform";
 import { call } from "@/lib/api";
-import { plain, severityTone, shortKey } from "@/lib/platform";
+import { CLOUDS, cloudOf, plain, severityTone, shortKey, type Cloud } from "@/lib/platform";
 import { readGuardian } from "@/lib/web";
 
 type Point = ReturnType<typeof readGuardian>["findings"][number];
@@ -14,13 +15,43 @@ function Points({ c, items }: { c: PlatformContext; items: Point[] }) {
     <ul className="plain-list">
       {items.map((p) => (
         <li key={`${p.check_id} ${p.resource_key}`} className="break">
-          <Badge word={p.severity} tone={severityTone(p.severity)} /> <strong>{p.what}</strong>
+          <Badge word={p.severity} tone={severityTone(p.severity)} /> <strong>{p.what}</strong> <CloudTag of={cloudOf(p.resource_key)} />
           <div>{p.why}</div>
           <div className="muted">{p.what_to_do}</div>
           <Link href={c.to("/resource", { key: p.resource_key })}>{shortKey(p.resource_key)}</Link>
         </li>
       ))}
     </ul>
+  );
+}
+
+function Checks({ rows }: { rows: ReturnType<typeof readGuardian>["checks"] }) {
+  const clouds = Object.keys(CLOUDS) as Cloud[];
+  return (
+    <section className="card">
+      <h2>Which checks exist</h2>
+      <p className="muted">Where a check is missing, nothing was judged. It does not mean clean.</p>
+      <table>
+        <thead>
+          <tr>
+            <th>Check</th>
+            {clouds.map((cloud) => (
+              <th key={cloud}>{CLOUDS[cloud]}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.title}>
+              <td>{row.title}</td>
+              {clouds.map((cloud) => (
+                <td key={cloud}>{row[cloud] ? "yes" : "missing"}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
   );
 }
 
@@ -31,7 +62,10 @@ function Guardian({ c }: { c: PlatformContext }) {
     <Loaded value={value}>
       {(g) =>
         g.status === "no_data" ? (
-          <p className="notice">No data yet: there is no scan to check.</p>
+          <>
+            <p className="notice">No data yet: there is no scan to check.</p>
+            <Checks rows={g.checks} />
+          </>
         ) : (
           <>
             <section className="card">
@@ -76,6 +110,7 @@ function Guardian({ c }: { c: PlatformContext }) {
                 </ul>
               </section>
             ) : null}
+            <Checks rows={g.checks} />
           </>
         )
       }

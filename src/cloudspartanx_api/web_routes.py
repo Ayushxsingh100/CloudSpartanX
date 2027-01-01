@@ -18,7 +18,7 @@ from cloudspartanx.cost import HOURS_PER_MONTH
 from cloudspartanx.dep_graph import build_graph, compute_impact
 from cloudspartanx.guard_rules import prepare_rule
 from cloudspartanx.guardian import weekly_top_three
-from cloudspartanx.guardian_checks import run_all_checks
+from cloudspartanx.guardian_checks import missing_checks, run_all_checks, table_for_people
 from cloudspartanx.habits import find_habits
 from cloudspartanx.money import (
     ESTIMATE_NOTE,
@@ -266,6 +266,7 @@ def add_web_routes(
                 "remaining_count": 0,
                 "not_checked": [],
                 "habits": None,
+                "checks": table_for_people(),
             }  # fmt: off
         found: dict[str, dict[str, Any]] = {}
         unknown: list[dict[str, str]] = []
@@ -274,6 +275,9 @@ def add_web_routes(
             for item in result["findings"]:
                 found[f"{item['check_id']}|{item['resource_key']}"] = item
             unknown += result["not_checked"]
+        # Of the other clouds: what has no check at all is said here too, not only in the table.
+        for cloud in sorted({str(p.get("cloud") or "aws") for p in payloads} - {"aws"}):
+            unknown += missing_checks(cloud)
         ranked = weekly_top_three([{**item, "resource_key": k} for k, item in found.items()])
         return {
             "status": "ok",
@@ -283,6 +287,7 @@ def add_web_routes(
             "remaining_count": ranked["remaining_count"],
             "not_checked": sorted({f"{n['check_id']}: {n['reason']}" for n in unknown}),
             "habits": find_habits(history, timezone),
+            "checks": table_for_people(),
         }
 
     @app.post(project + "/architect")

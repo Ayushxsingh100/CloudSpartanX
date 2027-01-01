@@ -450,6 +450,24 @@ def _owners(estate: _Estate, judged: _Judged) -> None:
         )
 
 
+_DATABASE_READS: Final = (
+    "sql:servers",
+    "sql:firewall_rules",
+    "postgresql:servers",
+    "postgresql:firewall_rules",
+)
+# Every check there is for Azure, and the reads it needs (second day, E-07).
+CHECKS: Final[dict[str, tuple[str, ...]]] = {
+    **{rule: tuple(_CARD_READS) for rule in (SSH, RDP, DATABASE)},
+    "STORAGE_WITHOUT_HTTPS": ("storage:accounts",),
+    "STORAGE_PUBLIC_ACCESS_ALLOWED": ("storage:accounts",),
+    "DATABASE_OPEN_TO_INTERNET": _DATABASE_READS,
+    "DATABASE_OPEN_TO_ALL_OF_AZURE": _DATABASE_READS,
+    "DISK_WITHOUT_OWN_KEY": ("compute:disks",),
+    "OWNER_FOR_OUTSIDERS": ("authorization:role_assignments",),
+}
+
+
 def judge(
     snapshot: dict[str, Any],
 ) -> tuple[list[Record], list[str], frozenset[tuple[str, str]]]:
