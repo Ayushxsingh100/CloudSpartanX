@@ -8,10 +8,15 @@ import uuid
 from pathlib import Path
 
 import psycopg
+from test_day_26 import Programs
 
 from cloudspartanx_api.admin import main as admin
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+
+from kind_check import send_checks, stream  # noqa: E402
+
 # Made in the test, so no key is written down anywhere.
 PASSWORD = uuid.uuid4().hex
 HOOK_KEY = uuid.uuid4().hex
@@ -223,3 +228,40 @@ def test_B_02_the_migration_step_brings_the_database_up_and_lets_programs_sign_i
         assert conn.execute("SELECT current_user").fetchone()[0] == "csx_worker"
     _, token = api.user("Mia Migration")
     assert api(token, "GET", "/v1/me")[0] == 200
+
+
+def test_B_04_one_api_program_ends_hard_and_no_request_is_lost(api, tmp_path):
+    """The same steps that the GitHub job runs in kind, here with two real API processes."""
+    _, token = api.user("Kim Kind")
+    pid = api.project(token)
+    copies = []
+    for name in ("one", "two"):
+        (tmp_path / name).mkdir()
+        copies.append(Programs(api, tmp_path / name))
+    try:
+        for copy in copies:
+            copy.start("api")
+        copies[0].start("worker")
+        assert send_checks(copies[1].url, token, pid) == {"safe": "PASS", "dangerous": "BLOCK"}
+        addresses = [copy.url for copy in copies]
+        ended = []
+
+        def end_one_hard():
+            process = copies[0].running["api"][0]
+            process.kill()
+            process.wait(10)
+            ended.append(process.returncode)
+
+        told = stream(addresses, token, f"/v1/projects/{pid}", 30, 0.05, at_half=end_one_hard)
+        assert ended and ended[0] != 0
+        assert (told["asked"], told["answered"], told["lost"]) == (30, 30, 0), told
+        assert told["again"] >= 1, "no request ever met the ended program"
+        # The count is honest: with nobody there, every request is lost.
+        gone = stream(["http://127.0.0.1:9"], token, "/v1/me", 3, 0, tries=2)
+        assert (gone["answered"], gone["lost"]) == (0, 3), gone
+    finally:
+        for copy in copies:
+            copy.stop()
+    job = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "python tools/kind_check.py" in job and "kindest/node:" in job and "@sha256:" in job
+    assert "sha256sum -c" in job, "the kind program is not checked"

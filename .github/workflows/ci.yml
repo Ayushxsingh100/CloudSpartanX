@@ -133,6 +133,88 @@ jobs:
       - name: Sign in at Keycloak and call the API
         run: python tools/keycloak_check.py
 
+  kind:
+    name: kind
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install the product, and a reader of YAML to compare with kubectl
+        run: |
+          python -m pip install --no-deps -e ./engine
+          python -m pip install -e ".[api]" pyyaml
+      - name: Get kind, and check that it is the expected program
+        run: |
+          curl -sSLo kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+          echo "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind" | sha256sum -c
+          chmod +x kind
+      - name: Our reading of the files is the one of Kubernetes
+        run: python tools/kind_check.py --compare
+      - name: Make the cluster
+        run: >-
+          ./kind create cluster --config deploy/kind/cluster.json --wait 120s
+          --image kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+      - name: Build the image and give it to the cluster
+        run: |
+          docker build -t cloudspartanx:latest .
+          ./kind load docker-image cloudspartanx:latest
+      - name: A database, and secrets made here for this run only
+        run: |
+          set -eu
+          owner=$(openssl rand -hex 24)
+          api=$(openssl rand -hex 24)
+          worker=$(openssl rand -hex 24)
+          sender=$(openssl rand -hex 24)
+          echo "::add-mask::$owner"
+          echo "OWNER=$owner" >> "$GITHUB_ENV"
+          kubectl create secret generic postgres --from-literal=password="$owner"
+          kubectl apply -f deploy/kind/postgres.json
+          kubectl wait --for=condition=Ready pod/postgres --timeout=180s
+          kubectl apply -f deploy/kubernetes/base/namespace.json
+          at=postgres.default.svc:5432/cloudspartanx
+          kubectl -n cloudspartanx create secret generic csx-db-migrate \
+            --from-literal=CSX_MIGRATION_DATABASE_URL="postgresql://csx_owner:$owner@$at" \
+            --from-literal=CSX_DB_API_PASSWORD="$api" \
+            --from-literal=CSX_DB_WORKER_PASSWORD="$worker" \
+            --from-literal=CSX_DB_SENDER_PASSWORD="$sender"
+          kubectl -n cloudspartanx create secret generic csx-db-api \
+            --from-literal=CSX_DATABASE_URL="postgresql://csx_api:$api@$at"
+          kubectl -n cloudspartanx create secret generic csx-db-worker \
+            --from-literal=CSX_DATABASE_URL="postgresql://csx_worker:$worker@$at"
+          kubectl -n cloudspartanx create secret generic csx-db-sender \
+            --from-literal=CSX_DATABASE_URL="postgresql://csx_sender:$sender@$at"
+          kubectl -n cloudspartanx create secret generic csx-db-ai \
+            --from-literal=CSX_DATABASE_URL="postgresql://csx_ai:off@$at"
+      - name: Start the test stage, with two copies of the API
+        run: |
+          kubectl apply -k deploy/kubernetes/overlays/test
+          kubectl apply -f deploy/kind/nodeport.json
+          kubectl -n cloudspartanx wait --for=condition=complete job/cloudspartanx-migrate --timeout=240s
+          kubectl -n cloudspartanx scale deployment/cloudspartanx-api --replicas=2
+          for name in api worker sender; do
+            kubectl -n cloudspartanx rollout status "deployment/cloudspartanx-$name" --timeout=240s
+          done
+      - name: A safe and a dangerous check, one API program ended hard, no request lost
+        run: |
+          set -eu
+          kubectl port-forward pod/postgres 55432:5432 > /dev/null &
+          sleep 3
+          token=$(python -m cloudspartanx_api.admin create-user --name kind \
+            --database-url "postgresql://csx_owner:$OWNER@127.0.0.1:55432/cloudspartanx" |
+            sed -n 's/^Token (shown once): //p')
+          echo "::add-mask::$token"
+          CSX_API_URL=http://127.0.0.1:8000 CSX_API_TOKEN="$token" python tools/kind_check.py
+      - name: Show what happened
+        if: failure()
+        run: |
+          kubectl -n cloudspartanx get pods,jobs
+          kubectl -n cloudspartanx describe pods | tail -60
+          for name in api worker sender; do
+            kubectl -n cloudspartanx logs "deployment/cloudspartanx-$name" --tail=40 || true
+          done
+
   web:
     name: web
     runs-on: ubuntu-24.04

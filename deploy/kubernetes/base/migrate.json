@@ -31,6 +31,7 @@
           {
             "name": "migrate",
             "image": "cloudspartanx",
+            "imagePullPolicy": "IfNotPresent",
             "command": [
               "python",
               "-m",

@@ -43,6 +43,7 @@
           {
             "name": "api",
             "image": "cloudspartanx",
+            "imagePullPolicy": "IfNotPresent",
             "command": [
               "uvicorn",
               "cloudspartanx_api.app:app",

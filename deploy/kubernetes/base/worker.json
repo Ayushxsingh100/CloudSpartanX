@@ -43,6 +43,7 @@
           {
             "name": "worker",
             "image": "cloudspartanx",
+            "imagePullPolicy": "IfNotPresent",
             "command": [
               "python",
               "-m",
