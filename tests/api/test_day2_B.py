@@ -21,6 +21,7 @@ from test_day_24 import (
     _deliveries,
     _finding,
     _hook,
+    _ok,
     _project,
     _scan,
     _send,
@@ -31,6 +32,7 @@ from test_day_26 import Programs
 from cloudspartanx.webhook import sign_webhook_payload
 from cloudspartanx_api.admin import create_user as admin_user
 from cloudspartanx_api.admin import main as admin
+from cloudspartanx_api.ops import write_settings as ops_write
 from cloudspartanx_api.sender import SenderSettings, send_next
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -770,6 +772,13 @@ def test_B_10_every_command_of_the_runbook_runs_in_trial_mode(csx, monkeypatch, 
         _settings(monkeypatch, {"CSX_MIGRATION_DATABASE_URL": url, **passwords})
         assert admin(["migrate"]) == 0
         user_id = admin_user(url, "Rita Runbook")[0]
+        project = _on(url, "INSERT INTO projects (name) VALUES ('p') RETURNING id")[0]["id"]
+        hook = _on(
+            url,
+            "INSERT INTO connections (project_id, kind, name) VALUES (%s, 'webhook', 'w') "
+            "RETURNING id",
+            (project,),
+        )[0]["id"]
         backup = tmp_path / "before.dump"
         monkeypatch.setenv("CSX_PG_BIN", str(local_db._bin()))
         assert admin(["backup", str(backup), "--database-url", url]) == 0
@@ -782,7 +791,7 @@ def test_B_10_every_command_of_the_runbook_runs_in_trial_mode(csx, monkeypatch, 
             "BACKUP": str(backup),
             "NEW_DATABASE_URL": empty,
             "PERSON_ID": str(user_id),
-            "CONNECTION_ID": str(uuid.uuid4()),
+            "CONNECTION_ID": str(hook),
         }
 
         def look():
@@ -819,3 +828,54 @@ def test_B_10_every_command_of_the_runbook_runs_in_trial_mode(csx, monkeypatch, 
     assert code == 0 and named and set(named) <= held, set(named) - held
     job = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "python tools/runbook.py --kubectl" in job
+
+
+def test_B_09_odd_settings_files_and_addresses_do_no_harm(api, monkeypatch, tmp_path, capsys):
+    pid, owner = _project(api)
+    kinds = {}
+    for kind, settings in (("slack", {}), ("webhook", {"url": "https://hooks.acme.io/x"})):
+        made = _ok(api(owner, "POST", f"/v1/projects/{pid}/connections",
+                       {"kind": kind, "name": kind, "settings": settings}), 201)  # fmt: skip
+        kinds[kind] = made["id"]
+    env = tmp_path / "connections.env"
+    # A byte order mark, Windows line ends, and one name twice: the last line is the one used.
+    env.write_bytes(b"\xef\xbb\xbfCSX_DB_API_PASSWORD=a\r\nCSX_DB_API_PASSWORD=b\r\n# x\r\n")
+
+    def run(*args, url=None):
+        capsys.readouterr()
+        status = admin([*map(str, args), "--database-url", url or api.owner_url])
+        out = capsys.readouterr()
+        return status, out.out + out.err
+
+    # A Slack address is given by Slack. A made-up one would break the connection.
+    for cid, words in (
+        (kinds["slack"], "given by the other service"),
+        (str(uuid.uuid4()), "no connection"),
+    ):
+        for trial in ([], ["--trial"]):
+            status, told = run("new-keys", "--connection", cid, "--env-file", env, *trial)
+            assert status == 1 and words in told and "Next:" in told, told
+    assert run("new-keys", "--connection", kinds["webhook"], "--env-file", env)[0] == 0
+    assert run("new-keys", "--connection", kinds["webhook"], "--env-file", env, "--finish")[0] == 0
+    api.sql("SELECT 1")
+    settings = env.read_bytes().decode("utf-8")
+    assert "\ufeff" not in settings and settings.count("_NEXT") == 0, settings
+    assert settings.count("=") == 3, settings
+    ops_write(env, {"CSX_DB_API_PASSWORD": "c"})
+    assert env.read_text(encoding="utf-8").count("CSX_DB_API_PASSWORD") == 1
+    assert "CSX_DB_API_PASSWORD=c\n" in env.read_text(encoding="utf-8")
+    # The password never stands on the command line of pg_dump, in whichever way it was written.
+    monkeypatch.setenv("CSX_PG_BIN", str(local_db._bin()))
+    place = api.owner_url.split("@", 1)[1]
+    for url in (
+        f"host=127.0.0.1 dbname=x user=postgres password={PASSWORD}",
+        f"postgresql://postgres@{place}?password={PASSWORD}",
+    ):
+        status, told = run("backup", tmp_path / "x.dump", url=url)
+        assert status == 1 and "postgresql://user:password@host" in told and PASSWORD not in told
+        assert not list(tmp_path.glob("x.dump*"))
+    # Half a backup of another run is not written over.
+    (tmp_path / "y.dump.part").write_bytes(b"running")
+    status, told = run("backup", tmp_path / "y.dump")
+    assert status == 1 and "Next:" in told, told
+    assert (tmp_path / "y.dump.part").read_bytes() == b"running"

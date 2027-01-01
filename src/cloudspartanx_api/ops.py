@@ -22,6 +22,8 @@ from cloudspartanx_api.db import append_audit_event, connect
 
 ROLES = ("api", "worker", "sender", "ai")
 WEBHOOK_KEY = "CSX_WEBHOOK_SECRET"
+# Kinds of connection that only check a signature of ours, or whose signature we check.
+OUR_KEYS = ("webhook", "siem", "github_events")
 
 
 class OpsError(Exception):
@@ -40,26 +42,34 @@ def read_settings(path: Path) -> dict[str, str]:
     if not path.is_file():
         raise OpsError(f"There is no settings file {path}. Next: give the file with --env-file.")
     found = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in _lines(path):
         name, mark, value = line.partition("=")
         if mark and not line.lstrip().startswith("#"):
             found[name.strip()] = value.strip()
     return found
 
 
+def _lines(path: Path) -> list[str]:
+    try:
+        return path.read_text(encoding="utf-8-sig").splitlines()
+    except UnicodeDecodeError:
+        raise OpsError(f"{path} is not a text file in UTF-8. Next: save it as UTF-8.") from None
+
+
 def write_settings(path: Path, changes: dict[str, str | None]) -> None:
     """Change these lines, and keep every other line. ``None`` takes a line out."""
-    left = dict(changes)
+    written: set[str] = set()
     lines = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in _lines(path):
         name = line.partition("=")[0].strip()
-        if name in left and not line.lstrip().startswith("#"):
-            value = left.pop(name)
-            if value is not None:
-                lines.append(f"{name}={value}")
+        if name in changes and not line.lstrip().startswith("#"):
+            # A name that stands twice becomes one line: the later one would win otherwise.
+            if name not in written and changes[name] is not None:
+                lines.append(f"{name}={changes[name]}")
+            written.add(name)
         else:
             lines.append(line)
-    lines += [f"{name}={value}" for name, value in left.items() if value is not None]
+    lines += [f"{n}={v}" for n, v in changes.items() if n not in written and v is not None]
     part = path.with_name(path.name + ".part")
     part.unlink(missing_ok=True)
     with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as target:
@@ -79,6 +89,16 @@ def _tool(name: str) -> str:
             "your server, or name their folder in CSX_PG_BIN."
         )
     return program
+
+
+def _plain_address(url: str) -> None:
+    """Only a form whose password can be taken out, so it never stands on a command line."""
+    parts = urlsplit(url)
+    if parts.scheme not in ("postgresql", "postgres") or "password=" in parts.query.lower():
+        raise OpsError(
+            "The password would stand on a command line. Next: write the address as "
+            "postgresql://user:password@host:5432/database."
+        )
 
 
 def _run_tool(program: str, url: str, *args: str) -> None:
@@ -104,6 +124,7 @@ def _run_tool(program: str, url: str, *args: str) -> None:
 
 def backup(url: str, file: Path, *, trial: bool) -> str:
     program = _tool("pg_dump")
+    _plain_address(url)
     if file.exists():
         raise OpsError(f"{file} exists already. Next: give a new name.")
     if not file.parent.is_dir():
@@ -116,8 +137,13 @@ def backup(url: str, file: Path, *, trial: bool) -> str:
         with conn.transaction():
             _audit(cur, "backup.made", file.name)  # before, so that the backup holds it
     part = file.with_name(file.name + ".part")
-    part.unlink(missing_ok=True)
-    os.close(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    try:
+        os.close(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except FileExistsError:
+        raise OpsError(
+            f"{part} is there: another backup runs, or one was cut off. "
+            "Next: wait, or delete that file."
+        ) from None
     try:
         _run_tool(program, url, "--format=custom", f"--file={part}")
         os.replace(part, file)
@@ -132,6 +158,7 @@ def backup(url: str, file: Path, *, trial: bool) -> str:
 def restore(url: str, file: Path, *, trial: bool) -> str:
     """Only into an empty database, so a backup never writes over data."""
     program = _tool("pg_restore")
+    _plain_address(url)
     if not file.is_file():
         raise OpsError(f"There is no backup {file}. Next: give the file of a backup.")
     with connect(url, autocommit=True) as conn, conn.cursor() as cur:
@@ -167,9 +194,32 @@ def restore(url: str, file: Path, *, trial: bool) -> str:
 # --- Passwords and keys ---------------------------------------------------------------------
 
 
+def _one_at_a_time(cur) -> None:
+    """Two commands at once would each read the file before the other has written it."""
+    cur.execute("SELECT pg_advisory_xact_lock(hashtextextended('ops:settings', 0))")
+
+
+def _connection_with_our_key(cur, connection: str) -> str:
+    """The id of a connection whose key we may make. Other keys come from the other service."""
+    try:
+        cid = str(uuid.UUID(connection))
+    except ValueError:
+        raise OpsError("A connection is named by its id. Next: copy the id.") from None
+    cur.execute("SELECT kind FROM connections WHERE id = %s AND removed_at IS NULL", (cid,))
+    row = cur.fetchone()
+    if row is None:
+        raise OpsError("There is no connection with this id. Next: check the id.")
+    if row["kind"] not in OUR_KEYS:
+        raise OpsError(
+            f"The secret of a {row['kind']} connection is given by the other service. "
+            "Next: make a new one there and write it into the settings file."
+        )
+    return cid
+
+
 def new_db_password(url: str, role: str, env_file: Path, *, trial: bool) -> str:
     name = f"CSX_DB_{role.upper()}_PASSWORD"
-    read_settings(env_file)
+    read_settings(env_file)  # it is there, and it can be read
     if trial:
         return (
             f"Trial: would give the database role csx_{role} a new password and write it as "
@@ -177,6 +227,7 @@ def new_db_password(url: str, role: str, env_file: Path, *, trial: bool) -> str:
         )
     password = secrets.token_hex(24)
     with connect(url) as conn, conn.transaction(), conn.cursor() as cur:
+        _one_at_a_time(cur)
         change = sql.SQL("ALTER ROLE {} WITH PASSWORD {}")
         cur.execute(change.format(sql.Identifier(f"csx_{role}"), sql.Literal(password)))
         _audit(cur, "database_password.changed", f"csx_{role}")
@@ -195,41 +246,40 @@ def new_keys(url: str, env_file: Path, *, connection: str | None, finish: bool, 
     signature of each, and messages that come in may be signed with either. When the other side
     has the new key, ``--finish`` makes it the only one.
     """
-    if connection is None:
-        name, what = WEBHOOK_KEY, "the webhook"
-    else:
-        try:
-            cid = str(uuid.UUID(connection))
-        except ValueError:
-            raise OpsError("A connection is named by its id. Next: copy the id.") from None
-        name, what = secret_name(cid), f"connection {cid}"
-    now = read_settings(env_file)
-    coming = f"{name}_NEXT"
-    if finish:
-        if not now.get(coming):
-            raise OpsError(f"{env_file} has no {coming}. Next: run new-keys without --finish.")
-        if trial:
-            return f"Trial: would make {coming} the only key of {what}. Nothing was changed."
-        changes: dict[str, str | None] = {name: now[coming], coming: None}
-        action, said = "keys.finished", (
-            f"The new key of {what} is now the only one, as {name} in {env_file}. "
-            "Next: start the sender again."
-        )
-    else:
-        if now.get(coming):
-            raise OpsError(f"{env_file} has {coming} already. Next: run new-keys --finish.")
-        if trial:
-            return (
-                f"Trial: would write a new key of {what} as {coming} into {env_file}, beside "
-                "the old one. Nothing was changed."
-            )
-        changes = {coming: secrets.token_hex(32)}
-        action, said = "keys.added", (
-            f"A new key of {what} is written as {coming} into {env_file}. The old one still "
-            "counts. Next: start the sender again, give the new key to the other side, and then "
-            "run new-keys --finish."
-        )
     with connect(url) as conn, conn.transaction(), conn.cursor() as cur:
+        _one_at_a_time(cur)
+        if connection is None:
+            name, what = WEBHOOK_KEY, "the webhook"
+        else:
+            cid = _connection_with_our_key(cur, connection)
+            name, what = secret_name(cid), f"connection {cid}"
+        now = read_settings(env_file)
+        coming = f"{name}_NEXT"
+        changes: dict[str, str | None]
+        if finish:
+            if not now.get(coming):
+                raise OpsError(f"{env_file} has no {coming}. Next: run new-keys without --finish.")
+            if trial:
+                return f"Trial: would make {coming} the only key of {what}. Nothing was changed."
+            changes = {name: now[coming], coming: None}
+            action, said = "keys.finished", (
+                f"The new key of {what} is now the only one, as {name} in {env_file}. "
+                "Next: start the sender again."
+            )
+        else:
+            if now.get(coming):
+                raise OpsError(f"{env_file} has {coming} already. Next: run new-keys --finish.")
+            if trial:
+                return (
+                    f"Trial: would write a new key of {what} as {coming} into {env_file}, beside "
+                    "the old one. Nothing was changed."
+                )
+            changes = {coming: secrets.token_hex(32)}
+            action, said = "keys.added", (
+                f"A new key of {what} is written as {coming} into {env_file}. The old one still "
+                "counts. Next: start the sender again, give the new key to the other side, and "
+                "then run new-keys --finish."
+            )
         _audit(cur, action, name)
         write_settings(env_file, changes)
     return said
