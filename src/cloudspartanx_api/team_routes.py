@@ -66,6 +66,25 @@ def add_team_routes(
         if cur.fetchone() is None:
             raise _not_found()
 
+    def _lock_team(cur: psycopg.Cursor[Any], tid: str) -> list[str]:
+        """No approval is decided while the team changes. Returns the people of the team."""
+        cur.execute(
+            "SELECT project_id FROM team_projects WHERE team_id = %s ORDER BY project_id", (tid,)
+        )
+        for row in cur.fetchall():
+            tx_lock(cur, "members", str(row["project_id"]))
+        cur.execute("SELECT user_id FROM team_members WHERE team_id = %s", (tid,))
+        return [str(r["user_id"]) for r in cur.fetchall()]
+
+    def _lock_organisation(cur: psycopg.Cursor[Any], oid: str) -> None:
+        cur.execute("SELECT csx_org_project_ids(%s) AS pid", (oid,))
+        for row in cur.fetchall():
+            tx_lock(cur, "members", str(row["pid"]))
+
+    def _end_lost(cur: psycopg.Cursor[Any], *people: str) -> None:
+        for uid in people:
+            cur.execute("SELECT csx_end_lost_approvals(%s)", (uid,))
+
     def _person(cur: psycopg.Cursor[Any], uid: str) -> None:
         cur.execute("SELECT csx_person_kind(%s) AS kind", (uid,))
         kind = cur.fetchone()["kind"]
@@ -139,6 +158,8 @@ def add_team_routes(
                 "ON CONFLICT DO NOTHING",
                 (oid, uid),
             )
+            _lock_organisation(cur, oid)
+            _end_lost(cur, uid)
             _audit(cur, principal, "organisation.person_off", uid)
         return {"user_id": uid, "off": True}
 
@@ -214,7 +235,9 @@ def add_team_routes(
         with connect(require_db()) as conn, user_tx(conn, principal.user_id) as cur:
             _org_admin(cur, oid)
             _team(cur, oid, tid)
+            people = _lock_team(cur, tid)
             cur.execute("DELETE FROM teams WHERE id = %s", (tid,))
+            _end_lost(cur, *people)
             _audit(cur, principal, "team.deleted", tid)
         return Response(status_code=204)
 
@@ -253,9 +276,11 @@ def add_team_routes(
         with connect(require_db()) as conn, user_tx(conn, principal.user_id) as cur:
             _org_admin(cur, oid)
             _team(cur, oid, tid)
+            _lock_team(cur, tid)
             cur.execute("DELETE FROM team_members WHERE team_id = %s AND user_id = %s", (tid, uid))
             if not cur.rowcount:
                 raise _not_found()
+            _end_lost(cur, uid)
             _audit(cur, principal, "team.member_removed", f"{tid} {uid}")
         return Response(status_code=204)
 
@@ -320,6 +345,7 @@ def add_team_routes(
                 "ON CONFLICT (team_id, project_id) DO UPDATE SET role = EXCLUDED.role",
                 (tid, pid, body.role),
             )
+            _end_lost(cur, *_lock_team(cur, tid))
             _audit(cur, principal, "team.role_set", tid, pid)
         return {"team_id": tid, "project_id": pid, "role": body.role}
 
@@ -336,6 +362,8 @@ def add_team_routes(
             )
             if not cur.rowcount:
                 raise _not_found()
+            cur.execute("SELECT user_id FROM team_members WHERE team_id = %s", (tid,))
+            _end_lost(cur, *[str(r["user_id"]) for r in cur.fetchall()])
             _audit(cur, principal, "team.role_removed", tid, pid)
         return Response(status_code=204)
 
@@ -401,12 +429,14 @@ def add_team_routes(
     def _take_out(cur: psycopg.Cursor[Any], principal: Principal, oid: str, uid: str) -> None:
         # The audit comes first: who leaves may not see the organisation afterwards.
         _audit(cur, principal, "organisation.person_removed", uid)
+        _lock_organisation(cur, oid)
         cur.execute("SELECT csx_org_take_out(%s, %s) AS said", (oid, uid))
         said = cur.fetchone()["said"]
         if said == "last":
             raise _last_admin()
         if said == "not_in":
             raise _not_found()
+        _end_lost(cur, uid)
 
     @app.delete("/v1/organisations/{organisation_id}/people/{user_id}", status_code=204)
     def remove_person(

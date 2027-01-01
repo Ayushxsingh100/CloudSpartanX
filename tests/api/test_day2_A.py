@@ -2,7 +2,10 @@
 
 import json
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 import psycopg
@@ -22,6 +25,7 @@ from test_day_25 import (
     _text,
 )
 
+from cloudspartanx.code_bundle import bundle_hash
 from cloudspartanx_api.db import connect, user_tx
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -649,3 +653,104 @@ def test_A_07_a_program_finds_every_mistake(api):
     assert api(None, "GET", "/v1/projects")[0] == 401  # the unchanged product asks who it is
     again = mutate.check(["M02", "M09", "M14"])  # three of them, really run again
     assert [again[i].split(" by ")[0] for i in ("M02", "M09", "M14")] == ["caught"] * 3, again
+
+
+def _at_once(*calls):
+    """Start all at the same moment. Returns their answers in the same order."""
+    start = threading.Barrier(len(calls))
+
+    def run(call):
+        start.wait(10)
+        return call()
+
+    with ThreadPoolExecutor(len(calls)) as pool:
+        return list(pool.map(run, calls))
+
+
+def test_A_08_at_the_same_moment_there_is_one_right_result(api, monkeypatch):
+    monkeypatch.setenv("CSX_AI_MODEL", "fake-model")  # nothing is asked: no AI worker runs
+    owner_id, owner = api.user("Olga Owner")
+    pid = api.project(owner, "shop")
+    base = f"/v1/projects/{pid}"
+    _, ada = _person(api, owner, pid, "approver", "Ada Approver")
+    _, bo = _person(api, owner, pid, "approver", "Bo Approver")
+    job = _ok(api(owner, "POST", f"{base}/checks", {"old_files": OLD, "new_files": NEW}), 202)
+    api.work()
+
+    def register(resource, link=""):
+        body = {"job_id": job["id"], "resource": resource, "change_kind": "note", "pr_url": link}
+        body |= {"before_hash": bundle_hash(OLD), "after_hash": bundle_hash(NEW)}
+        return api(owner, "POST", f"{base}/fixes", body)
+
+    def state_of(fix):
+        return _ok(api(owner, "GET", f"{base}/fixes/{fix['id']}"))
+
+    # Two approvals of a rule that needs two, and one of the two people sends it twice.
+    _ok(api(owner, "PUT", f"{base}/approval-rules/production", {"approvals": 2}))
+    for n in range(50):
+        fix = _ok(register(f"aws_vpc.two_{n}"))
+        codes = [
+            a[0] for a in _at_once(*[partial(_approve, api, t, pid, fix) for t in (ada, bo, ada)])
+        ]
+        assert sorted(codes) == [200, 200, 409], (n, codes)
+        assert state_of(fix)["state"] == "approved", n
+        counted = api.sql("SELECT user_id FROM fix_approvals WHERE fix_id = %s", (fix["id"],))
+        assert len(counted) == len({r["user_id"] for r in counted}) == 2, (n, counted)
+
+    # Two new versions of the fix of one resource: one waits, the other is replaced.
+    for n in range(50):
+        resource = f"aws_vpc.new_{n}"
+        links = [f"https://github.com/shop/infra/pull/{n * 2 + i}" for i in (1, 2)]
+        codes = [a[0] for a in _at_once(*[partial(register, resource, u) for u in links])]
+        assert codes == [201, 201], (n, codes)
+        rows = api.sql(
+            "SELECT state FROM fixes WHERE project_id = %s AND resource = %s", (pid, resource)
+        )
+        assert sorted(r["state"] for r in rows) == ["replaced", "waiting"], (n, rows)
+
+    # Two people use one invitation: one of them becomes a member.
+    for n in range(50):
+        code = _ok(api(owner, "POST", f"{base}/invitations", {"role": "viewer"}), 201)["code"]
+        guests = [api.user(f"Guest {n} {i}") for i in (1, 2)]
+        got = _at_once(
+            *[partial(api, t, "POST", "/v1/invitations/accept", {"code": code}) for _, t in guests]
+        )
+        assert sorted(a[0] for a in got) == [200, 404], (n, got)
+        joined = api.sql(
+            "SELECT count(*) AS n FROM members WHERE project_id = %s AND user_id = ANY(%s::uuid[])",
+            (pid, [uid for uid, _ in guests]),
+        )
+        assert joined[0]["n"] == 1, n
+
+    # A limit of one AI request a day: two at once give exactly one.
+    for n in range(50):
+        other = api.project(owner, f"ai{n}")
+        limit = {"task": "*", "requests_per_day": 1}
+        _ok(api(owner, "PUT", f"/v1/projects/{other}/ai/limits", limit))
+        url = f"/v1/projects/{other}/ai/tasks/daily-summary"
+        got = _at_once(*[partial(api, owner, "POST", url, {})] * 2)
+        assert sorted(a[1]["ai"]["state"] for a in got) == ["facts", "waiting"], (n, got)
+
+    # Somebody is taken out of the team that lets them approve, while they approve.
+    _ok(api(owner, "PUT", f"{base}/approval-rules/production", {"approvals": 1}))
+    oid = _ok(api(owner, "GET", "/v1/projects"))["items"][0]["organisation_id"]
+    team = _ok(api(owner, "POST", f"/v1/organisations/{oid}/teams", {"name": "Ops"}), 201)["id"]
+    _ok(api(owner, "PUT", f"{base}/teams/{team}", {"role": "approver"}))
+    tina_id, tina = api.user("Tina Team")
+    member = f"/v1/organisations/{oid}/teams/{team}/members/{tina_id}"
+    seen = set()
+    for n in range(50):
+        _ok(api(owner, "PUT", member))
+        fix = _ok(register(f"aws_vpc.team_{n}"))
+        approve = partial(_approve, api, tina, pid, fix)
+        leave = partial(api, owner, "DELETE", member)
+        if n % 2:  # give each side a head start half of the time
+            decided, left = _at_once(approve, leave)
+        else:
+            left, decided = _at_once(leave, approve)
+        assert left[0] == 204, (n, left)
+        assert decided[0] in (200, 403, 404), (n, decided)
+        after = state_of(fix)["state"]
+        assert after == ("expired" if decided[0] == 200 else "waiting"), (n, decided[0], after)
+        seen.add(decided[0] == 200)
+    assert seen  # which side came first is chance; each order is right
