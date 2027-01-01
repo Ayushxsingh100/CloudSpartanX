@@ -139,11 +139,21 @@ function kindOf(key: string, type: string): string {
 
 const least = (unsure: boolean) => (unsure ? "at least " : "");
 
-/** The part of each cloud in a total. */
-function Parts<T>({ parts, say }: { parts: Record<string, T>; say: (part: T) => string }) {
+/** The part of each cloud in a total. With a chosen cloud, only its part. */
+function Parts<T>({
+  parts,
+  only,
+  say,
+}: {
+  parts: Record<string, T>;
+  only: string;
+  say: (part: T) => string;
+}) {
   return (
     <ul className="plain-list muted">
-      {Object.entries(parts).map(([cloud, part]) => (
+      {Object.entries(parts)
+        .filter(([cloud]) => !only || cloud === only)
+        .map(([cloud, part]) => (
         <li key={cloud}>
           {CLOUDS[cloud as Cloud] ?? cloud}: {say(part)}
         </li>
@@ -177,6 +187,7 @@ function Money({ c }: { c: PlatformContext }) {
               </p>
               <Parts
                 parts={m.today.clouds}
+                only={cloud}
                 say={(p) => `${least(p.at_least)}$${p.monthly_usd} a month`}
               />
               <ul>
@@ -209,6 +220,7 @@ function Money({ c }: { c: PlatformContext }) {
               </p>
               <Parts
                 parts={m.forecast.clouds}
+                only={cloud}
                 say={(p) => `${least(p.at_least)}$${p.measured_usd} so far`}
               />
               <p>
@@ -229,7 +241,7 @@ function Money({ c }: { c: PlatformContext }) {
                     {d.day}: ${d.cost_usd}
                     {d.complete ? "" : " (the day is not complete)"}
                     {Object.keys(d.clouds).length > 1 ? (
-                      <Parts parts={d.clouds} say={(p) => `${least(p.at_least)}$${p.cost_usd}`} />
+                      <Parts parts={d.clouds} only={cloud} say={(p) => `${least(p.at_least)}$${p.cost_usd}`} />
                     ) : null}
                   </li>
                 ))}

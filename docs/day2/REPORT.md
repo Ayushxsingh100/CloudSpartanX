@@ -284,3 +284,7 @@ What I am honest about.
   still waiting) and passed alone.
 - No new package and no migration. One quoted line in `routes.json` was updated for E-03. No older
   test was changed in this phase.
+- Closing the phase took several tries. The money change of E-06 broke the website test of E-03
+  (a filtered money page listed every cloud), and I had not run that test again; only the full run
+  showed it. Other tries failed with `MemoryError`: this computer had under 1 GB free, and those
+  tests passed when run alone.
