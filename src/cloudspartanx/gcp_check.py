@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from cloudspartanx.azure_check import (
+    _NARROW,
     Verdict,
     _literal,
     _read,
@@ -32,7 +33,7 @@ _PREVENT: Final = "a Pass only when public access becomes prevented, never the o
 PASS_CHANGES: Final[dict[str, dict[str, str]]] = {
     "google_compute_network": {},
     "google_compute_subnetwork": {},
-    "google_compute_firewall": {"description": _TEXT},
+    "google_compute_firewall": {"description": _TEXT, "source_ranges": _NARROW},
     "google_compute_address": {"labels": _LABELS},
     "google_compute_instance": {"labels": _LABELS},
     "google_compute_disk": {"labels": _LABELS},
@@ -40,6 +41,8 @@ PASS_CHANGES: Final[dict[str, dict[str, str]]] = {
     "google_sql_database_instance": {},
 }
 _ONE_WAY: Final = {_PREVENT: ('"inherited"', '"enforced"')}
+# A bucket that says nothing has "inherited".
+_UNWRITTEN: Final = {"public_access_prevention": '"inherited"'}
 _REFERENCE: Final = re.compile(r"(google_compute_network\.[\w-]+)\.(name|id|self_link)")
 _NAMES: Final = {22: "SSH", 3389: "RDP"}
 
@@ -177,5 +180,7 @@ def judge(
         new_dir,
         outside,
         ports=_judge_ports,
-        may_pass=lambda r, name, b, a: judge_changes(PASS_CHANGES, _ONE_WAY, r, name, b, a),
+        may_pass=lambda r, name, b, a: judge_changes(
+            PASS_CHANGES, _ONE_WAY, r, name, _UNWRITTEN.get(name) if b is None else b, a
+        ),
     )

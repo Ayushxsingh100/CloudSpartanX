@@ -585,3 +585,153 @@ def test_E_07_one_table_says_which_checks_exist_for_which_cloud(
         "missing",
         "missing",
     ]
+
+
+_AZURE_CODE = """
+resource "azurerm_network_security_group" "web" {
+  name                = "web"
+  location            = "westeurope"
+  resource_group_name = "shop"
+
+  security_rule {
+    name                       = "ssh"
+    priority                   = 100
+    direction                  = "Inbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_port_range          = "*"
+    destination_port_range     = "22"
+    source_address_prefix      = "*"
+    destination_address_prefix = "*"
+  }
+}
+
+resource "azurerm_storage_account" "files" {
+  name                            = "shopfiles"
+  resource_group_name             = "shop"
+  location                        = "westeurope"
+  account_tier                    = "Standard"
+  account_replication_type        = "LRS"
+  allow_nested_items_to_be_public = true
+}
+
+resource "azurerm_mssql_server" "data" {
+  name                = "shopdata"
+  resource_group_name = "shop"
+  location            = "westeurope"
+  version             = "12.0"
+}
+"""
+
+_GOOGLE_CODE = """
+resource "google_compute_network" "net" {
+  name = "shop"
+}
+
+resource "google_compute_firewall" "ssh" {
+  name          = "ssh"
+  network       = google_compute_network.net.name
+  source_ranges = ["0.0.0.0/0"]
+
+  allow {
+    protocol = "tcp"
+    ports    = ["22"]
+  }
+}
+
+resource "google_storage_bucket" "files" {
+  name     = "shop-files"
+  location = "EU"
+}
+"""
+
+
+def test_E_08_open_ports_and_public_storage_get_a_checked_repair_the_rest_a_person(
+    csx, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("CSX_REPO_PRIVATE", "true")
+    clouds = {
+        "azure": (
+            _AZURE_CODE,
+            [
+                ("SSH_OPEN_TO_INTERNET", "azurerm_network_security_group.web"),
+                ("STORAGE_PUBLIC_ACCESS_ALLOWED", "azurerm_storage_account.files"),
+                ("DATABASE_OPEN_TO_INTERNET", "azurerm_mssql_server.data"),
+            ],
+        ),
+        "google": (
+            _GOOGLE_CODE,
+            [
+                ("SSH_OPEN_TO_INTERNET", "google_compute_firewall.ssh"),
+                ("BUCKET_OPEN_TO_EVERYBODY", "google_storage_bucket.files"),
+                ("DATABASE_WITHOUT_TLS", "google_sql_database_instance.data"),
+            ],
+        ),
+    }
+    # Written by hand: the only lines that a repair may change, and what they become.
+    expected = {
+        "azure": {
+            'source_address_prefix      = "*"': 'source_address_prefix      = "10.0.0.0/8"',
+            "allow_nested_items_to_be_public = true": "allow_nested_items_to_be_public = false",
+        },
+        "google": {
+            'source_ranges = ["0.0.0.0/0"]': 'source_ranges = ["10.0.0.0/8"]',
+            'location = "EU"': 'public_access_prevention = "enforced"',
+        },
+    }
+    for cloud, (code, findings) in clouds.items():
+        folder = tmp_path / cloud / "code"
+        folder.mkdir(parents=True)
+        (folder / "main.tf").write_text(code, encoding="utf-8", newline="\n")
+        entries = [
+            {"address": a, "type": t, "severity": "High", "file": "main.tf", "line": 1}
+            for t, a in findings
+        ]
+        doc = {
+            "schema": "cloudspartanx-findings-1",
+            "is_private": True,
+            "not_checked_count": 0,
+            "findings": entries,
+        }
+        listed = tmp_path / cloud / "findings.json"
+        listed.write_text(json.dumps(doc), encoding="utf-8")
+        out = tmp_path / cloud / "out"
+        status, told = csx(
+            "fix-findings", "--findings", listed, "--code", folder, "--dry-run",
+            "--allowed-range", "10.0.0.0/8", "--out", out, "--repo-root", tmp_path / cloud,
+        )  # fmt: skip
+        assert status == 0, told
+        assert "Pull requests opened: 2" in told and "Failed" not in told, told
+        third = findings[2]
+        assert f"Plan for a person (no pull request): {third[0]} on {third[1]}" in told, told
+        added, removed, bodies = [], [], []
+        for change in sorted(out.iterdir()):
+            lines = (change / "patch.diff").read_text(encoding="utf-8").splitlines()
+            added += [x[1:].strip() for x in lines if x.startswith("+") and x[:3] != "+++"]
+            removed += [x[1:].strip() for x in lines if x.startswith("-") and x[:3] != "---"]
+            bodies.append((change / "pr_body.md").read_text(encoding="utf-8"))
+        assert sorted(added) == sorted(expected[cloud].values()), added
+        gone = [old for old in expected[cloud] if old != 'location = "EU"']
+        assert sorted(removed) == sorted(gone), removed
+        assert all("Check result: **PASS**" in b for b in bodies), bodies
+        assert (folder / "main.tf").read_text(encoding="utf-8") == code
+
+    # The checker itself: the safe way passes, and the way back or a narrowed deny does not.
+    nsg = clouds["azure"][0]
+    safe = nsg.replace(
+        'source_address_prefix      = "*"', 'source_address_prefix      = "10.0.0.0/8"'
+    )
+    deny = nsg.replace('"Allow"', '"Deny"')
+    cases = {
+        "narrowed": (nsg, safe, 0),
+        "widened": (safe, nsg, 1),
+        "narrowed-deny": (deny, deny.replace('prefix      = "*"', 'prefix      = "10.0.0.0/8"'), 2),
+    }
+    for name, (old, new, wanted) in cases.items():
+        for side, text in (("old", old), ("new", new)):
+            (tmp_path / name / side).mkdir(parents=True)
+            (tmp_path / name / side / "main.tf").write_text(text, encoding="utf-8")
+        status, told = csx(
+            "check", "--old", tmp_path / name / "old", "--new", tmp_path / name / "new"
+        )
+        assert status == wanted, (name, told)

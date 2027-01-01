@@ -7,6 +7,7 @@ read: a value from a variable or another block is unknown.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 from collections.abc import Callable
@@ -21,6 +22,8 @@ from cloudspartanx.azure_checks import OPEN, PORTS, _ranges, judge_group
 
 _TAGS: Final = "no rule of this check reads tags, and they open and remove nothing"
 _TEXT: Final = "a description is a note and opens nothing"
+_NARROW: Final = "a Pass only when a rule that lets in names fewer senders than before"
+_NOT_PUBLIC: Final = "a Pass only when public reading becomes forbidden, never back"
 _HTTPS: Final = "a Pass only when HTTPS becomes required, never the other way"
 _CLOSE: Final = "a Pass only when the public network access is switched off"
 
@@ -28,8 +31,12 @@ _CLOSE: Final = "a Pass only when the public network access is switched off"
 PASS_CHANGES: Final[dict[str, dict[str, str]]] = {
     "azurerm_resource_group": {},
     "azurerm_virtual_network": {},
-    "azurerm_network_security_group": {},
-    "azurerm_network_security_rule": {"description": _TEXT},
+    "azurerm_network_security_group": {"security_rule[]": _NARROW},
+    "azurerm_network_security_rule": {
+        "description": _TEXT,
+        "source_address_prefix": _NARROW,
+        "source_address_prefixes": _NARROW,
+    },
     "azurerm_public_ip": {},
     "azurerm_linux_virtual_machine": {},
     "azurerm_managed_disk": {},
@@ -37,6 +44,7 @@ PASS_CHANGES: Final[dict[str, dict[str, str]]] = {
         "https_traffic_only_enabled": _HTTPS,
         "enable_https_traffic_only": _HTTPS,
         "public_network_access_enabled": _CLOSE,
+        "allow_nested_items_to_be_public": _NOT_PUBLIC,
     },
     "azurerm_mssql_server": {"public_network_access_enabled": _CLOSE},
     "azurerm_postgresql_flexible_server": {"public_network_access_enabled": _CLOSE},
@@ -45,7 +53,16 @@ for _table in PASS_CHANGES.values():
     _table["tags"] = _TAGS
 
 # The settings that pass in one direction only: (before, after).
-_ONE_WAY: Final = {_HTTPS: ("false", "true"), _CLOSE: ("true", "false")}
+_ONE_WAY: Final = {
+    _HTTPS: ("false", "true"),
+    _CLOSE: ("true", "false"),
+    _NOT_PUBLIC: ("true", "false"),
+}
+# The provider takes this when the code says nothing.
+_UNWRITTEN: Final = {"allow_nested_items_to_be_public": "true"}
+_SOURCES: Final = re.compile(
+    r"(\bsource_(?:address_prefix(?:es)?|ranges)\s*=\s*)(\"[^\"]*\"|\[[^\]]*\])"
+)
 _FIREWALLS: Final = re.compile(r"azurerm_\w*(sql|postgresql|mysql)\w*_firewall_rule")
 _GROUP_REFERENCE: Final = re.compile(r"(azurerm_network_security_group\.[\w-]+)\.name")
 _NAMES: Final = {22: "SSH", 3389: "RDP"}
@@ -216,6 +233,50 @@ def _judge_ports(old: dict[str, _Resource], new: dict[str, _Resource], verdict: 
                 verdict.blocks.append((address, why))
 
 
+def _senders(text: str) -> list[Any] | None:
+    """The ranges that a written source names. None: not ranges that are written out."""
+    value = _literal(text)
+    words = [value] if isinstance(value, str) else value
+    if not isinstance(words, list) or not words:
+        return None
+    found = []
+    for word in words:
+        if word in ("*", "Internet"):
+            word = "0.0.0.0/0"
+        try:
+            found.append(ipaddress.ip_network(word, strict=False))
+        except (ValueError, TypeError):
+            return None
+    return found
+
+
+def _narrower(before: str, after: str) -> bool:
+    old, new = _senders(before), _senders(after)
+    if old is None or new is None:
+        return False
+    return all(any(n.version == o.version and n.subnet_of(o) for o in old) for n in new)
+
+
+def narrowed(before: str | None, after: str | None) -> bool:
+    """Whether the only change is that sources got narrower."""
+    if before is None or after is None:
+        return False
+    rest = lambda text: _SOURCES.sub(r"\1", text)  # noqa: E731
+    if rest(before) != rest(after):
+        return False
+    pairs = zip(_SOURCES.findall(before), _SOURCES.findall(after), strict=True)
+    return all(old == new or _narrower(old[1], new[1]) for old, new in pairs)
+
+
+def _lets_in(resource: _Resource, name: str, text: str) -> bool:
+    """Only a rule that allows may name fewer senders: a narrower deny lets more in."""
+    if name.startswith("security_rule["):
+        return re.search(r'\baccess\s*=\s*"Allow"', text) is not None
+    if resource.kind == "google_compute_firewall":
+        return not any(path == "deny" for path, _ in resource.nested)
+    return resource.written.get("access") == '"Allow"'
+
+
 def judge_changes(
     table: dict[str, dict[str, str]],
     one_way: dict[str, tuple[str, str]],
@@ -225,9 +286,16 @@ def judge_changes(
     after: str | None,
 ) -> bool:
     """Whether a table of Passes allows this change."""
-    reason = table.get(resource.kind, {}).get(name)
+    key = re.sub(r"\[\d+\]$", "[]", name)
+    reason = table.get(resource.kind, {}).get(key)
     if reason is None:
         return False
+    if reason == _NARROW:
+        if name.startswith("security_rule["):
+            # The whole block is one text: its access must stay Allow.
+            return narrowed(before, after) and _lets_in(resource, name, after or "")
+        text = f"{name} = {before}", f"{name} = {after}"
+        return narrowed(*text) and _lets_in(resource, name, after or "")
     return reason not in one_way or (before, after) == one_way[reason]
 
 
@@ -247,7 +315,9 @@ def judge(
         new_dir,
         outside,
         ports=_judge_ports,
-        may_pass=lambda r, name, b, a: judge_changes(PASS_CHANGES, _ONE_WAY, r, name, b, a),
+        may_pass=lambda r, name, b, a: judge_changes(
+            PASS_CHANGES, _ONE_WAY, r, name, _UNWRITTEN.get(name) if b is None else b, a
+        ),
     )
 
 
