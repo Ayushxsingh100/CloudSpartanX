@@ -697,9 +697,19 @@ def test_E_08_open_ports_and_public_storage_get_a_checked_repair_the_rest_a_pers
         listed.write_text(json.dumps(doc), encoding="utf-8")
         out = tmp_path / cloud / "out"
         status, told = csx(
-            "fix-findings", "--findings", listed, "--code", folder, "--dry-run",
-            "--allowed-range", "10.0.0.0/8", "--out", out, "--repo-root", tmp_path / cloud,
-        )  # fmt: skip
+            "fix-findings",
+            "--findings",
+            listed,
+            "--code",
+            folder,
+            "--dry-run",
+            "--allowed-range",
+            "10.0.0.0/8",
+            "--out",
+            out,
+            "--repo-root",
+            tmp_path / cloud,
+        )
         assert status == 0, told
         assert "Pull requests opened: 2" in told and "Failed" not in told, told
         third = findings[2]
@@ -809,9 +819,17 @@ def test_E_09_azure_and_google_are_matched_with_the_code_through_the_state_file(
                 r["key"] for r in records if r["name"] == called and r["resource_type"] != "disk"
             )
             code_status, told = csx(
-                "impact", "--snapshot", snapshot, "--resource", key,
-                "--state", tmp_path / f"{name}.tfstate", "--code", code, "--json",
-            )  # fmt: skip
+                "impact",
+                "--snapshot",
+                snapshot,
+                "--resource",
+                key,
+                "--state",
+                tmp_path / f"{name}.tfstate",
+                "--code",
+                code,
+                "--json",
+            )
             assert code_status == 0, told
             row = next(r for r in json.loads(told)["code"] if r["key"] == key)
             assert (row["status"], row["address"], row["detail"]) == (status, address, place), row
@@ -895,8 +913,9 @@ def test_E_10_watch_over_three_clouds_gives_the_hand_written_messages_for_a_day(
         rights = [{"role": "roles/storage.objectViewer", "members": ["allUsers"]}]
         one = {"name": "shop-files", "location": "EU", "iamConfiguration": {}, "acl": []}
         google_says("storage:buckets", {"items": [one]})
-        google_says("storage:bucket_rights", {"bindings": rights if public else []},
-                    bucket="shop-files")  # fmt: skip
+        google_says(
+            "storage:bucket_rights", {"bindings": rights if public else []}, bucket="shop-files"
+        )
 
     time = [datetime.now(UTC).replace(microsecond=0)]
     start = time[0]
@@ -919,8 +938,12 @@ def test_E_10_watch_over_three_clouds_gives_the_hand_written_messages_for_a_day(
             aws_session_token=role["SessionToken"],
         )
         sg = ec2.create_security_group(GroupName="front", Description="front")["GroupId"]
-        ssh = {"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22,
-               "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}  # fmt: skip
+        ssh = {
+            "IpProtocol": "tcp",
+            "FromPort": 22,
+            "ToPort": 22,
+            "IpRanges": [{"CidrIp": "0.0.0.0/0"}],
+        }
         rules = tmp_path / "rules.json"
         status, told = csx(
             "guard", "explain", "--rule", "port 22 must not be open to the internet", "--out", rules
@@ -952,9 +975,16 @@ def test_E_10_watch_over_three_clouds_gives_the_hand_written_messages_for_a_day(
             if number in changes:
                 changes[number]()
             status, told = csx(
-                "watch", "--once", "--fake", "--connections", path, "--rules", rules,
-                "--data", tmp_path / "d",
-            )  # fmt: skip
+                "watch",
+                "--once",
+                "--fake",
+                "--connections",
+                path,
+                "--rules",
+                rules,
+                "--data",
+                tmp_path / "d",
+            )
             assert status in (0, 2), told
             for line in told.splitlines():
                 if not line.startswith("Message: "):
