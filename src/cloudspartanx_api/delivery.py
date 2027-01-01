@@ -21,6 +21,16 @@ from cloudspartanx_api.db import connect
 BACKOFF_SECONDS: Final = (5, 15, 60, 300, 900, 3600)
 SIEM_BATCH: Final = 200
 SENDS: Final = ("slack", "jira", "github_issues", "webhook", "siem")
+# How long the search of another tool may be behind before a second try to make a ticket.
+TICKET_GRACE: Final = timedelta(minutes=10)
+
+
+class _NotShownYet(Exception):
+    """A ticket may exist and the tool does not show it yet. ``wait`` is in seconds."""
+
+    def __init__(self, wait: float) -> None:
+        super().__init__("waiting for the tool to show the ticket")
+        self.wait = wait
 
 
 def _log(**fields: Any) -> None:
@@ -77,7 +87,49 @@ def _test(cur: Any, connection: Mapping[str, Any], there: bool) -> None:
              status="works", reason="", last_success_at=now)  # fmt: skip
 
 
-def _ticket(cur: Any, connection: Mapping[str, Any], delivery: Mapping[str, Any]) -> str:
+def _make(
+    database_url: str,
+    cur: Any,
+    connection: Mapping[str, Any],
+    finding: str,
+    tool: connectors.Jira | connectors.GitHubIssues,
+    label: str,
+    lines: list[str],
+) -> connectors.Ticket:
+    """Make the ticket, and first write down in an own transaction that one is being made."""
+    key = (connection["id"], finding)
+    cur.execute(
+        "SELECT started_at FROM connection_ticket_tries "
+        "WHERE connection_id = %s AND finding_id = %s",
+        key,
+    )
+    row = cur.fetchone()
+    if row and utc_now() < row["started_at"] + TICKET_GRACE:
+        raise _NotShownYet((row["started_at"] + TICKET_GRACE - utc_now()).total_seconds())
+    with connect(database_url) as other, other.transaction():
+        other.execute(
+            "INSERT INTO connection_ticket_tries "
+            "(connection_id, finding_id, project_id, started_at) VALUES (%s, %s, %s, %s) "
+            "ON CONFLICT (connection_id, finding_id) "
+            "DO UPDATE SET started_at = EXCLUDED.started_at",
+            (*key, connection["project_id"], utc_now()),
+        )
+    try:
+        return tool.create(label, lines)
+    except connectors.SendError as error:
+        if error.refused:  # nothing was made, so the next try need not wait
+            with connect(database_url) as other, other.transaction():
+                other.execute(
+                    "DELETE FROM connection_ticket_tries "
+                    "WHERE connection_id = %s AND finding_id = %s",
+                    key,
+                )
+        raise
+
+
+def _ticket(
+    database_url: str, cur: Any, connection: Mapping[str, Any], delivery: Mapping[str, Any]
+) -> str:
     """One ticket for one problem, also after a crash between making it and saving it."""
     finding = str(delivery["payload"]["finding_id"])
     tool = connectors.tracker(connection, connectors.secret_of(str(connection["id"])))
@@ -95,12 +147,17 @@ def _ticket(cur: Any, connection: Mapping[str, Any], delivery: Mapping[str, Any]
         if found is None:
             if news == "problem.solved":
                 return "skipped"
-            found = tool.create(label, connectors.lines_of(delivery, connection["send_names"]))
+            lines = connectors.lines_of(delivery, connection["send_names"])
+            found = _make(database_url, cur, connection, finding, tool, label, lines)
         cur.execute(
             "INSERT INTO connection_tickets "
             "(connection_id, project_id, finding_id, external_id, url) "
             "VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
             (connection["id"], connection["project_id"], finding, found.external_id, found.url),
+        )
+        cur.execute(
+            "DELETE FROM connection_ticket_tries WHERE connection_id = %s AND finding_id = %s",
+            (connection["id"], finding),
         )
         external = found.external_id
     if news != "problem.new":
@@ -142,7 +199,7 @@ def _finish(cur: Any, deliveries: list[dict[str, Any]], status: str, error: str 
     )
 
 
-def _deliver(cur: Any, connection: Mapping[str, Any]) -> bool:
+def _deliver(database_url: str, cur: Any, connection: Mapping[str, Any]) -> bool:
     deliveries = _take(cur, connection)
     if not deliveries:
         return False
@@ -151,17 +208,30 @@ def _deliver(cur: Any, connection: Mapping[str, Any]) -> bool:
         observe.following(first.get("request_id"), first.get("trace_parent")),
         observe.span("sender", "send message", **{"csx.kind": connection["kind"]}),
     ):
-        return _send(cur, connection, deliveries)
+        return _send(database_url, cur, connection, deliveries)
 
 
-def _send(cur: Any, connection: Mapping[str, Any], deliveries: list[dict[str, Any]]) -> bool:
+def _send(
+    database_url: str,
+    cur: Any,
+    connection: Mapping[str, Any],
+    deliveries: list[dict[str, Any]],
+) -> bool:
     cid = str(connection["id"])
     try:
         if connection["kind"] in ("jira", "github_issues"):
-            status = _ticket(cur, connection, deliveries[0])
+            status = _ticket(database_url, cur, connection, deliveries[0])
         else:
             connectors.send(connection, deliveries)
             status = "sent"
+    except _NotShownYet as pending:  # not a fault of the connection
+        cur.execute(
+            "UPDATE connection_deliveries SET error = %s, next_try_at = %s WHERE seq = %s",
+            (str(pending), utc_now() + timedelta(seconds=pending.wait), deliveries[0]["seq"]),
+        )
+        _wait_behind(cur, connection, deliveries[0]["seq"], pending.wait)
+        _log(id=cid, result="not sent", reason=str(pending))
+        return True
     except connectors.SendError as error:
         _failed(cur, connection, error)
         if error.what == "never":
@@ -282,7 +352,9 @@ def run_connections(database_url: str, *, limit: int = 1000) -> int:
                         if connection["kind"] == "github_events":
                             done += _inbox(cur, connection)
                             break
-                        if connection["kind"] not in SENDS or not _deliver(cur, connection):
+                        if connection["kind"] not in SENDS or not _deliver(
+                            database_url, cur, connection
+                        ):
                             break
                         done += 1
             except Exception as exc:  # one broken connection does not hold up the others

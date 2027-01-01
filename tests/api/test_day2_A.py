@@ -9,6 +9,8 @@ from functools import partial
 from pathlib import Path
 
 import psycopg
+import pytest
+import test_day_24 as tools
 from test_day_25 import (
     ACCOUNT,
     NEW,
@@ -25,7 +27,9 @@ from test_day_25 import (
     _text,
 )
 
+from cloudspartanx.clock import utc_now
 from cloudspartanx.code_bundle import bundle_hash
+from cloudspartanx_api import connectors, delivery
 from cloudspartanx_api.db import connect, user_tx
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -754,3 +758,70 @@ def test_A_08_at_the_same_moment_there_is_one_right_result(api, monkeypatch):
         assert after == ("expired" if decided[0] == 200 else "waiting"), (n, decided[0], after)
         seen.add(decided[0] == 200)
     assert seen  # which side came first is chance; each order is right
+
+
+class _SlowSearch(tools.Fake):
+    """Another tool whose search shows a new ticket only 30 seconds later."""
+
+    def __init__(self, clock):
+        self.clock = clock
+        super().__init__()
+
+    def answer(self, method, path, raw):
+        status, body = super().answer(method, path, raw)
+        if method == "POST" and status == 201 and "comment" not in path:
+            self.issues[-1]["made_at"] = self.clock()
+        shown = [i for i in self.issues if self.clock() - i.get("made_at", 0) >= 30]
+        if "/search?" in path:
+            return 200, {"issues": [i for i in body["issues"] if i in shown]}
+        if "/issues?labels=" in path:
+            return 200, [i for i in body if i in shown]
+        return status, body
+
+
+class _Ended(BaseException):
+    """The sender program is ended in the middle of its work."""
+
+
+@pytest.mark.parametrize("kind", ["jira", "github_issues"])
+@pytest.mark.parametrize("when", ["after", "before"])
+def test_A_09_a_crash_never_makes_a_second_ticket(api, monkeypatch, kind, when):
+    monkeypatch.setenv("CSX_SENDER_ALLOW_LOCAL", "1")
+    ahead = [0.0]
+    monkeypatch.setattr(delivery, "utc_now", lambda: utc_now() + timedelta(seconds=ahead[0]))
+    tool = _SlowSearch(lambda: ahead[0])
+    _, owner = api.user("Owner")
+    pid = api.project(owner)
+    settings = (
+        {"base_url": tool.url, "project_key": "OPS"}
+        if kind == "jira"
+        else {"repository": "acme/infra", "api_url": tool.url}
+    )
+    made = tools._connect(api, monkeypatch, owner, pid, kind, settings, "a@b.test:token")
+    ticket = connectors.Jira if kind == "jira" else connectors.GitHubIssues
+    real, crashes = ticket.create, [1]
+
+    def create(self, label, lines):
+        if when == "before" and crashes:
+            crashes.pop()
+            raise _Ended
+        answer = real(self, label, lines)
+        if crashes:
+            crashes.pop()
+            raise _Ended  # the ticket is made, and nothing of it is saved
+        return answer
+
+    monkeypatch.setattr(ticket, "create", create)
+    _scan(api, owner, pid, [_finding()])
+    with pytest.raises(_Ended):
+        tools._send(api)
+    resume = f"/v1/projects/{pid}/connections/{made['id']}/resume"
+    saved = "SELECT external_id FROM connection_tickets WHERE connection_id = %s"
+    for seconds in (1, 5, 10, 20, 29, 45, 120, 700, 800):
+        ahead[0] = seconds
+        _ok(api(owner, "POST", resume))  # a person who wants it now does not make a second one
+        tools._send(api)
+        assert len(tool.issues) <= 1, seconds
+    tool.server.shutdown()
+    assert len(tool.issues) == 1
+    assert len(api.sql(saved, (made["id"],))) == 1

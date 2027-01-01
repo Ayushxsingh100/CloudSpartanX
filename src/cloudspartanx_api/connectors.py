@@ -53,8 +53,11 @@ def secret_of(connection_id: str) -> str:
 class SendError(Exception):
     """A send that did not work. ``reason`` never holds an address, a secret or a text of theirs."""
 
-    def __init__(self, reason: str, *, what: str = "later", wait: float | None = None) -> None:
+    def __init__(
+        self, reason: str, *, what: str = "later", wait: float | None = None, refused: bool = False
+    ) -> None:
         super().__init__(reason)
+        self.refused = refused  # the other side surely did nothing
         self.reason = reason
         self.what = what  # later: try again; sign_in: pause; never: do not try again
         self.wait = wait
@@ -128,7 +131,9 @@ def request(method: str, url: str, body: bytes | None, headers: Mapping[str, str
         finally:
             conn.close()
     except WebhookRefusedError:
-        raise SendError("address refused") from None
+        raise SendError("address refused", refused=True) from None
+    except ConnectionRefusedError:
+        raise SendError("cannot reach it (ConnectionRefusedError)", refused=True) from None
     except TimeoutError:
         raise SendError("too slow") from None
     except (OSError, http.client.HTTPException) as exc:
@@ -139,13 +144,14 @@ def request(method: str, url: str, body: bytes | None, headers: Mapping[str, str
         except ValueError:
             return {}
     if status == 429 or (status == 403 and wait is not None):
-        raise SendError(f"answer {status}, asked to wait", wait=wait or 60.0)
+        raise SendError(f"answer {status}, asked to wait", wait=wait or 60.0, refused=True)
     if status in (401, 403):
-        raise SendError(f"answer {status}: the sign-in was refused", what="sign_in")
+        said = f"answer {status}: the sign-in was refused"
+        raise SendError(said, what="sign_in", refused=True)
     if 300 <= status < 400:
-        raise SendError("a redirect is not followed")
+        raise SendError("a redirect is not followed", refused=True)
     if status in (400, 404, 410, 422):
-        raise SendError(f"answer {status}", what="never")
+        raise SendError(f"answer {status}", what="never", refused=True)
     raise SendError(f"answer {status}", wait=wait)
 
 
