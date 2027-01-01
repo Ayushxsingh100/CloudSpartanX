@@ -237,6 +237,24 @@ function Decide({ c, fix, members, changed }: {
           ) : null}
         </>
       ) : null}
+      {fix.emergency_review === "done" ? (
+        <p>Another person has checked this emergency.</p>
+      ) : fix.emergency_review && fix.emergency_by === c.me.id ? (
+        <p className="notice">Another person has to check this emergency.</p>
+      ) : fix.emergency_review && ["owner", "approver"].includes(c.project.role) && !isExample ? (
+        <div className="button-row">
+          <button
+            type="button"
+            className="btn"
+            disabled={action.busy}
+            onClick={() =>
+              void action.run(() => call(`${url}/review`, anything, { method: "POST" }))
+            }
+          >
+            I have checked this emergency
+          </button>
+        </div>
+      ) : null}
       {mayMark && canUpload(c.project.role) ? (
         <div className="button-row">
           <button

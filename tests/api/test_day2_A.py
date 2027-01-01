@@ -1,6 +1,24 @@
 """Second day, phase A: a second look at the first day."""
 
-from test_day_25 import _enter, _fix, _member, _ok, _open, _scan, _settled, _sign_in_again, _text
+import json
+from pathlib import Path
+
+from test_day_25 import (
+    _enter,
+    _finding,
+    _fix,
+    _member,
+    _ok,
+    _open,
+    _scan,
+    _settled,
+    _sign_in_again,
+    _text,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
+NOBODY = "00000000-0000-0000-0000-000000000000"
+OPEN = ("GET /healthz", "GET /readyz", "POST /v1/hooks/github/{connection_id}")
 
 
 def _own_id(api, token):
@@ -274,3 +292,51 @@ def test_A_04_settings_for_ai(api, site, monkeypatch):
     whole.get_by_text("Used today:").wait_for()
     assert page.get_by_role("button", name="Save limits").count() == 0
     assert page.get_by_role("button", name="Switch off all AI").count() == 0
+
+
+def test_A_05_every_route_is_used_or_explained(api, site):
+    table = json.loads((ROOT / "docs" / "day2" / "routes.json").read_text(encoding="utf-8"))
+    paths = api.app.openapi()["paths"]
+    running = sorted(f"{method.upper()} {path}" for path, ops in paths.items() for method in ops)
+    assert sorted(table) == running, sorted(set(table) ^ set(running))
+    for route, row in table.items():
+        method, path = route.split(" ", 1)
+        if "by" in row:
+            code = (ROOT / row["by"]).read_text(encoding="utf-8")
+            assert row["text"] in code, (route, row["by"])
+            last = [part for part in path.split("/") if part and "{" not in part][-1]
+            assert last in code, (route, row["by"], last)
+        else:
+            assert len(row["why_not"]) > 30, route
+        if route not in OPEN:  # the route is really there, and asks who is asking
+            url = path
+            for name in [part.split("}")[0] for part in path.split("{")[1:]]:
+                url = url.replace("{" + name + "}", NOBODY)
+            assert api(None, method, url, {})[0] == 401, route
+
+    # Two things had a route and no button: seeing a finding, and checking an emergency.
+    _, olga = api.user("Olga Owner")
+    pid = api.project(olga, "shop")
+    path = f"/v1/projects/{pid}"
+    approver = _member(api, olga, pid, "approver", "Ada Approver")
+    _scan(api, olga, pid, [_finding()])
+    _ok(api(olga, "PUT", f"{path}/emergency", {"enabled": True}))
+    fix = _fix(api, olga, pid)
+    reason = "The shop is down and nobody else is awake."
+    body = {"version_hash": fix["version_hash"], "reason": reason}
+    _ok(api(approver, "POST", f"{path}/fixes/{fix['id']}/emergency", body))
+    finding = _ok(api(olga, "GET", f"{path}/findings"))["items"][0]["id"]
+
+    page = site()
+    _enter(page, olga)
+    _open(page, "Findings")
+    page.get_by_role("link", name="SSH open to internet").first.click()
+    page.get_by_role("button", name="I have seen it").click()
+    page.get_by_role("button", name="I have seen it").wait_for(state="detached")
+    seen = _ok(api(olga, "GET", f"{path}/findings/{finding}"))
+    assert seen["state"] == "acknowledged"
+    _open(page, "Fixes")
+    page.get_by_role("link", name="aws_vpc.a").first.click()
+    page.get_by_role("button", name="I have checked this emergency").click()
+    page.get_by_text("Another person has checked this emergency.").wait_for()
+    assert _ok(api(olga, "GET", f"{path}/fixes/{fix['id']}"))["emergency_review"] == "done"

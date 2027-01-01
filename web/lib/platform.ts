@@ -32,6 +32,10 @@ export const ROLES = ["owner", "approver", "engineer", "analyst", "auditor", "vi
 const ANY_ROLE = [...ROLES, "automation"] as const;
 
 export const readMe = shape({ id: text, display_name: text });
+// A part that the saved example, made before it existed, does not have.
+const laterField: Read<string | null> = (v, at) =>
+  v === undefined || v === null ? null : text(v, at);
+
 // The saved example is older and does not say the organisation.
 const organisation: Read<string> = (v, at) => (v === undefined ? "" : text(v, at));
 export const readProject = shape({
@@ -169,6 +173,8 @@ export const readFix = shape({
   decided_at: maybe(time),
   expires_at: maybe(time),
   merged_at: maybe(time),
+  emergency_review: laterField,
+  emergency_by: laterField,
 });
 
 const readCost = shape({ label: text, price_date: text, excluded: list(text) });

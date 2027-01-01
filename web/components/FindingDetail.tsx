@@ -123,6 +123,22 @@ export function FindingDetail({ c, id, changed }: { c: PlatformContext; id: stri
                 </div>
               </form>
             ) : null}
+            {["open", "reopened"].includes(f.state) && c.triage ? (
+              <div className="button-row no-print">
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={action.busy}
+                  onClick={() =>
+                    void action.run(() =>
+                      call(`${url}/acknowledge`, anything, { method: "POST" })
+                    )
+                  }
+                >
+                  I have seen it
+                </button>
+              </div>
+            ) : null}
             {action.problem}
           </>
         )}

@@ -1,0 +1,559 @@
+{
+ "DELETE /v1/me": {
+  "why_not": "Deleting an account cannot be undone. A person does it through the API on purpose, not with a button."
+ },
+ "DELETE /v1/organisations/{organisation_id}": {
+  "why_not": "Deleting an organisation takes all its data away. It asks for the name and is done through the API on purpose."
+ },
+ "DELETE /v1/organisations/{organisation_id}/administrators/{user_id}": {
+  "by": "web/app/organisations/page.tsx",
+  "text": "press(\"Make member\", `${url}/administrators/${id}`, \"DELETE\")"
+ },
+ "DELETE /v1/organisations/{organisation_id}/blocked/{user_id}": {
+  "by": "web/app/organisations/page.tsx",
+  "text": "`${url}/blocked/${id}`"
+ },
+ "DELETE /v1/organisations/{organisation_id}/people/{user_id}": {
+  "by": "web/app/organisations/page.tsx",
+  "text": "`${url}/people/${id}`"
+ },
+ "DELETE /v1/organisations/{organisation_id}/teams/{team_id}": {
+  "by": "web/app/organisations/page.tsx",
+  "text": "send(own, \"DELETE\")"
+ },
+ "DELETE /v1/organisations/{organisation_id}/teams/{team_id}/members/{user_id}": {
+  "by": "web/app/organisations/page.tsx",
+  "text": "send(`${own}/members/${id}`, \"DELETE\")"
+ },
+ "DELETE /v1/projects/{project_id}": {
+  "why_not": "Deleting a project cannot be undone. A person does it through the API on purpose, not with a button."
+ },
+ "DELETE /v1/projects/{project_id}/automation-tokens/{token_id}": {
+  "why_not": "A token for a program is ended by the person who set the program up (docs/API.md)."
+ },
+ "DELETE /v1/projects/{project_id}/chat/{talk_id}": {
+  "by": "web/app/chat/page.tsx",
+  "text": "call(url, nothing, { method: \"DELETE\" })"
+ },
+ "DELETE /v1/projects/{project_id}/connections/{connection_id}": {
+  "by": "web/app/connections/page.tsx",
+  "text": "call(url, nothing, { method: \"DELETE\" })"
+ },
+ "DELETE /v1/projects/{project_id}/findings/{finding_id}/suppress": {
+  "by": "web/components/FindingDetail.tsx",
+  "text": "call(`${url}/suppress`, nothing, { method: \"DELETE\" })"
+ },
+ "DELETE /v1/projects/{project_id}/guard/rules/{rule_id}": {
+  "by": "web/app/guard/page.tsx",
+  "text": "call(url, nothing, { method: \"DELETE\" })"
+ },
+ "DELETE /v1/projects/{project_id}/invitations/{invitation_id}": {
+  "by": "web/app/invitations/page.tsx",
+  "text": "call(`${url}/${i.id}`"
+ },
+ "DELETE /v1/projects/{project_id}/members/{member_user_id}": {
+  "by": "web/app/settings/page.tsx",
+  "text": "call(`${url}/${m.user_id}`"
+ },
+ "DELETE /v1/projects/{project_id}/notes/{note_id}": {
+  "by": "web/components/Notes.tsx",
+  "text": "send(`/${n.id}`, \"DELETE\")"
+ },
+ "DELETE /v1/projects/{project_id}/report-plans/{plan_id}": {
+  "by": "web/app/reports/page.tsx",
+  "text": "call(`${c.base}/report-plans/${p.id}`"
+ },
+ "DELETE /v1/projects/{project_id}/runs/{run_id}": {
+  "why_not": "An uploaded run is removed rarely, through the API, by an Administrator."
+ },
+ "DELETE /v1/projects/{project_id}/teams/{team_id}": {
+  "by": "web/app/organisations/page.tsx",
+  "text": "send(path, \"DELETE\")"
+ },
+ "DELETE /v1/tokens/{token_id}": {
+  "by": "web/app/settings/page.tsx",
+  "text": "call(`/v1/tokens/${t.id}`"
+ },
+ "GET /healthz": {
+  "why_not": "For the program that watches the server, not for a person."
+ },
+ "GET /readyz": {
+  "why_not": "For the program that decides if the server may get requests."
+ },
+ "GET /v1/me": {
+  "by": "web/components/Platform.tsx",
+  "text": "call(\"/v1/me\", readMe"
+ },
+ "GET /v1/messages": {
+  "by": "web/app/messages/page.tsx",
+  "text": "call(\"/v1/messages\", readMessages"
+ },
+ "GET /v1/organisations": {
+  "by": "web/app/organisations/page.tsx",
+  "text": "callItems(\"/v1/organisations\""
+ },
+ "GET /v1/organisations/{organisation_id}/export": {
+  "why_not": "The data of an organisation is a large file for another program. It is read through the API."
+ },
+ "GET /v1/organisations/{organisation_id}/people": {
+  "by": "web/app/organisations/page.tsx",
+  "text": "callItems(`${url}/people`"
+ },
+ "GET /v1/organisations/{organisation_id}/teams": {
+  "by": "web/app/organisations/page.tsx",
+  "text": "callItems(`${url}/teams`"
+ },
+ "GET /v1/projects": {
+  "by": "web/components/Platform.tsx",
+  "text": "callAll(\"/v1/projects\""
+ },
+ "GET /v1/projects/{project_id}": {
+  "why_not": "The website and the commands read the list of projects, which holds the same for each one."
+ },
+ "GET /v1/projects/{project_id}/accounts": {
+  "by": "web/app/accounts/page.tsx",
+  "text": "callItems(`${c.base}/accounts`"
+ },
+ "GET /v1/projects/{project_id}/ai": {
+  "by": "web/app/ai/page.tsx",
+  "text": "const url = `${c.base}/ai`"
+ },
+ "GET /v1/projects/{project_id}/ai/runs/{run_id}": {
+  "why_not": "A program that asked for a task reads the text of the model here."
+ },
+ "GET /v1/projects/{project_id}/approval-rules": {
+  "by": "web/app/rules/page.tsx",
+  "text": "const url = `${c.base}/approval-rules`"
+ },
+ "GET /v1/projects/{project_id}/audit": {
+  "by": "web/app/history/page.tsx",
+  "text": "callAll(`${c.base}/audit`"
+ },
+ "GET /v1/projects/{project_id}/automation-tokens": {
+  "why_not": "A token for a program is made once by the person who sets the program up (docs/API.md)."
+ },
+ "GET /v1/projects/{project_id}/chat": {
+  "by": "web/app/chat/page.tsx",
+  "text": "callItems(url, readTalks"
+ },
+ "GET /v1/projects/{project_id}/chat/{talk_id}": {
+  "by": "web/app/chat/page.tsx",
+  "text": "const url = `${c.base}/chat/${id}`"
+ },
+ "GET /v1/projects/{project_id}/connections": {
+  "by": "web/app/connections/page.tsx",
+  "text": "callItems(`${c.base}/connections`"
+ },
+ "GET /v1/projects/{project_id}/connections/{connection_id}/deliveries": {
+  "by": "web/app/connections/page.tsx",
+  "text": "<Messages url={`${url}/deliveries`} />"
+ },
+ "GET /v1/projects/{project_id}/dashboard": {
+  "by": "web/app/dashboard/page.tsx",
+  "text": "call(`${c.base}/dashboard`, readTiles, { signal })"
+ },
+ "GET /v1/projects/{project_id}/environments": {
+  "by": "web/app/rules/page.tsx",
+  "text": "call(`${c.base}/environments`"
+ },
+ "GET /v1/projects/{project_id}/external-findings": {
+  "why_not": "Findings of other tools, for programs. The website does not show them yet."
+ },
+ "GET /v1/projects/{project_id}/findings": {
+  "by": "web/app/findings/page.tsx",
+  "text": "callAll(`${c.base}/findings`"
+ },
+ "GET /v1/projects/{project_id}/findings/{finding_id}": {
+  "by": "web/components/FindingDetail.tsx",
+  "text": "const url = `${c.base}/findings/${encodeURIComponent(id)}`"
+ },
+ "GET /v1/projects/{project_id}/findings/{finding_id}/page": {
+  "by": "web/app/finding/page.tsx",
+  "text": "}/page`"
+ },
+ "GET /v1/projects/{project_id}/fixes": {
+  "by": "web/app/approvals/page.tsx",
+  "text": "callAll(`${c.base}/fixes`"
+ },
+ "GET /v1/projects/{project_id}/fixes/{fix_id}": {
+  "by": "src/cloudspartanx/approval_cli.py",
+  "text": "client.call(\"GET\", f\"/fixes/{args.id}\")"
+ },
+ "GET /v1/projects/{project_id}/fixes/{fix_id}/page": {
+  "by": "web/app/fix/page.tsx",
+  "text": "const url = `${c.base}/fixes/${encodeURIComponent(id)}/page`"
+ },
+ "GET /v1/projects/{project_id}/graph": {
+  "by": "web/app/map/page.tsx",
+  "text": "const url = `${c.base}/graph?"
+ },
+ "GET /v1/projects/{project_id}/guard/conflicts": {
+  "by": "web/app/guard/page.tsx",
+  "text": "call(`${c.base}/guard/conflicts`"
+ },
+ "GET /v1/projects/{project_id}/guard/rules": {
+  "by": "web/app/guard/page.tsx",
+  "text": "callItems(`${c.base}/guard/rules`"
+ },
+ "GET /v1/projects/{project_id}/guard/rules/{rule_id}": {
+  "by": "web/app/guard/page.tsx",
+  "text": "call(url, readGuardRuleDetail"
+ },
+ "GET /v1/projects/{project_id}/guard/rules/{rule_id}/replay": {
+  "why_not": "What a rule would have said in the past, for programs and reports."
+ },
+ "GET /v1/projects/{project_id}/guard/rules/{rule_id}/try": {
+  "why_not": "The website tries a sentence with guard/read before it is saved. A program can try a saved rule."
+ },
+ "GET /v1/projects/{project_id}/guardian": {
+  "by": "web/app/guardian/page.tsx",
+  "text": "const url = `${c.base}/guardian`"
+ },
+ "GET /v1/projects/{project_id}/impact": {
+  "by": "web/components/Impact.tsx",
+  "text": "const url = `${base}/impact?"
+ },
+ "GET /v1/projects/{project_id}/incidents": {
+  "why_not": "An incident is handled by the person on call through the API. The status page shows its alert."
+ },
+ "GET /v1/projects/{project_id}/incidents/{incident_id}": {
+  "why_not": "An incident is handled by the person on call through the API."
+ },
+ "GET /v1/projects/{project_id}/invitations": {
+  "by": "web/app/invitations/page.tsx",
+  "text": "const url = `${c.base}/invitations`"
+ },
+ "GET /v1/projects/{project_id}/jobs": {
+  "by": "web/app/jobs/page.tsx",
+  "text": "callAll(`${c.base}/jobs`"
+ },
+ "GET /v1/projects/{project_id}/jobs/{job_id}": {
+  "by": "src/cloudspartanx/api_client.py",
+  "text": "self.call(\"GET\", f\"/jobs/{job"
+ },
+ "GET /v1/projects/{project_id}/members": {
+  "by": "web/app/settings/page.tsx",
+  "text": "const url = `${c.base}/members`"
+ },
+ "GET /v1/projects/{project_id}/money": {
+  "by": "web/app/money/page.tsx",
+  "text": "const url = `${c.base}/money`"
+ },
+ "GET /v1/projects/{project_id}/money/whatif": {
+  "by": "web/app/money/page.tsx",
+  "text": "const url = `${c.base}/money/whatif`"
+ },
+ "GET /v1/projects/{project_id}/money/why": {
+  "by": "web/app/money/page.tsx",
+  "text": "call(`${c.base}/money/why?"
+ },
+ "GET /v1/projects/{project_id}/notes": {
+  "by": "web/components/Notes.tsx",
+  "text": "const url = `${c.base}/notes?kind="
+ },
+ "GET /v1/projects/{project_id}/reports": {
+  "by": "web/app/reports/page.tsx",
+  "text": "const url = `${c.base}/reports`"
+ },
+ "GET /v1/projects/{project_id}/reports/month": {
+  "by": "web/app/reports/page.tsx",
+  "text": "const url = `${c.base}/reports/month?month="
+ },
+ "GET /v1/projects/{project_id}/resource": {
+  "by": "web/app/resource/page.tsx",
+  "text": "const url = `${c.base}/resource?key="
+ },
+ "GET /v1/projects/{project_id}/resources": {
+  "by": "web/components/ScanChoice.tsx",
+  "text": "const url = `${c.base}/resources?snapshot_id=${scan.id}`"
+ },
+ "GET /v1/projects/{project_id}/retention": {
+  "why_not": "How long data is kept is set once, through the API (docs/API.md)."
+ },
+ "GET /v1/projects/{project_id}/runs": {
+  "why_not": "The list of uploaded fixer runs is for programs. The website shows the check of each fix."
+ },
+ "GET /v1/projects/{project_id}/runs/{run_id}": {
+  "by": "web/components/FixDetail.tsx",
+  "text": "const url = `${c.base}/runs/${run}`"
+ },
+ "GET /v1/projects/{project_id}/scan-wishes": {
+  "by": "src/cloudspartanx/cli.py",
+  "text": "client.call(\"GET\", \"/scan-wishes\")"
+ },
+ "GET /v1/projects/{project_id}/search": {
+  "by": "web/components/Platform.tsx",
+  "text": "call(`${base}/search?q="
+ },
+ "GET /v1/projects/{project_id}/snapshots": {
+  "by": "web/app/accounts/page.tsx",
+  "text": "callAll(`${c.base}/snapshots`"
+ },
+ "GET /v1/projects/{project_id}/snapshots/compare": {
+  "why_not": "Two scans compared, for programs. The page of a resource shows its changes."
+ },
+ "GET /v1/projects/{project_id}/snapshots/{snapshot_id}": {
+  "why_not": "One scan with all its parts, for programs. The website reads the list of scans and of resources."
+ },
+ "GET /v1/projects/{project_id}/status": {
+  "by": "web/app/status/page.tsx",
+  "text": "const url = `${c.base}/status`"
+ },
+ "GET /v1/projects/{project_id}/teams": {
+  "by": "web/app/organisations/page.tsx",
+  "text": "callItems(`/v1/projects/${project.id}/teams`"
+ },
+ "GET /v1/tokens": {
+  "by": "web/app/settings/page.tsx",
+  "text": "callItems(\"/v1/tokens\""
+ },
+ "PATCH /v1/organisations/{organisation_id}": {
+  "by": "web/app/organisations/page.tsx",
+  "text": "send(url, \"PATCH\", { name })"
+ },
+ "PATCH /v1/organisations/{organisation_id}/teams/{team_id}": {
+  "by": "web/app/organisations/page.tsx",
+  "text": "send(own, \"PATCH\""
+ },
+ "PATCH /v1/projects/{project_id}": {
+  "why_not": "A project is renamed rarely. There is no page for it; the API does it."
+ },
+ "PATCH /v1/projects/{project_id}/connections/{connection_id}": {
+  "why_not": "Only the name of a connection can change. There is no button for it; the API does it."
+ },
+ "PATCH /v1/projects/{project_id}/notes/{note_id}": {
+  "by": "web/components/Notes.tsx",
+  "text": "send(`/${editing.id}`, \"PATCH\""
+ },
+ "POST /v1/hooks/github/{connection_id}": {
+  "why_not": "GitHub calls it. The product never calls itself."
+ },
+ "POST /v1/invitations/accept": {
+  "by": "web/app/invitations/page.tsx",
+  "text": "call(\"/v1/invitations/accept\""
+ },
+ "POST /v1/me/sign-out-everywhere": {
+  "by": "tools/keycloak_check.py",
+  "text": "/v1/me/sign-out-everywhere"
+ },
+ "POST /v1/messages/read": {
+  "by": "web/app/messages/page.tsx",
+  "text": "call(\"/v1/messages/read\""
+ },
+ "POST /v1/organisations": {
+  "by": "web/app/organisations/page.tsx",
+  "text": "send(\"/v1/organisations\", \"POST\""
+ },
+ "POST /v1/organisations/{organisation_id}/blocked": {
+  "by": "web/app/organisations/page.tsx",
+  "text": "press(\"Switch off\", `${url}/blocked`"
+ },
+ "POST /v1/organisations/{organisation_id}/leave": {
+  "by": "web/app/organisations/page.tsx",
+  "text": "send(`${url}/leave`"
+ },
+ "POST /v1/organisations/{organisation_id}/teams": {
+  "by": "web/app/organisations/page.tsx",
+  "text": "send(`${url}/teams`, \"POST\""
+ },
+ "POST /v1/projects": {
+  "by": "web/components/Platform.tsx",
+  "text": "call(\"/v1/projects\", readProject"
+ },
+ "POST /v1/projects/{project_id}/ai/tasks/{task_name}": {
+  "why_not": "The chat of the website runs the same tasks. A program can ask for one task directly."
+ },
+ "POST /v1/projects/{project_id}/architect": {
+  "by": "web/app/architect/page.tsx",
+  "text": "call(`${c.base}/architect`"
+ },
+ "POST /v1/projects/{project_id}/automation-tokens": {
+  "why_not": "A token for a program is made once by the person who sets the program up (docs/API.md)."
+ },
+ "POST /v1/projects/{project_id}/chat": {
+  "by": "web/app/chat/page.tsx",
+  "text": "call(url, readAnswer"
+ },
+ "POST /v1/projects/{project_id}/checks": {
+  "by": "src/cloudspartanx/api_client.py",
+  "text": "self.call(\"POST\", \"/checks\""
+ },
+ "POST /v1/projects/{project_id}/connections": {
+  "by": "web/app/connections/page.tsx",
+  "text": "call(`${c.base}/connections`"
+ },
+ "POST /v1/projects/{project_id}/connections/{connection_id}/deliveries/{delivery_id}/resend": {
+  "why_not": "One message is sent again rarely, by an Administrator through the API."
+ },
+ "POST /v1/projects/{project_id}/connections/{connection_id}/findings": {
+  "why_not": "Another tool sends its findings here. That tool is the program that calls it."
+ },
+ "POST /v1/projects/{project_id}/connections/{connection_id}/pause": {
+  "by": "web/app/connections/page.tsx",
+  "text": "call(`${url}/${step}`"
+ },
+ "POST /v1/projects/{project_id}/connections/{connection_id}/resume": {
+  "by": "web/app/connections/page.tsx",
+  "text": "call(`${url}/${step}`"
+ },
+ "POST /v1/projects/{project_id}/connections/{connection_id}/test": {
+  "by": "web/app/connections/page.tsx",
+  "text": "call(`${url}/${step}`"
+ },
+ "POST /v1/projects/{project_id}/findings/{finding_id}/acknowledge": {
+  "by": "web/components/FindingDetail.tsx",
+  "text": "call(`${url}/acknowledge`"
+ },
+ "POST /v1/projects/{project_id}/findings/{finding_id}/suppress": {
+  "by": "web/components/FindingDetail.tsx",
+  "text": "call(`${url}/suppress`, anything, { method: \"POST\", body })"
+ },
+ "POST /v1/projects/{project_id}/fixes": {
+  "why_not": "A fix is registered by the program that made the change, right after its check (docs/API.md)."
+ },
+ "POST /v1/projects/{project_id}/fixes/{fix_id}/changes": {
+  "by": "web/components/FixDetail.tsx",
+  "text": "send(\"changes\""
+ },
+ "POST /v1/projects/{project_id}/fixes/{fix_id}/decision": {
+  "by": "web/components/FixDetail.tsx",
+  "text": "call(`${url}/decision`"
+ },
+ "POST /v1/projects/{project_id}/fixes/{fix_id}/emergency": {
+  "by": "web/components/FixDetail.tsx",
+  "text": "send(\"emergency\""
+ },
+ "POST /v1/projects/{project_id}/fixes/{fix_id}/merged": {
+  "by": "web/components/FixDetail.tsx",
+  "text": "call(`${url}/merged`"
+ },
+ "POST /v1/projects/{project_id}/fixes/{fix_id}/pass": {
+  "by": "web/components/FixDetail.tsx",
+  "text": "send(\"pass\""
+ },
+ "POST /v1/projects/{project_id}/fixes/{fix_id}/review": {
+  "by": "web/components/FixDetail.tsx",
+  "text": "call(`${url}/review`"
+ },
+ "POST /v1/projects/{project_id}/fixes/{fix_id}/verify": {
+  "by": "src/cloudspartanx/approval_cli.py",
+  "text": "f\"/fixes/{args.id}/verify\""
+ },
+ "POST /v1/projects/{project_id}/guard/read": {
+  "by": "web/app/guard/page.tsx",
+  "text": "call(`${c.base}/guard/read`"
+ },
+ "POST /v1/projects/{project_id}/guard/rules": {
+  "by": "web/app/guard/page.tsx",
+  "text": "call(`${c.base}/guard/rules`, readGuardRule"
+ },
+ "POST /v1/projects/{project_id}/guard/rules/{rule_id}/off": {
+  "by": "web/app/guard/page.tsx",
+  "text": "call(`${url}/off`"
+ },
+ "POST /v1/projects/{project_id}/guard/rules/{rule_id}/on": {
+  "by": "web/app/guard/page.tsx",
+  "text": "call(`${url}/on`"
+ },
+ "POST /v1/projects/{project_id}/incidents/{incident_id}/actions": {
+  "why_not": "A step against misuse is dangerous. It is done through the API, which asks again before it acts."
+ },
+ "POST /v1/projects/{project_id}/incidents/{incident_id}/state": {
+  "why_not": "An incident is handled by the person on call through the API."
+ },
+ "POST /v1/projects/{project_id}/invitations": {
+  "by": "web/app/invitations/page.tsx",
+  "text": "call(url, readNewInvitation"
+ },
+ "POST /v1/projects/{project_id}/jobs/{job_id}/cancel": {
+  "by": "web/app/jobs/page.tsx",
+  "text": "call(`${c.base}/jobs/${id}/${step}`"
+ },
+ "POST /v1/projects/{project_id}/jobs/{job_id}/retry": {
+  "by": "web/app/jobs/page.tsx",
+  "text": "call(`${c.base}/jobs/${id}/${step}`"
+ },
+ "POST /v1/projects/{project_id}/leave": {
+  "by": "web/app/settings/page.tsx",
+  "text": "call(`${c.base}/leave`"
+ },
+ "POST /v1/projects/{project_id}/notes": {
+  "by": "web/components/Notes.tsx",
+  "text": "send(\"\", \"POST\""
+ },
+ "POST /v1/projects/{project_id}/report-plans": {
+  "by": "web/app/reports/page.tsx",
+  "text": "call(`${c.base}/report-plans`"
+ },
+ "POST /v1/projects/{project_id}/retention/run": {
+  "why_not": "Old data is removed by the worker every day. The API can also do it at once, with a trial first."
+ },
+ "POST /v1/projects/{project_id}/runs": {
+  "why_not": "A fixer run on another computer is uploaded here. The product's own commands do not send one today."
+ },
+ "POST /v1/projects/{project_id}/snapshots": {
+  "by": "src/cloudspartanx/approval_cli.py",
+  "text": "client.call(\"POST\", \"/snapshots\""
+ },
+ "POST /v1/tokens": {
+  "by": "web/app/settings/page.tsx",
+  "text": "call(\"/v1/tokens\", readNewToken"
+ },
+ "PUT /v1/organisations/{organisation_id}/administrators/{user_id}": {
+  "by": "web/app/organisations/page.tsx",
+  "text": "press(\"Make administrator\", `${url}/administrators/${id}`, \"PUT\")"
+ },
+ "PUT /v1/organisations/{organisation_id}/teams/{team_id}/groups": {
+  "why_not": "Groups of a sign-in provider are set once by the person who sets up sign-in (docs/API.md)."
+ },
+ "PUT /v1/organisations/{organisation_id}/teams/{team_id}/members/{user_id}": {
+  "by": "web/app/organisations/page.tsx",
+  "text": "send(`${own}/members/${encodeURIComponent(id)}`, \"PUT\")"
+ },
+ "PUT /v1/projects/{project_id}/ai/limits": {
+  "by": "web/app/ai/page.tsx",
+  "text": "call(`${url}/limits`"
+ },
+ "PUT /v1/projects/{project_id}/ai/switch": {
+  "by": "web/app/ai/page.tsx",
+  "text": "call(`${url}/switch`"
+ },
+ "PUT /v1/projects/{project_id}/approval-rules/{environment}": {
+  "by": "web/app/rules/page.tsx",
+  "text": "url={`${url}/${env}`}"
+ },
+ "PUT /v1/projects/{project_id}/auto-approval/{environment}": {
+  "by": "web/app/rules/page.tsx",
+  "text": "url={`${c.base}/auto-approval/${env}`}"
+ },
+ "PUT /v1/projects/{project_id}/dashboard": {
+  "by": "web/app/dashboard/page.tsx",
+  "text": "call(`${c.base}/dashboard`, readTiles, { method: \"PUT\""
+ },
+ "PUT /v1/projects/{project_id}/emergency": {
+  "by": "web/app/rules/page.tsx",
+  "text": "const url = `${c.base}/emergency`"
+ },
+ "PUT /v1/projects/{project_id}/environments/{account_hash}": {
+  "by": "web/app/rules/page.tsx",
+  "text": "put(`${c.base}/environments/${hash}`"
+ },
+ "PUT /v1/projects/{project_id}/guard/rules/{rule_id}": {
+  "why_not": "A rule is changed by removing it and writing it again in the website. A program can change it in place."
+ },
+ "PUT /v1/projects/{project_id}/members/{member_user_id}": {
+  "by": "web/app/settings/page.tsx",
+  "text": "call(`${url}/${encodeURIComponent(user)}`"
+ },
+ "PUT /v1/projects/{project_id}/money/settings": {
+  "by": "web/app/money/page.tsx",
+  "text": "call(`${c.base}/money/settings`"
+ },
+ "PUT /v1/projects/{project_id}/retention": {
+  "why_not": "How long data is kept is set once, through the API (docs/API.md)."
+ },
+ "PUT /v1/projects/{project_id}/teams/{team_id}": {
+  "by": "web/app/organisations/page.tsx",
+  "text": "send(path, \"PUT\", { role: value })"
+ }
+}
