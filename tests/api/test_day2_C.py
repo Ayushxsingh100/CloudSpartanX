@@ -4,6 +4,7 @@ import http.server
 import json
 import re
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -167,7 +168,10 @@ class _Azure:
             def _serve(self):
                 fake.seen.append((self.command, self.path, self.headers.get("Authorization")))
                 plain = fake.answers.get(self.path.split("?")[0], (200, {}, {"value": []}))
-                status, headers, body = fake.answers.get(self.path, plain)
+                answer = fake.answers.get(self.path, plain)
+                if isinstance(answer, list):  # one after the other, the last one stays
+                    answer = answer.pop(0) if len(answer) > 1 else answer[0]
+                status, headers, body = answer
                 raw = json.dumps(body).encode()
                 self.send_response(status)
                 for name, value in headers.items():
@@ -543,3 +547,53 @@ def test_C_04_a_scan_reads_every_kind_and_all_pages(api, csx, azure, monkeypatch
     assert answer["cloud"] == "azure" and answer["resource_count"] == 16, answer
     status, told = csx("scan", "--azure")
     assert status == 3 and "--subscription" in told, told
+
+
+def test_C_05_each_read_has_its_own_state_and_a_slow_down_loses_no_page(
+    csx, azure, monkeypatch, tmp_path
+):
+    fake = azure()
+    monkeypatch.setenv("CSX_AZURE_SIMULATE", fake.url)
+    _estate(fake)
+    denied = {"error": {"code": "AuthorizationFailed", "message": f"client of {SUB}"}}
+    fake.answers[_provider_path("compute:virtual_machines")] = (403, {}, denied)
+    # The second page of the disks is asked for too fast: twice "later", then the page.
+    path = _provider_path("compute:disks")
+    second = f"{path}?api-version=2026-03-02&page=2"
+    slow = (429, {"Retry-After": "1"}, {})
+    fake.answers[second] = [slow, slow, fake.answers[second]]
+    # Storage: one page is there, the next one breaks.
+    stores = _provider_path("storage:accounts")
+    one = fake.answers[stores][2]["value"]
+    more = f"https://management.azure.com{stores}?page=2"
+    fake.answers[stores] = (200, {}, {"value": one, "nextLink": more})
+    fake.answers[f"{stores}?page=2"] = (500, {}, {})
+    # The rules of the SQL server cannot be read.
+    sql = _id("data", "Microsoft.Sql", "servers", "sql1")
+    fake.answers[sql + "/firewallRules"] = (403, {}, denied)
+    out = tmp_path / "azure.json"
+    started = time.monotonic()
+    status, told = csx("scan", "--azure", "--subscription", SUB, "--snapshot-out", out)
+    assert status == 2 and time.monotonic() - started >= 2, (status, told)
+    snap = json.loads(out.read_text(encoding="utf-8"))
+    not_complete = {k: v for k, v in snap["coverage"].items() if v != "complete"}
+    assert not_complete == {
+        "compute:virtual_machines": "failed",
+        "sql:firewall_rules": "failed",
+        "storage:accounts": "partial",
+    }
+    names = sorted(r["name"] for r in snap["resources"] if r["read"] == "compute:disks")
+    assert names == ["disk1", "spare"], "a page was lost"
+    kinds = [r["resource_type"] for r in snap["resources"]]
+    assert kinds.count("account") == 1 and kinds.count("virtual_machine") == 0
+    assert kinds.count("role_assignment") == 2, "a refused read stopped the others"
+    assert "compute:virtual_machines: refused (HTTP 403)" in snap["not_checked"], snap
+    assert "storage:accounts: HTTP 500" in snap["not_checked"], snap
+    assert "Missing" in told and "compute:virtual_machines: refused" in told, told
+    assert SUB not in told and SUB not in out.read_text(encoding="utf-8")
+    # Nothing answers at all: every read is failed, and the rules of unread servers too.
+    monkeypatch.setenv("CSX_AZURE_SIMULATE", "http://127.0.0.1:9")
+    status, told = csx("scan", "--azure", "--subscription", SUB, "--snapshot-out", out)
+    snap = json.loads(out.read_text(encoding="utf-8"))
+    assert status == 2 and set(snap["coverage"].values()) == {"failed"}, snap["coverage"]
+    assert snap["resources"] == [] and "Missing" in told, told

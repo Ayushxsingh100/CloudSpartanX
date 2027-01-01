@@ -14,7 +14,12 @@ from collections.abc import Iterator
 from typing import Any, Final
 
 from cloudspartanx import clock
-from cloudspartanx.azure_client import READS, AzureClient
+from cloudspartanx.azure_client import (
+    READS,
+    AzureClient,
+    AzureError,
+    AzureRefusedError,
+)
 from cloudspartanx.identity import AccountRef, build_resource_key, load_or_create_hash_key
 from cloudspartanx.phase15_checks import filter_allowed_tags
 from cloudspartanx.snapshot import SNAPSHOT_SCHEMA, SNAPSHOT_TAGS
@@ -136,6 +141,14 @@ class _Scan:
 
     def items(self, read: str, **names: str) -> Iterator[dict[str, Any]]:
         yield from self.client.items(read, **names)
+
+    def failed(self, read: str, error: Exception) -> None:
+        """A read that stopped: partly when something of it came, else failed."""
+        some = any(r["read"] == read for r in self.records)
+        self.coverage[read] = "partial" if some else "failed"
+        status = getattr(error, "status", None)
+        why = f"refused (HTTP {status})" if status in (401, 403) else str(error)
+        self.not_checked.append(f"{read}: {why}")
 
     def virtual_networks(self, read: str) -> None:
         for item in self.items(read):
@@ -351,20 +364,23 @@ class _Scan:
                 self.not_checked.append(f"{rules_read}: the rules of a server were not asked for")
                 self.coverage[rules_read] = "partial"
                 continue
-            for rule in self.items(rules_read, group=parts[4], server=parts[8]):
-                of = _dict(rule.get("properties"))
-                self.add(
-                    service,
-                    "firewall_rule",
-                    rules_read,
-                    rule,
-                    {
-                        "server_id": server,
-                        "start_address": _text(of.get("startIpAddress")),
-                        "end_address": _text(of.get("endIpAddress")),
-                    },
-                    location=item.get("location"),
-                )
+            try:
+                for rule in self.items(rules_read, group=parts[4], server=parts[8]):
+                    of = _dict(rule.get("properties"))
+                    self.add(
+                        service,
+                        "firewall_rule",
+                        rules_read,
+                        rule,
+                        {
+                            "server_id": server,
+                            "start_address": _text(of.get("startIpAddress")),
+                            "end_address": _text(of.get("endIpAddress")),
+                        },
+                        location=item.get("location"),
+                    )
+            except (AzureError, AzureRefusedError) as exc:  # the next server is still asked
+                self.failed(rules_read, exc)
 
     def role_assignments(self, read: str) -> None:
         marker = "/providers/microsoft.authorization/roleassignments/"
@@ -427,7 +443,16 @@ def scan_azure(client: AzureClient) -> dict[str, Any]:
     }
     for read, step in steps.items():
         scan.coverage.setdefault(read, "complete")
-        step(read)
+        try:
+            step(read)
+        except (AzureError, AzureRefusedError) as exc:  # the other reads still run
+            scan.failed(read, exc)
+            rules = {
+                "sql:servers": "sql:firewall_rules",
+                "postgresql:servers": "postgresql:firewall_rules",
+            }.get(read)
+            if rules:  # rules of servers that were not listed were not read either
+                scan.failed(rules, exc)
     return {
         "schema": SNAPSHOT_SCHEMA,
         "cloud": "azure",

@@ -16,6 +16,7 @@ import http.client
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -29,6 +30,8 @@ TOKEN_SCOPE: Final = f"https://{HOST}/.default"
 _MAX_BYTES: Final = 20 * 1024 * 1024
 _MAX_PAGES: Final = 1000
 _TIMEOUT: Final = 30
+_TRIES: Final = 8
+_LONGEST_WAIT: Final = 300
 
 
 @dataclass(frozen=True)
@@ -116,6 +119,14 @@ def check_request(method: str, url: str, subscription: str) -> None:
         raise AzureRefusedError("the path is not in the list of reads")
 
 
+def _wait_asked(headers: Mapping[str, str]) -> int:
+    """The seconds Azure asks to wait. Ten when it does not say a number."""
+    for name, value in headers.items():
+        if name.lower() == "retry-after" and value.strip().isdigit():
+            return int(value)
+    return 10
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *_args: Any) -> None:
         return None
@@ -196,7 +207,12 @@ class AzureClient:
 
     def page(self, url: str) -> tuple[list[dict[str, Any]], str | None]:
         """One page: its items and the address of the next one."""
-        status, _headers, body = self.send("GET", url)
+        for attempt in range(1, _TRIES + 1):  # the same page again, so none is lost
+            status, headers, body = self.send("GET", url)
+            wait = _wait_asked(headers)
+            if status != 429 or attempt == _TRIES or wait > _LONGEST_WAIT:
+                break
+            time.sleep(wait)
         if status != 200:
             raise AzureError(f"HTTP {status}", status)
         try:

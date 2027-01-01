@@ -116,7 +116,15 @@ def run_scan(args: argparse.Namespace) -> int:
     for read, state in snapshot["coverage"].items():
         count = sum(r["read"] == read for r in snapshot["resources"])
         print(f"  {read:32} {state:9} {count}")
+    missing = [read for read, state in snapshot["coverage"].items() if state != "complete"]
+    if missing:
+        print("Missing (unknown, not clean):")
+        for line in snapshot["not_checked"]:
+            print(f"  {line}")
     print(f"Written: {args.snapshot_out}. Problems were not looked for.")
+    if missing:
+        print("Next: azure connect check, then scan again.")
+        return 2
     return 0
 
 
