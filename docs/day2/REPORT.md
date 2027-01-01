@@ -49,3 +49,71 @@ What I am honest about:
 - Pushing the branch made the repository's own Vercel connection build a preview of the website. I
   did not set this up, and this run was not meant to deploy anything. It can be switched off in
   Vercel.
+
+## Phase B: ready to run on servers
+
+What works, with real output.
+
+The stages (`cloudspartanx stages diff test production`):
+
+```
+ConfigMap/cloudspartanx-settings data.CSX_CORS_ORIGINS: "" -> "https://app.cloudspartanx.example"
+ConfigMap/cloudspartanx-settings data.CSX_ENVIRONMENT: "test" -> "production"
+ConfigMap/cloudspartanx-settings data.CSX_PUBLIC_URL: "" -> "https://api.cloudspartanx.example"
+Deployment/cloudspartanx-api spec.replicas: 1 -> 3
+Deployment/cloudspartanx-worker spec.replicas: 1 -> 2
+```
+
+The `kind` job on GitHub, run 53148209609:
+
+```
+test: 14 objects, the same as kubectl kustomize
+production: 14 objects, the same as kubectl kustomize
+checks: {'safe': 'PASS', 'dangerous': 'BLOCK'}
+stream: {'asked': 60, 'answered': 60, 'lost': 0, 'again': 0}, API programs that ended: 1
+```
+
+Settings that are not right (`admin check-config --program api`, production):
+
+```
+api: dangerous: CSX_DATABASE_URL: the password is short or looks like one of a test
+api: missing: CSX_DATABASE_URL: add ?sslmode=require or verify-full, for TLS
+api: missing: CSX_PUBLIC_URL: set it to the https:// address under which people reach the API, with TLS
+3 to repair for the stage production. Next: change them and run this again.
+```
+
+Our own review of the Terraform code (`python tools/platform_review.py`):
+
+```
+check: 117 lines that are not a pass, each needs a reason
+guardian: 19 lines that are not a pass, each needs a reason
+Every line has its reason in the list. This is not a pass of the code.
+```
+
+What I am honest about.
+
+- **Not run:** nothing was applied to a cloud. The Terraform code was only formatted and validated.
+  The release workflow was never started, so publishing and signing are untested.
+- **Our check cannot judge most of the platform code.** 117 of its lines are "not checked". I read
+  them and wrote a reason for each kind; that is my reading, not a proof.
+- The guardian reads scans, not code. `tools/platform_review.py` builds what the code would make and
+  leaves every other read "not asked". It found one real gap: no `Owner` tag on the database and
+  the nodes. That is repaired.
+- The cost estimate leaves out the EKS cluster itself, which is a large part (no saved price).
+- The stream of B-04 asks a read again when it got no answer, as a client of several copies does.
+  It does not show that a write is never lost. In the run above no request had to be asked again.
+- The migration check reads SQL as text. It can miss a way to break the old version that it has no
+  rule for, and data changes are not checked.
+- `backup` and `restore` need `pg_dump` of the server's version where they run. The image has none.
+- A sender of the version before does not know `stop-messages`.
+- The `kubectl` commands of the runbook run as dry runs in `kind`. A restart has no dry run, so the
+  change it makes is tried with `kubectl patch` instead.
+- **Test order:** the tests of B-02, B-03, B-07, B-08 and B-09 were written after the code. For each
+  I saw it fail by moving a file away or taking a protection out. The test of B-04 was never seen
+  failing on a fault in the behaviour, only on the missing tool.
+- GitHub's `api` job failed on four pushes in a row before I looked. Two faults: the Terraform step
+  did not make its folder, and my B-02 test left the database passwords changed. Both passed here,
+  where the database asks for no password.
+- Attacking my own work found: `new-keys` would have replaced a Slack or tracker secret with random
+  text; a settings name written twice kept the old line; a database address in another form put the
+  password on a command line; the migration check let a new constraint through. All repaired.

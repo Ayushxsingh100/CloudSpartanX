@@ -89,6 +89,15 @@ may pass is in `src/cloudspartanx/pass_table.py`, and a test changes each known 
   anybody who can use this computer can read it.
 - When a role is taken away, approvals of people who can no longer decide end in the same step.
 
+- A release is started by hand. It signs with GitHub's own identity of the run: no signing key is
+  saved anywhere. A pull request builds the same image and publishes nothing.
+- The Kubernetes files give no program the token of the cluster, no administrator user and no
+  writable file system, and deny all traffic that no rule allows. The secrets are only named.
+- A stage `production` does not start with a missing or dangerous setting.
+- The operator commands print no password and no key. `backup` gives the password to `pg_dump` in
+  its environment. A backup file holds names, findings and token hashes: keep it private.
+- `stop-messages` holds the messages of the sender. A sender of an older version does not see it.
+
 ## Packages
 
 Checked on 30 December 2026: `pip-audit` for `requirements-api.lock` and `npm audit` for `web/` found no known problem. All versions of the API image are fixed with hashes. See [PACKAGES.md](PACKAGES.md).

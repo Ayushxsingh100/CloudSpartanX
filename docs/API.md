@@ -358,6 +358,24 @@ def is_real(secret: bytes, headers, body: bytes) -> bool:
 
 A message can arrive twice, so remember the event IDs that you have seen.
 
+## Commands for the operator
+
+All take `--trial` (say it, change nothing) and add an event to the audit. The database address is
+`CSX_MIGRATION_DATABASE_URL` or `--database-url`, as the owner of the database.
+
+| Command (`python -m cloudspartanx_api.admin ...`) | What it does |
+| --- | --- |
+| `backup FILE`, `restore FILE` | Save the database into a new file; put it into an empty database. Needs `pg_dump` of your server's version (`CSX_PG_BIN`). |
+| `new-db-password --role api --env-file FILE` | A new password for one program, written into the file. |
+| `new-keys --env-file FILE [--connection ID] [--finish]` | A new signing key, in two steps. |
+| `end-sessions [--user ID]` | End the sessions and tokens of one person, or of everyone. |
+| `stop-messages [--start]` | Hold all outgoing messages, and let them go again. |
+| `check-audit`, `check-config`, `migrate` | Check the audit chains; check the settings; update the database. |
+
+While a key changes, the settings hold the old one and `..._NEXT`. A message that goes out has
+`X-CSX-Signature` (old key) and `X-CSX-Signature-Next` (new key), and a message that comes in from
+GitHub may be signed with either. Give the other side the new key, then run `--finish`.
+
 ## Stop
 
 ```powershell

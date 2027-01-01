@@ -628,6 +628,20 @@ python tools/drill.py
 
 It ends with `"ok": true` and the seconds that the recovery took.
 
+## Run it on servers
+
+The files for Kubernetes are in `deploy/kubernetes`, with a stage `test` and a stage `production`.
+The Terraform code for AWS is in `deploy/terraform`. Nothing of it was applied to a real cloud.
+
+```powershell
+cloudspartanx stages diff test production     # what differs between the stages
+python -m cloudspartanx_api.admin check-config --program api   # is something missing or dangerous?
+```
+
+For the person who runs it there is one command each to save, restore, change a database password
+or a signing key, end all sessions and stop all outgoing messages. Each takes `--trial`. What to do
+when something goes wrong is in the [runbook](RUNBOOK.md).
+
 ## Use it from an AI tool (MCP)
 
 ```powershell
