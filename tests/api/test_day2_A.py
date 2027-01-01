@@ -27,6 +27,7 @@ from test_day_25 import (
     NEW,
     OLD,
     PAGES,
+    PREFIX,
     _enter,
     _finding,
     _fix,
@@ -40,6 +41,7 @@ from test_day_25 import (
     _text,
 )
 
+from cloudspartanx.approval_cli import _print_open_problems
 from cloudspartanx.cli import _scan_wish
 from cloudspartanx.clock import utc_now
 from cloudspartanx.code_bundle import bundle_hash
@@ -1099,7 +1101,7 @@ def _free(port):
         return sock.connect_ex(("127.0.0.1", port)) != 0
 
 
-def test_A_12_the_story_of_the_guide_runs_word_by_word(tmp_path):
+def test_A_12_the_story_of_the_guide_runs_word_by_word(tmp_path, csx, monkeypatch):
     (start, *rest), *blocks = _story()
     assert start == "python tools/try_locally.py" and not rest
     assert _free(8000), "the story needs port 8000: stop the program that uses it"
@@ -1159,6 +1161,11 @@ def test_A_12_the_story_of_the_guide_runs_word_by_word(tmp_path):
         assert " approval list " in last_line
         trusted = rf"{said['fix']}\s+trusted\s+aws_security_group_rule\.app_ssh_public"
         assert re.search(trusted, last)
+        # The product that the story started says the same to a command from outside it.
+        monkeypatch.setenv("CSX_API_URL", env["CSX_API_URL"])
+        monkeypatch.setenv("CSX_API_TOKEN", env["CSX_API_TOKEN"])
+        code, text = csx("approval", "list", "--project", said["project"])
+        assert code == 0 and re.search(trusted, text), text
     finally:
         # Ctrl+C in the first window stops the product.
         first.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGINT)
@@ -1256,4 +1263,47 @@ def test_A_12_each_error_of_the_website_says_what_to_do(api, site):
         assert page.get_by_role("navigation", name="Project pages").is_visible()
         page.unroute("**/v1/projects/*/findings*")
         _open(page, "Dashboard")
+    assert page.get_by_role("alert").get_by_text("This did not work").count() == 0
     page.problems.clear()  # the refusals above are meant
+
+
+def test_A_01_a_name_is_never_blank_or_made_to_mislead(api):
+    """A name that shows as nothing, or turns the text around, cannot be told from another one."""
+    _, owner = api.user("Nora Names")
+    api.project(owner, "p")
+    oid = _ok(api(owner, "GET", "/v1/projects"))["items"][0]["organisation_id"]
+    team = _ok(api(owner, "POST", f"/v1/organisations/{oid}/teams", {"name": "Ops"}), 201)["id"]
+    asks = (
+        ("POST", "/v1/organisations"),
+        ("PATCH", f"/v1/organisations/{oid}"),
+        ("POST", f"/v1/organisations/{oid}/teams"),
+        ("PATCH", f"/v1/organisations/{oid}/teams/{team}"),
+    )
+    for name in ("   ", "line\nbreak", "\x1b[31mred", "ad\u202emin", "\u200b"):
+        for method, path in asks:
+            code, answer = api(owner, method, path, {"name": name})
+            assert code == 422, (name, method, path, code, answer)
+    for name in ("Müller & Söhne", "<b>x</b>", "क्\u200dष team"):
+        made = _ok(api(owner, "POST", f"/v1/organisations/{oid}/teams", {"name": name}), 201)
+        assert made["name"] == name
+    listed = _ok(api(owner, "GET", f"/v1/organisations/{oid}/teams"))["items"]
+    assert sorted(t["name"] for t in listed) == sorted(
+        ["Ops", "Müller & Söhne", "<b>x</b>", "क्\u200dष team"]
+    )
+
+
+def test_A_12_upload_shows_cloud_names_as_plain_text(api, capsys):
+    """A name from the cloud is data: it must not move the cursor or change colours."""
+    _, owner = api.user("Uma Upload")
+    pid = api.project(owner)
+    odd = _finding() | {"resource_key": f"{PREFIX}ec2:volume:vol\x1b[2J\nOpen problem 2"}
+    _scan(api, owner, pid, [odd])
+
+    class Client:  # what the command uses, answered by the real API
+        def call(self, method, path):
+            return _ok(api(owner, method, f"/v1/projects/{pid}{path}"))
+
+    _print_open_problems(Client())
+    said = capsys.readouterr().out
+    assert said.endswith("SSH_OPEN_TO_INTERNET  ec2:volume:vol?[2J?Open problem 2\n"), repr(said)
+    assert "\x1b" not in said and said.count("\n") == 1

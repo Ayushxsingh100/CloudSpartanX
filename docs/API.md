@@ -127,6 +127,23 @@ The endpoints are `POST` and `GET .../fixes`, `GET .../fixes/{id}`, `POST .../fi
 | `POST /v1/invitations/accept` `{"code": "inv_..."}` | the invited person |
 | `POST /v1/me/sign-out-everywhere` | yourself; ends every token you have |
 
+| Request | Who |
+| --- | --- |
+| `GET /v1/organisations/{id}/people` | who made or runs the organisation |
+| `PUT`, `DELETE .../administrators/{user}`, `DELETE .../people/{user}` | the same; the last administrator stays |
+| `PATCH .../teams/{team}` `{"name": ...}` | the same |
+| `POST /v1/organisations/{id}/leave`, `POST /v1/projects/{id}/leave` | yourself |
+| `PUT /v1/projects/{id}/ai/limits` | Administrator; never above the limits of the server |
+
+The name of an organisation or a team must be readable: a blank name or one with hidden control
+or direction characters is refused with `422`.
+
+A job of a check holds `checked`: `{"status", "before_hash", "after_hash"}`. A fix can be
+registered from it while the hashes are those of the change.
+
+A ticket that may already exist is not made again: after an answer that was lost, the sender looks
+for it and waits up to 10 minutes before it makes one.
+
 ## Environments, approval rules and decisions
 
 - `PUT .../environments/{account_hash}` `{"environment": "development"}` (Administrator).

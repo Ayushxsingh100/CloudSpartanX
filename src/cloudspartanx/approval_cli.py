@@ -144,6 +144,7 @@ def _print_open_problems(client: ApiClient) -> None:
         for found in answer["items"]:
             if found["state"] in ("open", "reopened", "acknowledged", "in_repair"):
                 name = str(found["resource_key"]).split(":", 3)[-1]
+                name = "".join(c if c.isprintable() else "?" for c in name)  # data from a cloud
                 print(f"Open problem {found['id']}  {found['severity']}  {found['rule']}  {name}")
         if answer.get("next_cursor"):
             print("There are more problems. See all of them in the website.")

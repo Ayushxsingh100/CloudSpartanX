@@ -80,6 +80,15 @@ may pass is in `src/cloudspartanx/pass_table.py`, and a test changes each known 
   again when asked for numbers; with a very large audit this gets slow. An address of
   `CSX_METRICS_ADDRESS` that others can reach shows the totals to them.
 
+## Added on the second day
+
+- Names of organisations and teams hold no control or direction characters. Names of projects are
+  not checked this way yet.
+- What `upload` prints from a cloud has control characters replaced.
+- `tools/try_locally.py` is for trying on your own computer only. Its database asks no password, so
+  anybody who can use this computer can read it.
+- When a role is taken away, approvals of people who can no longer decide end in the same step.
+
 ## Packages
 
 Checked on 30 December 2026: `pip-audit` for `requirements-api.lock` and `npm audit` for `web/` found no known problem. All versions of the API image are fixed with hashes. See [PACKAGES.md](PACKAGES.md).

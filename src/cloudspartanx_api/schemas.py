@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any, Final, Literal
 
 from core.domain.redaction import Redactor
@@ -26,6 +27,7 @@ _WINDOWS_RESERVED: Final = frozenset(
 )
 # One part of a file path: plain letters, digits, "_", "-", "." and spaces inside the name.
 _NAME_PART_RE: Final = re.compile(r"[A-Za-z0-9_-](?:[A-Za-z0-9_. -]{0,98}[A-Za-z0-9_-])?")
+_JOINERS: Final = ("\u200c", "\u200d")
 _ACCOUNT_RE: Final = re.compile(r"(?<![0-9A-Za-z])\d{12}(?![0-9A-Za-z])")
 _EMAIL_RE: Final = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
@@ -264,7 +266,18 @@ _Environment = Literal["development", "test", "staging", "production"]
 
 
 class NameRequest(StrictModel):
+    """The name of an organisation or a team: something a person can read."""
+
     name: str = Field(min_length=1, max_length=120)
+
+    @field_validator("name")
+    @classmethod
+    def _readable(cls, value: str) -> str:
+        # Control and direction characters hide or turn text. The two joiners are part of words.
+        hidden = [c for c in value if unicodedata.category(c).startswith("C") and c not in _JOINERS]
+        if hidden or not any(unicodedata.category(c)[0] in "LNPS" for c in value):
+            raise ValueError("Write a name that can be read, without hidden characters.")
+        return value
 
 
 class UserRequest(StrictModel):

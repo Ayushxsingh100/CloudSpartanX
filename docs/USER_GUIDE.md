@@ -583,6 +583,10 @@ With your own data, start the API and follow "Website with your own data" in `do
 - A guard rule written in words shows, before you save it, what it would find in your newest scan.
   If the scan did not read all that the rule needs, it says "not checked".
 
+Pages for people and rules: "Organisations" (teams, roles, leaving), "Invitations" (make, use,
+take back), "Approval rules" (each environment, automatic approval, the emergency path) and "AI
+settings". "Jobs" sends a check and registers a fix from a Pass.
+
 ## Watching the product itself
 
 For people who run the API. The requests and the settings are in `docs/API.md`.
