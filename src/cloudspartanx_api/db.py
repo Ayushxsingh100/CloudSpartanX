@@ -25,9 +25,14 @@ _HOLDING: ContextVar[bool] = ContextVar("csx_holding", default=False)
 
 
 def use_pool(database_url: str) -> None:
-    """From now on ``connect`` borrows from a small pool for this address."""
+    """From now on ``connect`` borrows from a small pool for this address.
+
+    A process serves one database, so a new address closes the pool of the one before. Without
+    this every new app in one process kept its idle connections open.
+    """
     if not database_url or database_url in _POOLS:
         return
+    _close_pools()
     _POOLS[database_url] = ConnectionPool(
         database_url,
         # No statement is prepared on the server: a changed table never breaks an old connection.

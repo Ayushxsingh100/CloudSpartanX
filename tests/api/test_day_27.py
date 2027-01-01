@@ -276,6 +276,17 @@ def test_27_02_a_small_pool_never_shows_one_person_another_persons_rows(api, pro
         "WHERE application_name = 'pool_of_the_program'"
     )[0]["n"]
     assert 1 <= open_now <= 3, open_now  # kept and used again, never more than the pool
+    # One process serves one database. A new address closes the pool of the one before:
+    # without this, the whole suite in one process used up the connections of PostgreSQL.
+    token = organisations[0][1][0]
+    for _ in range(12):  # each has its own password, so its own address
+        assert api.__class__(api.owner_url)(token, "GET", "/v1/projects")[0] == 200
+    time.sleep(1)
+    kept = api.sql(
+        "SELECT count(*) AS n FROM pg_stat_activity "
+        "WHERE usename = 'csx_api' AND application_name = '' AND datname = current_database()"
+    )[0]["n"]
+    assert kept <= 2, kept
 
 
 def test_27_03_too_much_load_is_refused_quickly_and_passes(api, programs):

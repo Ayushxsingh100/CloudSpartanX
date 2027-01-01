@@ -214,6 +214,11 @@ Found by this phase and fixed:
   complete one was spared. After 100 scans of one region, the newest scan of any other account or
   region was removed with its resources. The 10-minute load run found it (5,000 resources became 0).
 - A webhook message whose sender stopped on its last try was stuck for ever.
+- Found by the first GitHub run of this phase (run 53081492286, `api`: 36 failed, 93 passed,
+  `remaining connection slots are reserved`): every new app in one process kept its own pool
+  with idle connections. A new database address now closes the pool of the one before, and
+  `test_27_02` checks it (13 connections before the fix). The closing check did not see it: it
+  runs each test file alone, and the local PostgreSQL allows 200 connections, GitHub's 100.
 
 To say honestly:
 
