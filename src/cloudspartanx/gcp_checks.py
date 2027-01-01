@@ -214,12 +214,110 @@ def _unused(snapshot: dict[str, Any], servers: list[Record], judged: _Judged) ->
                 judged.unknown(record, None, PORTS[port])
 
 
+def _problem(record: Record, rule: str, cause: str, severity: str, *reads: str) -> Record:
+    return {
+        "resource_key": record["key"],
+        "rule": rule,
+        "cause": cause,
+        "severity": severity,
+        "required_reads": list(reads),
+        "internet_reachable": None,
+        "reaches_db": True if rule.startswith("DATABASE") else None,
+        "sensitive_data": None,
+    }
+
+
+def buckets(snapshot: dict[str, Any], judged: _Judged) -> None:
+    rule = "BUCKET_OPEN_TO_EVERYBODY"
+    for record in _of(snapshot, "storage:buckets"):
+        of = record["attributes"]
+        prevention = of.get("public_access_prevention")
+        if prevention == "enforced":
+            continue
+        acl, uniform = of.get("public_acl"), of.get("uniform_access")
+        # With one way of access for the whole bucket the lists of single files say nothing.
+        by_list = bool(acl) and uniform is False
+        if of.get("public_roles") or by_list:
+            reads = ("storage:buckets", "storage:bucket_rights")
+            cause = "rights=everybody" if of.get("public_roles") else "list=everybody"
+            judged.findings.append(_problem(record, rule, cause, "High", *reads))
+        elif (
+            prevention is None
+            or of.get("rights_told") is not True
+            or of.get("public_with_condition")
+            or (uniform is not True and acl is None)
+        ):
+            line = f"bucket {record['name']}: whether everybody can read it could not be judged"
+            judged.unknown(record, line, rule)
+
+
+def databases(snapshot: dict[str, Any], judged: _Judged) -> None:
+    opened, plain = "DATABASE_OPEN_TO_INTERNET", "DATABASE_WITHOUT_TLS"
+    for record in _of(snapshot, "sql:instances"):
+        of, name = record["attributes"], record["name"]
+        public, networks = of.get("public_ip"), of.get("networks")
+        wide = _internet(networks) if networks is not None else None
+        if public is True and wide is True:
+            judged.findings.append(
+                _problem(record, opened, "networks=everybody", "High", "sql:instances")
+            )
+        elif public is not False and (public is None or wide is None):
+            line = f"database {name}: whether the internet reaches it could not be judged"
+            judged.unknown(record, line, opened)
+        mode, needed = of.get("ssl_mode"), of.get("require_ssl")
+        if mode == "ALLOW_UNENCRYPTED_AND_ENCRYPTED":
+            judged.findings.append(
+                _problem(record, plain, "tls=not needed", "Medium", "sql:instances")
+            )
+        elif mode not in ("ENCRYPTED_ONLY", "TRUSTED_CLIENT_CERTIFICATE_REQUIRED") and not needed:
+            line = f"database {name}: whether a connection needs TLS was not told"
+            judged.unknown(record, line, plain)
+
+
+_BASIC: Final = frozenset({"roles/owner", "roles/editor"})
+
+
+def rights(snapshot: dict[str, Any], judged: _Judged) -> None:
+    """Who holds wide roles on the project. Roles given above the project are not read."""
+    wide, outside = "DEFAULT_ACCOUNT_WIDE_RIGHTS", "OWNER_FOR_OUTSIDERS"
+    reads = ("project:rights",)
+    untold = 0
+    above = False
+    for record in _of(snapshot, "project:rights"):
+        of = record["attributes"]
+        above = above or bool(of.get("in_organization"))
+        role = of.get("role")
+        if role in _BASIC and of.get("default_account"):
+            if of.get("conditional"):
+                line = f"{role}: a default account holds it under a condition"
+                judged.unknown(record, line, wide)
+            else:
+                cause = f"role={role}"
+                judged.findings.append(_problem(record, wide, cause, "High", *reads))
+        if role != "roles/owner" or of.get("member_kind") in ("serviceAccount", "deleted"):
+            continue
+        everybody = str(of.get("member_kind")).startswith("all")
+        outsider = everybody or (of.get("consumer_address") and of.get("in_organization"))
+        if outsider and not of.get("conditional"):
+            cause = "role=owner member=outside"
+            judged.findings.append(_problem(record, outside, cause, "High", *reads))
+        else:
+            untold += 1
+            judged.unknown(record, None, outside)
+    if untold:
+        judged.not_checked.append(
+            f"Owner role: {untold} member(s) where it cannot be told whether they are outside"
+        )
+    if above:
+        judged.not_checked.append("roles given on a folder or the organisation are not read")
+
+
 def judge(
     snapshot: dict[str, Any],
 ) -> tuple[list[Record], list[str], frozenset[tuple[str, str]]]:
     """Every problem of a snapshot, what is not checked, and what cannot be called solved."""
     judged = _Judged()
-    for check in (open_ports,):
+    for check in (open_ports, buckets, databases, rights):
         check(snapshot, judged)
     judged.findings.sort(key=lambda f: (f["resource_key"], f["rule"], f["cause"]))
     return judged.findings, sorted(set(judged.not_checked)), frozenset(judged.unjudged)

@@ -549,7 +549,9 @@ class _Scan:
             inside = bool(result.get("organization"))
             for binding in _dicts(_dict(result.get("policy")).get("bindings")):
                 role = _printable(str(binding.get("role") or ""))
-                for member in _strings(binding.get("members")) or []:
+                # As Google wrote them: what is written down is only the hash and the kind.
+                members = binding.get("members")
+                for member in sorted({m for m in members or [] if isinstance(m, str)}):
                     kind, _, who = member.partition(":")
                     hidden = self.hidden(member)
                     self.add(

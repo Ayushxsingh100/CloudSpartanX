@@ -558,3 +558,86 @@ def test_D_06_open_ports_with_priority_denies_targets_outer_rules_and_private_se
     _, _, snap = _scan(csx, tmp_path)
     assert not [f for f in snap["findings"] if "port=" in f["cause"]], snap["findings"]
     assert sum(line.startswith("server ") for line in snap["not_checked"]) == 8, snap["not_checked"]
+
+
+def _bucket(name, **more):
+    return {"name": name, "location": "EU", "iamConfiguration": {}, "acl": [], **more}
+
+
+def _db(name, **ip):
+    return {"name": name, "settings": {"ipConfiguration": {"ipv4Enabled": True, **ip}}}
+
+
+def test_D_07_public_buckets_databases_default_accounts_and_outside_owners(
+    csx, server, monkeypatch, tmp_path
+):
+    fake = server()
+    monkeypatch.setenv("CSX_GCP_SIMULATE", fake.url)
+    _estate(fake)
+    enforced = {"iamConfiguration": {"publicAccessPrevention": "enforced"}}
+    uniform = {"iamConfiguration": {"uniformBucketLevelAccess": {"enabled": True}}}
+    buckets = [
+        _bucket("by-rights"),
+        _bucket("by-list", acl=[{"entity": "allUsers", "role": "READER"}]),
+        _bucket("locked", **enforced),
+        _bucket("private", **uniform),
+        _bucket("hidden"),
+        {k: v for k, v in _bucket("no-list").items() if k != "acl"},
+    ]
+    _say(fake, "storage:buckets", {"items": buckets})
+    everybody = {"bindings": [_binding("roles/storage.objectViewer", "allUsers")]}
+    for bucket in buckets:
+        name = bucket["name"]
+        answer = {"by-rights": everybody, "locked": everybody}.get(name, {})
+        _say(fake, "storage:bucket_rights", answer, bucket=name)
+    fake.answers[_path("storage:bucket_rights", bucket="hidden")] = (403, {}, {})
+    tls = {"sslMode": "ENCRYPTED_ONLY"}
+    world = {"authorizedNetworks": [{"value": "0.0.0.0/0"}]}
+    databases = [
+        _db("wide", **world, **tls),
+        _db("narrow", authorizedNetworks=[{"value": "203.0.113.0/28"}], requireSsl=True),
+        _db("plain", sslMode="ALLOW_UNENCRYPTED_AND_ENCRYPTED"),
+        _db("untold"),
+        {"name": "unseen", "settings": {}},
+    ]
+    _say(fake, "sql:instances", {"items": databases})
+    _rights(
+        fake,
+        _binding("roles/editor", f"serviceAccount:{ROBOT}"),
+        _binding("roles/viewer", f"serviceAccount:{PROJECT}@appspot.gserviceaccount.com"),
+        _binding("roles/owner", f"user:{PERSON}", "user:boss@corp.example", "group:g@corp.ex"),
+        organization="organizations/" + NUMBER,
+    )
+    status, told, snap = _scan(csx, tmp_path)
+    got = [
+        (name, rule, severity)
+        for name, rule, _, severity in _found_full(snap)
+        if not rule.endswith("_TO_INTERNET") or rule == "DATABASE_OPEN_TO_INTERNET"
+    ]
+    assert got == [
+        ("by-list", "BUCKET_OPEN_TO_EVERYBODY", "High"),
+        ("by-rights", "BUCKET_OPEN_TO_EVERYBODY", "High"),
+        ("plain", "DATABASE_WITHOUT_TLS", "Medium"),
+        ("roles/editor", "DEFAULT_ACCOUNT_WIDE_RIGHTS", "High"),
+        ("roles/owner", "OWNER_FOR_OUTSIDERS", "High"),
+        ("wide", "DATABASE_OPEN_TO_INTERNET", "High"),
+    ], got
+    text = "\n".join(snap["not_checked"])
+    # Unknown, and said: not clean and not a problem.
+    for words in ("bucket hidden", "bucket no-list", "database untold", "database unseen"):
+        assert words in text, (words, text)
+    for words in ("bucket locked", "bucket private", "database wide", "database narrow"):
+        assert words not in text, (words, text)
+    assert "Owner role: 2" in text and "folder" in text, text
+    # Without the rights of the project nothing about owners or default accounts is clean.
+    fake.answers[_path("project:rights")] = (200, {}, {"results": []})
+    _, _, snap = _scan(csx, tmp_path)
+    assert snap["coverage"]["project:rights"] == "partial", snap["coverage"]
+    assert "rights of the project" in "\n".join(snap["not_checked"])
+
+
+def _found_full(snap):
+    names = {r["key"]: r["name"] for r in snap["resources"]}
+    return sorted(
+        (names[f["resource_key"]], f["rule"], f["cause"], f["severity"]) for f in snap["findings"]
+    )
