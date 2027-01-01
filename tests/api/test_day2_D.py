@@ -533,7 +533,9 @@ def test_D_06_open_ports_with_priority_denies_targets_outer_rules_and_private_se
         answer = {"e-outer": (200, {}, outer), "f-hidden": (403, {}, {})}.get(vm["name"])
         path = _path("compute:effective_firewalls", zone=ZONE, instance=vm["name"])
         fake.answers[path] = answer or (200, {}, {})
-    status, told, snap = _scan(csx, tmp_path)
+    out = tmp_path / "gcp.json"
+    status, told = csx("scan", "--gcp", "--project", PROJECT, "--snapshot-out", out)
+    snap = json.loads(out.read_text(encoding="utf-8"))
     ssh, db = "SSH", "DATABASE"
     ports = [
         (name, rule, cause, severity)
@@ -611,7 +613,10 @@ def test_D_07_public_buckets_databases_default_accounts_and_outside_owners(
         _binding("roles/owner", f"user:{PERSON}", "user:boss@corp.example", "group:g@corp.ex"),
         organization="organizations/" + NUMBER,
     )
-    status, told, snap = _scan(csx, tmp_path)
+    out = tmp_path / "gcp.json"
+    status, told = csx("scan", "--gcp", "--project", PROJECT, "--snapshot-out", out)
+    snap = json.loads(out.read_text(encoding="utf-8"))
+    assert status == 2 and "Problems: " in told, told
     got = [
         (name, rule, severity)
         for name, rule, _, severity in _found_full(snap)
@@ -962,7 +967,8 @@ def test_D_11_opening_a_dangerous_port_is_block_and_unproven_is_not_checked(csx,
         status, told = _checked(csx, tmp_path, name, old, new)
         assert status == 2 and "Result: NOT_CHECKED" in told, (name, status, told)
     assert "already open" in _checked(csx, tmp_path, "again", *unproven["already"])[1]
-    status, told = _checked(csx, tmp_path, "same", net + stop, net + stop)
+    same = tmp_path / "shadowed" / "old"
+    status, told = csx("check", "--old", same, "--new", same)
     assert status == 0 and "Result: PASS" in told, told
 
 
@@ -1035,5 +1041,9 @@ def test_D_11_only_the_changes_of_the_short_table_may_pass(csx, tmp_path):
     # The one-way setting passes the safe way; it was tried the unsafe way above.
     kind = "google_storage_bucket"
     old, new = ({"public_access_prevention": v} for v in ('"inherited"', '"enforced"'))
-    status, told = _checked(csx, tmp_path, "safe", _tf(kind, old), _tf(kind, new))
+    for side, attributes in (("old", old), ("new", new)):
+        (tmp_path / "safe" / side).mkdir(parents=True)
+        (tmp_path / "safe" / side / "main.tf").write_text(_tf(kind, attributes), encoding="utf-8")
+    sides = (tmp_path / "safe" / "old", tmp_path / "safe" / "new")
+    status, told = csx("check", "--old", sides[0], "--new", sides[1])
     assert status == 0 and "Google table" in told, told
