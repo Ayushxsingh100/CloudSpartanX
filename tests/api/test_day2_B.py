@@ -1,9 +1,12 @@
 """Second day, phase B: ready to run on servers."""
 
+import io
 import json
 import os
 import subprocess
 import sys
+import tarfile
+import urllib.request
 import uuid
 from pathlib import Path
 
@@ -13,9 +16,11 @@ from test_day_26 import Programs
 from cloudspartanx_api.admin import main as admin
 
 ROOT = Path(__file__).resolve().parents[2]
+MIGRATIONS = "src/cloudspartanx_api/migrations/versions"
 sys.path.insert(0, str(ROOT / "tools"))
 
 from kind_check import send_checks, stream  # noqa: E402
+from migration_check import main as migration_check  # noqa: E402
 
 # Made in the test, so no key is written down anywhere.
 PASSWORD = uuid.uuid4().hex
@@ -265,3 +270,95 @@ def test_B_04_one_api_program_ends_hard_and_no_request_is_lost(api, tmp_path):
     job = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "python tools/kind_check.py" in job and "kindest/node:" in job and "@sha256:" in job
     assert "sha256sum -c" in job, "the kind program is not checked"
+
+
+def _git(*args):
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, check=True).stdout
+
+
+def _older_source(commit, folder):
+    """The program as it was at that commit, in its own folder."""
+    folder.mkdir()
+    with tarfile.open(fileobj=io.BytesIO(_git("archive", "--format=tar", commit, "src"))) as tar:
+        tar.extractall(folder, filter="data")
+    return folder / "src"
+
+
+def _ask(url, token, body=None):
+    request = urllib.request.Request(
+        url,
+        data=None if body is None else json.dumps(body).encode(),
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(request, timeout=10) as answer:
+        return json.load(answer)
+
+
+def test_B_05_the_version_before_works_on_the_new_database(api, tmp_path, capsys):
+    _, token = api.user("Uma Update")
+    added = _git("log", "--diff-filter=A", "-1", "--format=%H", "--", MIGRATIONS).decode()
+    before = {
+        # The commit before today's, and the program as it was before the newest migration.
+        "previous": _git("rev-list", "--no-merges", "-n", "2", "HEAD").decode().split()[-1],
+        "no-migration": _git("rev-parse", added.strip() + "^").decode().strip(),
+    }
+    (tmp_path / "new").mkdir()
+    new = Programs(api, tmp_path / "new")
+    try:
+        new.start("api")
+        new.start("worker")
+        for name, commit in before.items():
+            source = _older_source(commit, tmp_path / name)
+            where = subprocess.run(
+                [sys.executable, "-c", "import cloudspartanx_api as a; print(a.__file__)"],
+                env={**os.environ, "PYTHONPATH": str(source)},
+                capture_output=True,
+                text=True,
+                cwd=tmp_path,
+            ).stdout.strip()
+            assert Path(where).is_relative_to(source), f"the old program was not used: {where}"
+            old = Programs(api, tmp_path / name)
+            try:
+                old.start("api", PYTHONPATH=str(source))
+                made = _ask(f"{old.url}/v1/projects", token, {"name": f"made by {name}"})
+                # Written by the old program, read by the new one, and the other way round.
+                names = [p["name"] for p in _ask(f"{new.url}/v1/projects", token)["items"]]
+                assert f"made by {name}" in names
+                pid = made["id"]
+                wanted = {"safe": "PASS", "dangerous": "BLOCK"}
+                assert send_checks(old.url, token, pid) == wanted, name
+                assert send_checks(new.url, token, pid) == wanted, name
+                runs = _ask(f"{old.url}/v1/projects/{pid}/runs", token)["items"]
+                assert len(runs) == 4, runs
+            finally:
+                old.stop()
+    finally:
+        new.stop()
+
+    # CI refuses a migration that would break this.
+    capsys.readouterr()
+    assert migration_check([]) == 0, capsys.readouterr().out
+    capsys.readouterr()
+    breaking = tmp_path / "breaking"
+    breaking.mkdir()
+    (breaking / "0001_x.py").write_text(
+        'from alembic import op\nUP_SQL = """\nALTER TABLE projects RENAME COLUMN name TO title;\n'
+        'ALTER TABLE jobs ADD COLUMN who text NOT NULL;\n"""\n'
+        "def upgrade():\n    op.execute(UP_SQL)\n"
+        '    op.execute("DROP TABLE runs")\n',
+        encoding="utf-8",
+    )
+    assert migration_check(["--dir", str(breaking)]) == 1
+    told = capsys.readouterr().out
+    for words in ("a new name", "a required column without a default", "takes away a table"):
+        assert words in told, told
+    (breaking / "0001_x.py").write_text(
+        'from alembic import op\ndef upgrade():\n    op.execute("ALTER TABLE jobs ADD COLUMN '
+        'n integer NOT NULL DEFAULT 0")\n'
+        'def downgrade():\n    op.execute("ALTER TABLE jobs DROP COLUMN n")\n',
+        encoding="utf-8",
+    )
+    assert migration_check(["--dir", str(breaking)]) == 0, capsys.readouterr().out
+    job = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "python tools/migration_check.py" in job
