@@ -171,7 +171,7 @@ export const MENU: readonly (readonly [string, readonly (readonly [string, strin
   ["Assistant", [["/chat", "Chat"]]],
   ["Evidence", [["/history", "History"], ["/reports", "Reports"]]],
   ["Operations", [["/jobs", "Jobs"], ["/connections", "Connections"], ["/status", "Status"]]],
-  ["Settings", [["/settings", "Settings"], ["/organisations", "Organisations"], ["/invitations", "Invitations"]]],
+  ["Settings", [["/settings", "Settings"], ["/organisations", "Organisations"], ["/invitations", "Invitations"], ["/rules", "Approval rules"]]],
 ];
 
 /** Search in this project. The key "/" opens it from everywhere on the page. */

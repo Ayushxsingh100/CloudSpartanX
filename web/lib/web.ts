@@ -314,3 +314,22 @@ export const readProjectTeam = shape({ id: text, name: text, role: text });
 export const readInvitation = shape({ id: text, role: text, expires_at: time, used: flag, revoked: flag });
 export const readNewInvitation = shape({ id: text, code: text, role: text, expires_at: time });
 export const readAccepted = shape({ project_id: text, role: text });
+
+const readWindow = shape({ days: list(text), from: text, to: text, timezone: text });
+export const readRules = shape({
+  rules: record(
+    shape({ approvals: count, roles: list(text), frozen: list(readWindow), fresh_scan: flag })
+  ),
+  automatic: list(shape({ environment: text, enabled: flag, kinds: list(text), daily_limit: count })),
+  emergency_path: flag,
+});
+export const readEnvironments = shape({
+  environments: list(text),
+  accounts: list(shape({ account_hash: text, environment: text })),
+});
+export const readEmergencyFix = shape({
+  id: text,
+  resource: text,
+  emergency_reason: text,
+  emergency_review: amount,
+});

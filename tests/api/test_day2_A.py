@@ -1,6 +1,6 @@
 """Second day, phase A: a second look at the first day."""
 
-from test_day_25 import _enter, _member, _ok, _open, _settled, _sign_in_again, _text
+from test_day_25 import _enter, _fix, _member, _ok, _open, _scan, _settled, _sign_in_again, _text
 
 
 def _own_id(api, token):
@@ -150,3 +150,74 @@ def test_A_02_pages_for_invitations(api, site):
         ("viewer", False, True),
         ("auditor", False, False),
     ]
+
+
+def test_A_03_pages_for_approval_rules_and_overdue_emergencies(api, site):
+    _, olga = api.user("Olga Owner")
+    pid = api.project(olga, "shop")
+    path = f"/v1/projects/{pid}"
+    second = _member(api, olga, pid, "owner", "Otto Owner")
+    approver = _member(api, olga, pid, "approver", "Ada Approver")
+    viewer = _member(api, olga, pid, "viewer", "Vera Viewer")
+    _scan(api, olga, pid, [], whole=True)  # complete: the rule asks for a fresh scan
+
+    page = site()
+    _enter(page, olga)
+    _open(page, "Approval rules")
+    production = page.get_by_role("region", name="Rules for production")
+    assert production.get_by_text("automatic approval").count() == 0  # never for production
+    production.get_by_label("Approvals needed").select_option("2")
+    production.get_by_label("Needs a scan of the last 24 hours").check()
+    production.get_by_label("sat", exact=True).check()
+    production.get_by_label("sun", exact=True).check()
+    production.get_by_label("Time zone").fill("Europe/Berlin")
+    production.get_by_role("button", name="Add frozen time").click()
+    production.get_by_role("button", name="Save rule").click()
+    production.get_by_text("Saved.").wait_for()
+    page.get_by_label("Environment of the account ending 9012").select_option("test")
+    page.get_by_text("The environment is saved.").wait_for()
+
+    # Each dangerous switch asks again, with a warning, before anything changes.
+    development = page.get_by_role("region", name="Rules for development")
+    development.get_by_label("tags", exact=True).check()
+    development.get_by_label("Most in one day").fill("3")
+    development.get_by_role("button", name="Switch on automatic approval").click()
+    development.get_by_text("approved without any person").wait_for()
+    assert _ok(api(olga, "GET", f"{path}/approval-rules"))["automatic"] == []
+    development.get_by_role("button", name="Yes, switch it on").click()
+    development.get_by_role("button", name="Switch off automatic approval").wait_for()
+    emergency = page.get_by_role("region", name="Emergency path")
+    emergency.get_by_role("button", name="Switch on the emergency path").click()
+    emergency.get_by_text("one person alone can approve").wait_for()
+    assert _ok(api(olga, "GET", f"{path}/approval-rules"))["emergency_path"] is False
+    emergency.get_by_role("button", name="Yes, switch it on").click()
+    emergency.get_by_role("button", name="Switch off the emergency path").wait_for()
+
+    rules = _ok(api(olga, "GET", f"{path}/approval-rules"))
+    prod = rules["rules"]["production"]
+    assert (prod["approvals"], prod["fresh_scan"]) == (2, True)
+    assert prod["frozen"] == [
+        {"days": ["sat", "sun"], "from": "00:00", "to": "00:00", "timezone": "Europe/Berlin"}
+    ]
+    assert rules["emergency_path"] is True
+    assert [(a["environment"], a["enabled"], a["daily_limit"]) for a in rules["automatic"]] == [
+        ("development", True, 3)
+    ]
+    accounts = _ok(api(olga, "GET", f"{path}/environments"))["accounts"]
+    assert [a["environment"] for a in accounts] == ["test"]
+
+    # An emergency that nobody checked for a day is shown to every owner, and to no viewer.
+    fix = _fix(api, olga, pid)
+    reason = "The shop is down and nobody else is awake."
+    body = {"version_hash": fix["version_hash"], "reason": reason}
+    _ok(api(approver, "POST", f"{path}/fixes/{fix['id']}/emergency", body))
+    api.sql("ALTER TABLE fixes DISABLE TRIGGER USER")
+    api.sql("UPDATE fixes SET emergency_at = now() - interval '25 hours'")
+    api.sql("ALTER TABLE fixes ENABLE TRIGGER USER")
+    for token in (second, olga):
+        _sign_in_again(page, token)
+        late = page.get_by_role("region", name="Emergencies nobody has checked")
+        late.get_by_role("link", name="aws_vpc.a").wait_for()
+        assert reason in late.inner_text()
+    _sign_in_again(page, viewer)
+    assert page.get_by_role("region", name="Emergencies nobody has checked").count() == 0

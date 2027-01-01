@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { Badge, Loaded, PlatformPage, useAction, useLoad, type PlatformContext } from "@/components/Platform";
+import { Overdue } from "@/components/Overdue";
 import { call, callAll, callItems, isExample } from "@/lib/api";
 import {
   ageText,
@@ -269,5 +270,14 @@ function Dashboard({ c }: { c: PlatformContext }) {
 }
 
 export default function DashboardPage() {
-  return <PlatformPage title="Dashboard">{(c) => <Dashboard c={c} />}</PlatformPage>;
+  return (
+    <PlatformPage title="Dashboard">
+      {(c) => (
+        <>
+          <Overdue c={c} />
+          <Dashboard c={c} />
+        </>
+      )}
+    </PlatformPage>
+  );
 }

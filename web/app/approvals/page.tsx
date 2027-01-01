@@ -11,6 +11,7 @@ import {
   useLoad,
   type PlatformContext,
 } from "@/components/Platform";
+import { Overdue } from "@/components/Overdue";
 import { OneFix } from "@/components/FixDetail";
 import { callAll, callItems } from "@/lib/api";
 import { fixLabel, FIX_STATES, outcomeLabel, plain, readFix, readMember } from "@/lib/platform";
@@ -113,5 +114,14 @@ function Fixes({ c }: { c: PlatformContext }) {
 }
 
 export default function ApprovalsPage() {
-  return <PlatformPage title="Fixes and approvals">{(c) => <Fixes c={c} />}</PlatformPage>;
+  return (
+    <PlatformPage title="Fixes and approvals">
+      {(c) => (
+        <>
+          <Overdue c={c} />
+          <Fixes c={c} />
+        </>
+      )}
+    </PlatformPage>
+  );
 }
