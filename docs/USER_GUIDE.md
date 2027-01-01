@@ -375,7 +375,8 @@ cloudspartanx eval compare evals/results/A.json evals/results/B.json
 
 `ai tasks` lists the eight tasks. No other task can run. `ai search` finds the notes, the price
 tables and the notes about lines of an AWS bill, each with its date. `eval compare` shows two
-result files of the same cases side by side, and refuses two files with different cases.
+result files of the same cases side by side, and refuses two files with different cases. The
+last two commands use files of the repository, so run them in its folder.
 
 With the API, a task is `POST /v1/projects/{id}/ai/tasks/{task}` and a question is
 `POST /v1/projects/{id}/chat` with `{"question": "what depends on vpc-1"}`. The program writes the

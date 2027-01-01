@@ -231,3 +231,28 @@ To say honestly:
   the push were made after that window.
 - The old test `test_25_11` failed once in a full run (the browser could not fetch a file from the
   test's own web server) and passed in the other runs.
+
+## After the last phase
+
+**The new parts of the user guide**, followed in a new empty folder with simulated AWS and the
+local PostgreSQL: the commands worked, the website started with `npm ci` and `npm run dev`, the
+load command gave no wrong answer in 60 seconds, the drill recovered in 6.6 seconds. One command
+did not work as written (`ai search --measure evals/search.json` needs the folder of the
+repository); the guide now says so. Not followed: the AI worker with a real model (none is set).
+
+**"What is wrong now", each line and its proof.** A test name means: `pytest tests/api -k <name>`.
+
+| Was wrong | Proof that it is not true now |
+|---|---|
+| `check` gave Pass for a change of port, engine, identifier, private IP, public address | `cloudspartanx check` on each: `Result: NOT_CHECKED`, exit 2, `changed attribute not judged: ...` |
+| No chat, no list of AI tasks, no count of use or cost, one switch only, no second model | routes `/chat` and `/ai/tasks/{task_name}` exist; `test_21_01`, `test_21_13`, `test_21_14`, `test_21_15` |
+| Search knew no prices | `cloudspartanx ai search "what does an m5.large cost in Mumbai"` gives `price-ap-south-1-ec2` |
+| Only projects and three roles, no organisations, teams, environments | routes `/v1/organisations`, `/teams`, `/environments`; `test_22_01`, `test_22_02`, `test_22_06` |
+| One approval always enough, only yes or no, one sign-in provider | `test_22_08`, `test_22_09`, `test_22_13` |
+| One webhook for the server, no test or repeat, no Slack, Jira, GitHub Issues, SIEM, nothing from outside | routes `/connections`, `/hooks/github`; `test_24_03` to `test_24_12` |
+| Website: 8 pages, no own page for a finding, resource or fix, no search, no icon, no browser test | `web/app` has 25 pages and `icon.svg`; `test_25_01` to `test_25_18` |
+| No numbers, traces, alerts, dashboards; misuse unnoticed; no deletion by rule or export | `test_26_01` to `test_26_12`; routes `/status`, `/incidents`, `/retention`, `/export` |
+| A new connection for each request | `test_27_02` (500 requests, at most 3 connections) |
+| A request of up to 8 MB read before the token | `test_27_04` (401 before one byte of content is sent) |
+| No test with many people, none that kills a program | `test_27_01`, `test_27_06` |
+| A backup brings back only its own moment | `python tools/drill.py`: `"ok": true`; `test_27_08` |
