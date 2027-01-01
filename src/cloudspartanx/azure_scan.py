@@ -33,6 +33,16 @@ def _mask(text: str) -> str:
     return _GUID.sub(lambda m: f"********{m.group(0)[-4:]}", text)
 
 
+def _mask_id(text: str) -> str:
+    """The same for an id. A short hash keeps two names apart that differ in the hidden part."""
+
+    def one(match: re.Match[str]) -> str:
+        number = match.group(0).lower()
+        return f"********{number[-4:]}~{hashlib.sha256(number.encode()).hexdigest()[:8]}"
+
+    return _GUID.sub(one, text)
+
+
 def _dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
@@ -84,7 +94,7 @@ class _Scan:
             rest = "/".join(parts[2:])
             own = parts[1] == self.client.subscription.lower()
             text = rest if own else f"other-subscription/{rest}"
-        return _mask(text)
+        return _mask_id(text)
 
     def reference(self, properties: dict[str, Any], name: str) -> str | None:
         """The id another resource is named by. "" when there is none."""

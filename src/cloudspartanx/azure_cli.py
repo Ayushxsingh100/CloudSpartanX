@@ -16,6 +16,7 @@ from cloudspartanx.azure_client import (
     AzureRefusedError,
     client_for,
     simulated_server,
+    subscription_id,
     url_of,
 )
 from cloudspartanx.azure_scan import scan_azure
@@ -99,30 +100,49 @@ def try_reads(client: AzureClient) -> dict[str, str]:
     return {read: told[read] for read in READS}
 
 
-def run_scan(args: argparse.Namespace) -> int:
-    """``scan --azure``: read one subscription and write what is there."""
-    if not args.subscription or not args.snapshot_out:
-        print("Error: --azure needs --subscription and --snapshot-out", file=sys.stderr)
-        return 3
-    try:
-        client = client_for(args.subscription)
-        snapshot = scan_azure(client)
-    except (AzureError, AzureRefusedError) as exc:
-        print(f"Error: {exc} Next: azure connect check.", file=sys.stderr)
-        return 3
-    write_snapshot(snapshot, Path(args.snapshot_out))
+def _report(snapshot: dict[str, Any], path: Path) -> bool:
+    """Say what was read of one subscription. True when all of it was."""
     where = "Simulated Azure" if simulated_server() else "Azure"
     print(f"{where}, subscription ...{snapshot['account_last4']} (read-only):")
     for read, state in snapshot["coverage"].items():
         count = sum(r["read"] == read for r in snapshot["resources"])
         print(f"  {read:32} {state:9} {count}")
-    missing = [read for read, state in snapshot["coverage"].items() if state != "complete"]
-    if missing:
+    complete = all(state == "complete" for state in snapshot["coverage"].values())
+    if not complete:
         print("Missing (unknown, not clean):")
         for line in snapshot["not_checked"]:
             print(f"  {line}")
-    print(f"Written: {args.snapshot_out}. Problems were not looked for.")
-    if missing:
+    print(f"Written: {path}")
+    return complete
+
+
+def run_scan(args: argparse.Namespace) -> int:
+    """``scan --azure``: read each subscription and write what is there."""
+    asked = args.subscription or []
+    if not asked or not (args.out or args.snapshot_out):
+        print("Error: --azure needs --subscription, and --snapshot-out or --out", file=sys.stderr)
+        return 3
+    try:  # every id is looked at before the first request
+        subscriptions = list(dict.fromkeys(subscription_id(value) for value in asked))
+        if len(subscriptions) > 1 and not args.out:
+            print("Error: with more than one subscription give --out FOLDER", file=sys.stderr)
+            return 3
+        clients = [client_for(value) for value in subscriptions]
+    except (AzureError, AzureRefusedError) as exc:
+        print(f"Error: {exc} Next: azure connect check.", file=sys.stderr)
+        return 3
+    complete = True
+    for client in clients:
+        snapshot = scan_azure(client)  # a read that fails is said in the snapshot, not raised
+        if args.out:
+            name = f"azure-{snapshot['account_last4']}-{snapshot['account_hash'][:8]}.json"
+            path = Path(args.out) / name
+        else:
+            path = Path(args.snapshot_out)
+        write_snapshot(snapshot, path)
+        complete = _report(snapshot, path) and complete
+    print("Problems were not looked for.")
+    if not complete:
         print("Next: azure connect check, then scan again.")
         return 2
     return 0

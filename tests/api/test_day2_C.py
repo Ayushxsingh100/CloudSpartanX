@@ -597,3 +597,63 @@ def test_C_05_each_read_has_its_own_state_and_a_slow_down_loses_no_page(
     snap = json.loads(out.read_text(encoding="utf-8"))
     assert status == 2 and set(snap["coverage"].values()) == {"failed"}, snap["coverage"]
     assert snap["resources"] == [] and "Missing" in told, told
+
+
+def test_C_06_many_subscriptions_each_with_its_own_state_and_no_full_number(
+    api, csx, azure, monkeypatch, tmp_path
+):
+    fake = azure()
+    monkeypatch.setenv("CSX_AZURE_SIMULATE", fake.url)
+    _estate(fake)
+    other = "77777777-2222-3333-4444-" + "6" * 12
+    tenant = "66666666-aaaa-bbbb-cccc-" + "7" * 12
+    second = f"/subscriptions/{other}"
+    # In the second one: a resource named like a tenant, a disk used from the first, a refusal.
+    disk = f"{second}/resourceGroups/g-{tenant}/providers/Microsoft.Compute/disks/{tenant}"
+    twin = disk[:-12] + "8" * 12  # differs only in what is hidden
+    fake.answers[second + "/providers/Microsoft.Compute/disks"] = (
+        200,
+        {},
+        {
+            "value": [
+                _item(disk, {}, managedBy=_id("a", "Microsoft.Compute", "virtualMachines", "m")),
+                _item(twin, {}, tags={"Owner": tenant}),
+            ]
+        },
+    )
+    fake.answers[second + "/providers/Microsoft.Sql/servers"] = (403, {}, {})
+    out = tmp_path / "many"
+    status, told = csx(
+        "scan", "--azure", "--subscription", SUB, "--subscription", other, "--out", out
+    )
+    assert status == 2, told
+    files = {json.loads(p.read_text(encoding="utf-8"))["account_last4"]: p for p in out.iterdir()}
+    assert sorted(files) == ["5555", "6666"], sorted(out.iterdir())
+    first, snap = (json.loads(files[k].read_text(encoding="utf-8")) for k in ("5555", "6666"))
+    assert set(first["coverage"].values()) == {"complete"}, first["coverage"]
+    assert sorted(k for k, v in snap["coverage"].items() if v != "complete") == [
+        "sql:firewall_rules",
+        "sql:servers",
+    ]
+    assert first["account_hash"] != snap["account_hash"]
+    disks = [r for r in snap["resources"] if r["resource_type"] == "disk"]
+    assert len({r["key"] for r in disks}) == 2, "two names became one"
+    assert "subscription ...5555" in told and "subscription ...6666" in told, told
+    everything = told + "".join(p.read_text(encoding="utf-8") for p in out.iterdir())
+    everything += "".join(p.name for p in out.iterdir())
+    for number in (SUB, other, tenant, *PEOPLE):
+        assert number not in everything and number.upper() not in everything, "a full number"
+    assert tenant[-12:] not in everything
+    _, token = api.user("Mia Many")
+    pid = api.project(token, "many")
+    for part in (first, snap):
+        _ok(api(token, "POST", f"/v1/projects/{pid}/snapshots", part))
+    accounts = _ok(api(token, "GET", f"/v1/projects/{pid}/accounts"))["items"]
+    assert sorted((a["cloud"], a["account_last4"]) for a in accounts) == [
+        ("azure", "5555"),
+        ("azure", "6666"),
+    ]
+    status, told = csx(
+        "scan", "--azure", "--subscription", SUB, "--subscription", other, "--snapshot-out", out
+    )
+    assert status == 3 and "--out" in told, told

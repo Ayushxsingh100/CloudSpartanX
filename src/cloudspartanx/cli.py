@@ -1685,7 +1685,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--fake", action="store_true", help="Use in-process simulated AWS (moto)")
     p_scan.add_argument("--aws", action="store_true", help="Read-only scan of an AWS account")
     p_scan.add_argument("--azure", action="store_true", help="Read-only scan of Azure")
-    p_scan.add_argument("--subscription", help="Id of the Azure subscription for --azure")
+    p_scan.add_argument(
+        "--subscription", action="append", help="Azure subscription id (may be repeated)"
+    )
     p_scan.add_argument("--profile", help="AWS profile name for --aws")
     p_scan.add_argument("--region", action="append", help="AWS region (may be repeated)")
     p_scan.add_argument("--all-regions", action="store_true", help="Scan all opted-in AWS regions")
