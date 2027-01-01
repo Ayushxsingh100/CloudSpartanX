@@ -53,6 +53,14 @@ NOBODY = "00000000-0000-0000-0000-000000000000"
 OPEN = ("GET /healthz", "GET /readyz", "POST /v1/hooks/github/{connection_id}")
 
 
+@pytest.fixture(autouse=True)
+def _no_ai_request_stays_waiting(_migrated):
+    """Other test files share this database, and their AI worker takes the oldest request."""
+    yield
+    with connect(_migrated, autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM ai_runs WHERE state = 'waiting'")
+
+
 def _own_id(api, token):
     return _ok(api(token, "GET", "/v1/me"))["id"]
 
