@@ -305,3 +305,8 @@ export const readStatus = shape({
   alerts: list(shape({ severity: text, title: text, since: time })),
   approvals_stopped: flag,
 });
+
+export const readOrganisation = shape({ id: text, name: text, owner: flag });
+export const readTeam = shape({ id: text, name: text, members: list(text) });
+export const readPerson = shape({ user_id: text, display_name: text, administrator: flag, off: flag });
+export const readProjectTeam = shape({ id: text, name: text, role: text });

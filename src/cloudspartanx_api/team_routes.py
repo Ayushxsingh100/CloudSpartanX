@@ -15,12 +15,14 @@ from fastapi import Depends, FastAPI, Response
 from cloudspartanx.clock import utc_now
 from cloudspartanx_api import governance
 from cloudspartanx_api.auth import (
+    RIGHTS,
     Principal,
     clamp_token_expiry,
     generate_api_token,
     hash_token,
 )
 from cloudspartanx_api.db import append_audit_event, connect, tx_lock, user_tx
+from cloudspartanx_api.fix_routes import end_approvals_of
 from cloudspartanx_api.schemas import (
     AcceptInvitationRequest,
     ApprovalRuleRequest,
@@ -335,6 +337,154 @@ def add_team_routes(
             if not cur.rowcount:
                 raise _not_found()
             _audit(cur, principal, "team.role_removed", tid, pid)
+        return Response(status_code=204)
+
+    # ---- the people of an organisation, and leaving -------------------------------------------
+    def _last_admin() -> ApiError:
+        return ApiError(
+            409,
+            "last_administrator",
+            "Conflict",
+            "This is the only administrator of the organisation. "
+            "Make somebody else an administrator first.",
+        )
+
+    @app.get("/v1/organisations/{organisation_id}/people")
+    def list_people(
+        organisation_id: str, principal: Principal = Depends(get_principal)
+    ) -> dict[str, Any]:
+        oid = _parse_uuid(organisation_id)
+        _account_only(principal)
+        with connect(require_db()) as conn, user_tx(conn, principal.user_id) as cur:
+            _org_admin(cur, oid)
+            cur.execute("SELECT * FROM csx_org_people(%s)", (oid,))
+            rows = cur.fetchall()
+        return {
+            "items": [
+                {
+                    "user_id": str(r["user_id"]),
+                    "display_name": r["display_name"],
+                    "administrator": r["administrator"],
+                    "off": r["off"],
+                }
+                for r in rows
+            ]
+        }
+
+    def _set_admin(principal: Principal, oid: str, uid: str, on: bool) -> None:
+        with connect(require_db()) as conn, user_tx(conn, principal.user_id) as cur:
+            _org_admin(cur, oid)
+            _person(cur, uid)
+            cur.execute("SELECT csx_org_set_admin(%s, %s, %s) AS said", (oid, uid, on))
+            if cur.fetchone()["said"] == "last":
+                raise _last_admin()
+            _audit(cur, principal, f"organisation.admin_{'added' if on else 'removed'}", uid)
+
+    @app.put("/v1/organisations/{organisation_id}/administrators/{user_id}")
+    def add_administrator(
+        organisation_id: str, user_id: str, principal: Principal = Depends(get_principal)
+    ) -> dict[str, Any]:
+        oid, uid = _parse_uuid(organisation_id), _parse_uuid(user_id)
+        _account_only(principal)
+        _set_admin(principal, oid, uid, True)
+        return {"user_id": uid, "administrator": True}
+
+    @app.delete("/v1/organisations/{organisation_id}/administrators/{user_id}", status_code=204)
+    def remove_administrator(
+        organisation_id: str, user_id: str, principal: Principal = Depends(get_principal)
+    ) -> Response:
+        oid, uid = _parse_uuid(organisation_id), _parse_uuid(user_id)
+        _account_only(principal)
+        _set_admin(principal, oid, uid, False)
+        return Response(status_code=204)
+
+    def _take_out(cur: psycopg.Cursor[Any], principal: Principal, oid: str, uid: str) -> None:
+        # The audit comes first: who leaves may not see the organisation afterwards.
+        _audit(cur, principal, "organisation.person_removed", uid)
+        cur.execute("SELECT csx_org_take_out(%s, %s) AS said", (oid, uid))
+        said = cur.fetchone()["said"]
+        if said == "last":
+            raise _last_admin()
+        if said == "not_in":
+            raise _not_found()
+
+    @app.delete("/v1/organisations/{organisation_id}/people/{user_id}", status_code=204)
+    def remove_person(
+        organisation_id: str, user_id: str, principal: Principal = Depends(get_principal)
+    ) -> Response:
+        oid, uid = _parse_uuid(organisation_id), _parse_uuid(user_id)
+        _account_only(principal)
+        with connect(require_db()) as conn, user_tx(conn, principal.user_id) as cur:
+            _org_admin(cur, oid)
+            _take_out(cur, principal, oid, uid)
+        return Response(status_code=204)
+
+    @app.post("/v1/organisations/{organisation_id}/leave", status_code=204)
+    def leave_organisation(
+        organisation_id: str, principal: Principal = Depends(get_principal)
+    ) -> Response:
+        oid = _parse_uuid(organisation_id)
+        _account_only(principal)
+        with connect(require_db()) as conn, user_tx(conn, principal.user_id) as cur:
+            cur.execute("SELECT csx_org_visible(%s) AS seen", (oid,))
+            if not cur.fetchone()["seen"]:
+                raise _not_found()
+            _take_out(cur, principal, oid, principal.user_id)
+        return Response(status_code=204)
+
+    @app.patch("/v1/organisations/{organisation_id}/teams/{team_id}")
+    def rename_team(
+        organisation_id: str,
+        team_id: str,
+        body: NameRequest,
+        principal: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        oid, tid = _parse_uuid(organisation_id), _parse_uuid(team_id)
+        _account_only(principal)
+        with connect(require_db()) as conn, user_tx(conn, principal.user_id) as cur:
+            _org_admin(cur, oid)
+            _team(cur, oid, tid)
+            try:
+                with cur.connection.transaction():
+                    cur.execute("UPDATE teams SET name = %s WHERE id = %s", (body.name, tid))
+            except psycopg.errors.UniqueViolation as exc:
+                raise ApiError(409, "name_used", "Conflict", "A team has this name.") from exc
+            _audit(cur, principal, "team.renamed", tid)
+        return {"id": tid, "name": body.name}
+
+    @app.post("/v1/projects/{project_id}/leave", status_code=204)
+    def leave_project(project_id: str, principal: Principal = Depends(get_principal)) -> Response:
+        pid = _parse_uuid(project_id)
+        _account_only(principal)
+        with connect(require_db()) as conn, user_tx(conn, principal.user_id) as cur:
+            tx_lock(cur, "members", pid)
+            _require_project_access(cur, principal, pid, action="read")
+            cur.execute(
+                "SELECT tp.role FROM team_projects tp JOIN team_members tm USING (team_id) "
+                "WHERE tp.project_id = %s AND tm.user_id = %s",
+                (pid, principal.user_id),
+            )
+            # Without a role from a team that may decide, the approvals of this person end.
+            if not {r["role"] for r in cur.fetchall()} & RIGHTS["decide"]:
+                end_approvals_of(cur, pid, principal.user_id)
+            _audit(cur, principal, "member.left", principal.user_id, pid)
+            cur.execute("SELECT csx_leave_project(%s) AS said", (pid,))
+            said = cur.fetchone()["said"]
+            if said == "last":
+                raise ApiError(
+                    409,
+                    "last_owner",
+                    "Conflict",
+                    "A project keeps at least one Administrator. "
+                    "Make somebody else an Administrator first.",
+                )
+            if said == "not_direct":
+                raise ApiError(
+                    409,
+                    "from_a_team",
+                    "Conflict",
+                    "Your role comes from a team. Leave the team or the organisation instead.",
+                )
         return Response(status_code=204)
 
     # ---- invitations ------------------------------------------------------------------------

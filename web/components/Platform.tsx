@@ -156,6 +156,8 @@ export interface PlatformContext {
   setParams: (changes: Record<string, string>) => void;
   /** An address in this project. Only IDs and filters go into an address. */
   to: (page: string, params?: Record<string, string>) => string;
+  /** Read the person and the projects again, for example after leaving a project. */
+  reload: () => void;
 }
 
 /** The menu: areas and their pages. */
@@ -169,7 +171,7 @@ export const MENU: readonly (readonly [string, readonly (readonly [string, strin
   ["Assistant", [["/chat", "Chat"]]],
   ["Evidence", [["/history", "History"], ["/reports", "Reports"]]],
   ["Operations", [["/jobs", "Jobs"], ["/connections", "Connections"], ["/status", "Status"]]],
-  ["Settings", [["/settings", "Settings"]]],
+  ["Settings", [["/settings", "Settings"], ["/organisations", "Organisations"]]],
 ];
 
 /** Search in this project. The key "/" opens it from everywhere on the page. */
@@ -307,7 +309,14 @@ function SignIn({ error, done }: { error: Error; done: () => void }) {
   );
 }
 
-function Inside({ title, children }: { title: string; children: (c: PlatformContext) => ReactNode }) {
+interface PageProps {
+  title: string;
+  children: (c: PlatformContext) => ReactNode;
+  /** What a person without any project sees instead of "make a project". */
+  account?: (me: Me) => ReactNode;
+}
+
+function Inside({ title, children, account }: PageProps) {
   const params = useSearchParams();
   const router = useRouter();
   const path = usePathname();
@@ -342,7 +351,7 @@ function Inside({ title, children }: { title: string; children: (c: PlatformCont
     const signIn = value.error instanceof ApiError && value.error.kind === "sign_in";
     body = signIn ? <SignIn error={value.error} done={again} /> : <Problem error={value.error} />;
   } else if (value.data.projects.items.length === 0) {
-    body = <NewProject done={again} />;
+    body = account ? account(value.data.me) : <NewProject done={again} />;
   } else if (project === undefined) {
     body = (
       <p className="notice">
@@ -361,6 +370,7 @@ function Inside({ title, children }: { title: string; children: (c: PlatformCont
       param: (name) => params.get(name) ?? "",
       setParams,
       to,
+      reload: again,
     });
   }
 
@@ -459,10 +469,7 @@ function NewProject({ done }: { done: () => void }) {
 }
 
 /** The frame of all project pages: menu, example note, sign-in, project choice and errors. */
-export function PlatformPage(props: {
-  title: string;
-  children: (c: PlatformContext) => ReactNode;
-}) {
+export function PlatformPage(props: PageProps) {
   return (
     <Suspense fallback={<p role="status">Loading…</p>}>
       <Inside {...props} />

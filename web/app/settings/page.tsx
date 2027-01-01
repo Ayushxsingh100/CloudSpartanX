@@ -26,6 +26,10 @@ function Members({ c }: { c: PlatformContext }) {
     setId("");
     again();
   });
+  const leave = useAction(() => {
+    c.setParams({ project: "" });
+    c.reload();
+  });
   const owner = c.project.role === "owner" && !isExample;
   const put = (user: string, newRole: string) =>
     void action.run(() =>
@@ -73,7 +77,23 @@ function Members({ c }: { c: PlatformContext }) {
                     </button>
                   </span>
                 ) : (
-                  <span>{roleName(m.role)}</span>
+                  <span className="filters">
+                    <span>{roleName(m.role)}</span>
+                    {m.user_id === c.me.id && !isExample ? (
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={action.busy}
+                        onClick={() =>
+                          void leave.run(() =>
+                            call(`${c.base}/leave`, nothing, { method: "POST" })
+                          )
+                        }
+                      >
+                        Leave this project
+                      </button>
+                    ) : null}
+                  </span>
                 )}
               </li>
             ))}
@@ -102,6 +122,7 @@ function Members({ c }: { c: PlatformContext }) {
         </form>
       ) : null}
       {action.problem}
+      {leave.problem}
       <p className="muted break">Your user ID: {c.me.id}</p>
     </section>
   );

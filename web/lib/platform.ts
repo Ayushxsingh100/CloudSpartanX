@@ -32,7 +32,15 @@ export const ROLES = ["owner", "approver", "engineer", "analyst", "auditor", "vi
 const ANY_ROLE = [...ROLES, "automation"] as const;
 
 export const readMe = shape({ id: text, display_name: text });
-export const readProject = shape({ id: text, name: text, role: oneOf(...ANY_ROLE), created_at: time });
+// The saved example is older and does not say the organisation.
+const organisation: Read<string> = (v, at) => (v === undefined ? "" : text(v, at));
+export const readProject = shape({
+  id: text,
+  name: text,
+  role: oneOf(...ANY_ROLE),
+  organisation_id: organisation,
+  created_at: time,
+});
 export const readMember = shape({ user_id: text, display_name: text, role: oneOf(...ANY_ROLE) });
 export const readToken = shape({
   id: text,
