@@ -15,6 +15,7 @@ from cloudspartanx.ai_model import CappedOllama, model_text
 from cloudspartanx.ai_tasks import task_named
 from cloudspartanx_api import observe
 from cloudspartanx_api.ai_config import AiConfig, load_ai_config
+from cloudspartanx_api.check_config import check_at_start
 from cloudspartanx_api.db import connect
 
 POLL_SECONDS: Final = 2
@@ -138,6 +139,7 @@ def _answer(database_url: str, cfg: AiConfig, row: dict[str, Any]) -> None:
 
 
 def main() -> int:
+    check_at_start("ai_worker")
     try:
         cfg = load_ai_config()
     except (ValueError, OSError, KeyError) as exc:

@@ -18,6 +18,7 @@ import psycopg
 
 from cloudspartanx.code_bundle import bundle_hash
 from cloudspartanx_api import observe
+from cloudspartanx_api.check_config import check_at_start
 from cloudspartanx_api.config import (
     JOB_CLEANUP_INTERVAL_SECONDS,
     JOB_LEASE_SECONDS,
@@ -400,6 +401,7 @@ def detect(database_url: str) -> int:
 
 
 def main() -> int:
+    check_at_start("worker")
     db_url = os.environ.get("CSX_DATABASE_URL", "").strip()
     if not db_url:
         print("Error: CSX_DATABASE_URL is required", file=sys.stderr)

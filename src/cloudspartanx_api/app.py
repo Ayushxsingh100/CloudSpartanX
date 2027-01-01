@@ -35,6 +35,7 @@ from cloudspartanx_api.auth import (
     verify_oidc,
     verify_supabase_jwt,
 )
+from cloudspartanx_api.check_config import check_at_start
 from cloudspartanx_api.config import (
     DEFAULT_PAGE_LIMIT,
     EARLY_TOKEN_BYTES,
@@ -449,6 +450,8 @@ def _start_numbers(database_url: str) -> None:
 
 
 def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = None) -> FastAPI:
+    if settings is None:
+        check_at_start("api")
     cfg = settings or Settings.from_env()
     app = FastAPI(
         title="CloudSpartanX API",

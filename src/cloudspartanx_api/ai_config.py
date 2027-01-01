@@ -76,22 +76,23 @@ def _limit(raw: Mapping[str, Any], base: Limit) -> Limit:
     )
 
 
-def load_ai_config() -> AiConfig:
+def load_ai_config(env: Mapping[str, str] | None = None) -> AiConfig:
+    env = os.environ if env is None else env
     data: dict[str, Any] = {}
-    path = os.environ.get("CSX_AI_SETTINGS", "").strip()
+    path = env.get("CSX_AI_SETTINGS", "").strip()
     if path:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         if not isinstance(data, dict) or set(data) - {"limits", "tasks", "prices"}:
             raise ValueError("CSX_AI_SETTINGS may hold limits, tasks and prices")
     project = _limit(data.get("limits") or {}, Limit())
-    seconds = float(os.environ.get("CSX_AI_TIMEOUT", "").strip() or 60)
+    seconds = float(env.get("CSX_AI_TIMEOUT", "").strip() or 60)
     if not 0 < seconds <= 600:
         raise ValueError("CSX_AI_TIMEOUT must be a number of seconds up to 600")
     return AiConfig(
         enabled=ai_enabled(),
-        model=os.environ.get("CSX_AI_MODEL", "").strip(),
-        check_model=os.environ.get("CSX_AI_CHECK_MODEL", "").strip(),
-        url=os.environ.get("CSX_AI_URL", "").strip() or "http://127.0.0.1:11434",
+        model=env.get("CSX_AI_MODEL", "").strip(),
+        check_model=env.get("CSX_AI_CHECK_MODEL", "").strip(),
+        url=env.get("CSX_AI_URL", "").strip() or "http://127.0.0.1:11434",
         seconds=seconds,
         project=project,
         tasks={name: _limit(raw, project) for name, raw in (data.get("tasks") or {}).items()},

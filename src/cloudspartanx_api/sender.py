@@ -28,6 +28,7 @@ from cloudspartanx.webhook import (
     validate_webhook_url,
 )
 from cloudspartanx_api import observe
+from cloudspartanx_api.check_config import check_at_start
 from cloudspartanx_api.db import connect
 from cloudspartanx_api.delivery import run_connections
 
@@ -177,6 +178,7 @@ def send_next(settings: SenderSettings, *, post: Callable[..., int] = post_messa
 
 
 def main() -> int:
+    check_at_start("sender")
     database_url = os.environ.get("CSX_DATABASE_URL", "").strip()
     try:
         settings = SenderSettings.from_env()

@@ -46,3 +46,6 @@ What I am honest about:
   `test_26_08` took one of them; they clean up now. Two: `test_27_03` (load, with time limits)
   failed once among four test jobs at a time. Alone it passed 3 of 3, and the next `close A` passed.
   I did not find which of its limits was passed, because the check keeps only the end of the output.
+- Pushing the branch made the repository's own Vercel connection build a preview of the website. I
+  did not set this up, and this run was not meant to deploy anything. It can be switched off in
+  Vercel.

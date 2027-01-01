@@ -7,6 +7,7 @@ import os
 import sys
 
 from cloudspartanx_api.auth import clamp_token_expiry, generate_api_token
+from cloudspartanx_api.check_config import PROGRAMS, check, stage_of
 from cloudspartanx_api.db import append_audit_event, connect, verify_audit_chain
 
 
@@ -50,6 +51,20 @@ def broken_audit_chains(database_url: str) -> tuple[int, list[str]]:
         return len(chains), [c or "accounts" for c in chains if not verify_audit_chain(cur, c)]
 
 
+def _check_config(program: str | None) -> int:
+    """All programs share these settings here, so their roles are compared only for one."""
+    asked = (program,) if program else PROGRAMS
+    found = [p for name in asked for p in check(name, os.environ, strict_role=program is not None)]
+    for problem in found:
+        print(problem)
+    stage = stage_of(os.environ)
+    if not found:
+        print(f"Nothing to report for the stage {stage}.")
+        return 0
+    print(f"{len(found)} to repair for the stage {stage}. Next: change them and run this again.")
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="cloudspartanx-api-admin")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -57,6 +72,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--name", required=True, help="Display name (no email)")
     p.add_argument("--days", type=int, default=30, help="Token lifetime (1-90 days)")
     audit = sub.add_parser("check-audit", help="Check that no audit event was changed or removed")
+    config = sub.add_parser("check-config", help="Say what is missing, wrong or dangerous")
+    config.add_argument("--program", choices=PROGRAMS, help="Only this program (normally: all)")
     for command in (p, audit):
         command.add_argument(
             "--database-url",
@@ -64,6 +81,8 @@ def main(argv: list[str] | None = None) -> int:
             or os.environ.get("CSX_DATABASE_URL", ""),
         )
     args = parser.parse_args(argv)
+    if args.command == "check-config":
+        return _check_config(args.program)
     if not args.database_url:
         print("Error: database URL required", file=sys.stderr)
         return 1

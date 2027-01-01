@@ -37,6 +37,18 @@ $project = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/v1/projects
 Invoke-RestMethod http://127.0.0.1:8000/v1/projects -Headers $headers
 ```
 
+## Check the settings
+
+`python -m cloudspartanx_api.admin check-config` reads the settings of all four programs and says
+what is missing, wrong or dangerous. It never shows a value. Give `--program api` (or `worker`,
+`sender`, `ai_worker`) to also check the database role of that program.
+
+`CSX_ENVIRONMENT` is the stage: `dev` (normal), `test` or `production`. In `production` a program
+with any finding does not start. There it refuses: a database on the same computer or without
+`sslmode=require`, the owner of the database, a short or test password or key,
+`CSX_SENDER_ALLOW_LOCAL`, no `CSX_PUBLIC_URL` (the `https://` address of the API), and origins that
+are open, local or without TLS. The AI model and the trace collector may be on the same computer.
+
 ## Start a check
 
 Send the old and the new `.tf` files. The answer comes from a background job.
