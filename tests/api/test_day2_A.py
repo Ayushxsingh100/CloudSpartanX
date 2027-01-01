@@ -1,8 +1,13 @@
 """Second day, phase A: a second look at the first day."""
 
+import io
 import json
+import os
+import subprocess
 import sys
+import tarfile
 import threading
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -24,13 +29,14 @@ from test_day_25 import (
     _scan,
     _settled,
     _sign_in_again,
+    _snapshot,
     _text,
 )
 
 from cloudspartanx.clock import utc_now
 from cloudspartanx.code_bundle import bundle_hash
 from cloudspartanx_api import connectors, delivery
-from cloudspartanx_api.db import connect, user_tx
+from cloudspartanx_api.db import connect, user_tx, verify_audit_chain
 
 ROOT = Path(__file__).resolve().parents[2]
 NOBODY = "00000000-0000-0000-0000-000000000000"
@@ -825,3 +831,145 @@ def test_A_09_a_crash_never_makes_a_second_ticket(api, monkeypatch, kind, when):
     tool.server.shutdown()
     assert len(tool.issues) == 1
     assert len(api.sql(saved, (made["id"],))) == 1
+
+
+MAIN = "10c0cef5f2dabe5559b5b4814dcbee8e1ed021fc"
+# Run by the code of `main`, with its own API and worker, to fill its own database.
+_FILL = """
+import json, sys, uuid
+from fastapi.testclient import TestClient
+from cloudspartanx.code_bundle import bundle_hash
+from cloudspartanx_api.admin import create_user
+from cloudspartanx_api.app import create_app
+from cloudspartanx_api.config import Settings
+from cloudspartanx_api.db import connect
+from cloudspartanx_api.worker import claim_next_job, process_job
+
+owner_url, given = sys.argv[1], json.load(open(sys.argv[2], encoding="utf-8"))
+def role(name):
+    word = uuid.uuid4().hex
+    with connect(owner_url, autocommit=True) as conn:
+        conn.execute(f"ALTER ROLE {name} WITH LOGIN PASSWORD '{word}'")
+    return f"postgresql://{name}:{word}@{owner_url.split('@', 1)[1]}"
+client = TestClient(create_app(Settings(database_url=role("csx_api"))))
+def call(token, method, path, body=None):
+    head = {"Authorization": f"Bearer {token}"}
+    got = client.request(method, path, json=body, headers=head)
+    assert got.status_code < 300, (method, path, got.status_code, got.text)
+    return got.json() if got.content else None
+owner_id, owner = create_user(owner_url, "Olga Owner")
+ada_id, ada = create_user(owner_url, "Ada Approver")
+pid = call(owner, "POST", "/v1/projects", {"name": "shop"})["id"]
+base = f"/v1/projects/{pid}"
+member = {"user_id": str(ada_id), "role": "approver"}
+call(owner, "PUT", f"{base}/members/{ada_id}", member)
+call(owner, "POST", f"{base}/snapshots", given["snapshot"])
+finding = call(owner, "GET", f"{base}/findings")["items"][0]["id"]
+files = {"old_files": given["old"], "new_files": given["new"]}
+job = call(owner, "POST", f"{base}/checks", files)["id"]
+worker = role("csx_worker")
+while (waiting := claim_next_job(worker)) is not None:
+    process_job(worker, waiting)
+body = {"job_id": job, "resource": "aws_vpc.a", "change_kind": "note", "finding_id": finding}
+body |= {"before_hash": bundle_hash(given["old"]), "after_hash": bundle_hash(given["new"])}
+fix = call(owner, "POST", f"{base}/fixes", body)
+yes = {"version_hash": fix["version_hash"], "decision": "approved", "reason": "looks right"}
+call(ada, "POST", f"{base}/fixes/{fix['id']}/decision", yes)
+print(json.dumps({"owner": owner, "ada": ada, "pid": pid, "fix": fix["id"]}))
+"""
+
+
+_FILL_HEAD = """
+import sys
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+
+config = Config(sys.argv[1] + "/cloudspartanx_api/migrations/alembic.ini")
+print(ScriptDirectory.from_config(config).get_current_head())
+"""
+
+
+def _command(source, *args):
+    env = {**os.environ, "PYTHONPATH": str(source)}
+    done = subprocess.run(
+        [sys.executable, *args],
+        check=False,
+        cwd=source,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert done.returncode == 0, done.stderr[-3000:]
+    return done.stdout
+
+
+def _migrate(source, url, *step):
+    ini = source / "cloudspartanx_api" / "migrations" / "alembic.ini"
+    os.environ["CSX_MIGRATION_DATABASE_URL"] = url
+    try:
+        _command(source, "-m", "alembic", "-c", str(ini), *step)
+    finally:
+        del os.environ["CSX_MIGRATION_DATABASE_URL"]
+
+
+def test_A_10_a_database_of_main_goes_up_down_and_up(api, tmp_path):
+    archive = subprocess.run(
+        ["git", "archive", "--format=tar", MAIN, "src"], cwd=ROOT, check=True, capture_output=True
+    ).stdout
+    with tarfile.open(fileobj=io.BytesIO(archive)) as packed:
+        packed.extractall(tmp_path, filter="data")
+    old, new = tmp_path / "src", ROOT / "src"
+    server = api.owner_url.rsplit("/", 1)[0]
+    name = f"csx_upgrade_{uuid.uuid4().hex[:12]}_test"
+    url = f"{server}/{name}"
+    with psycopg.connect(f"{server}/postgres", autocommit=True) as conn:
+        conn.execute(f"CREATE DATABASE {name}")
+    try:
+        _migrate(old, url, "upgrade", "head")
+        head = _command(old, "-c", _FILL_HEAD, str(old)).strip()
+        given = {"snapshot": _snapshot([_finding()], whole=True), "old": OLD, "new": NEW}
+        (tmp_path / "given.json").write_text(json.dumps(given), encoding="utf-8")
+        (tmp_path / "fill.py").write_text(_FILL, encoding="utf-8")
+        made = _command(old, str(tmp_path / "fill.py"), url, str(tmp_path / "given.json"))
+        made = json.loads(made.splitlines()[-1])
+
+        upgraded = type(api)(url)
+        columns = {}
+        for row in upgraded.sql(
+            "SELECT table_name t, column_name c FROM information_schema.columns "
+            "WHERE table_schema = 'public' ORDER BY table_name, ordinal_position"
+        ):
+            if row["t"] not in ("alembic_version", "rate_limits"):
+                columns.setdefault(row["t"], []).append(row["c"])
+
+        def rows():
+            out = {}
+            for table, names in columns.items():
+                listed = ", ".join(names)
+                query = f"SELECT to_jsonb(t)::text AS r FROM (SELECT {listed} FROM {table}) t"
+                out[table] = sorted(r["r"] for r in upgraded.sql(query))
+            return out
+
+        before = rows()
+        assert all(before[t] for t in ("fixes", "findings", "audit_events", "api_tokens", "jobs"))
+        for step in (("upgrade", "head"), ("downgrade", head), ("upgrade", "head")):
+            _migrate(new, url, *step)
+            after = rows()
+            for table in columns:
+                assert after[table] == before[table], (step, table)
+
+        with connect(url) as conn, conn.cursor() as cur:
+            assert verify_audit_chain(cur, made["pid"]) and verify_audit_chain(cur, None)
+        api = type(api)(url)
+        base = f"/v1/projects/{made['pid']}"
+        for who in ("owner", "ada"):
+            assert api(made[who], "GET", "/v1/me")[0] == 200, who
+        fix = _ok(api(made["owner"], "GET", f"{base}/fixes/{made['fix']}"))
+        assert fix["state"] == "approved"
+        hashes = {"before_hash": bundle_hash(OLD), "after_hash": bundle_hash(NEW)}
+        used = _ok(api(made["owner"], "POST", f"{base}/fixes/{made['fix']}/verify", hashes))
+        assert used["ok"] is True, used  # an approval of before still counts
+    finally:
+        with psycopg.connect(f"{server}/postgres", autocommit=True) as conn:
+            conn.execute(f"DROP DATABASE {name} WITH (FORCE)")

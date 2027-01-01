@@ -66,6 +66,8 @@ jobs:
       CSX_TEST_DATABASE_URL: postgresql://postgres:ci_ephemeral_password_only@127.0.0.1:5432/csx_ci_test
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0  # a test runs the product as it is on main
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
