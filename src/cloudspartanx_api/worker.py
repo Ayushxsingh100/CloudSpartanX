@@ -22,6 +22,7 @@ from cloudspartanx_api.config import (
     JOB_CLEANUP_INTERVAL_SECONDS,
     JOB_LEASE_SECONDS,
     JOB_MAX_ATTEMPTS,
+    JOB_MAX_LOST,
     JOB_TIMEOUT_SECONDS,
 )
 from cloudspartanx_api.db import append_audit_event, connect
@@ -133,7 +134,7 @@ def claim_next_job(database_url: str) -> dict[str, Any] | None:
     lease_expires = datetime.now(UTC) + timedelta(seconds=JOB_LEASE_SECONDS)
     with connect(database_url) as conn, conn.transaction(), conn.cursor() as cur:
         cur.execute("""
-            SELECT id, project_id, attempts, max_attempts, request_id, trace_parent
+            SELECT id, project_id, status, attempts, lost, max_attempts, request_id, trace_parent
             FROM jobs
             WHERE (status = 'queued')
                OR (status = 'running' AND lease_expires_at < now())
@@ -145,9 +146,13 @@ def claim_next_job(database_url: str) -> dict[str, Any] | None:
         if row is None:
             return None
         job_id = str(row["id"])
-        attempts = int(row["attempts"]) + 1
+        # A job that is still "running" was taken by a worker that stopped. That is no failed
+        # try of the job, but it is counted, so a job that always stops its worker ends too.
+        stopped = row["status"] == "running"
+        lost = int(row["lost"]) + int(stopped)
+        attempts = max(1, int(row["attempts"]) + int(not stopped))
         max_attempts = int(row["max_attempts"])
-        if attempts > max_attempts:
+        if attempts > max_attempts or lost > JOB_MAX_LOST:
             cur.execute(
                 """
                 UPDATE jobs
@@ -167,12 +172,13 @@ def claim_next_job(database_url: str) -> dict[str, Any] | None:
             UPDATE jobs
             SET status = 'running',
                 attempts = %s,
+                lost = %s,
                 lease_token = %s,
                 lease_expires_at = %s,
                 updated_at = now()
             WHERE id = %s
             """,
-            (attempts, lease_token, lease_expires, job_id),
+            (attempts, lost, lease_token, lease_expires, job_id),
         )
         cur.execute(
             "SELECT old_files, new_files FROM job_inputs WHERE job_id = %s",

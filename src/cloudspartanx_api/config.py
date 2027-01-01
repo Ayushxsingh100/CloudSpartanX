@@ -16,8 +16,12 @@ MAX_JOB_TOTAL_BYTES: Final = 1_048_576  # 1 MB
 JOB_INPUT_TTL_SECONDS: Final = 3600  # 1 hour
 JOB_CLEANUP_INTERVAL_SECONDS: Final = 600  # 10 minutes
 JOB_TIMEOUT_SECONDS: Final = 120
-JOB_LEASE_SECONDS: Final = 60
+JOB_LEASE_SECONDS: Final = max(2, int(os.environ.get("CSX_JOB_LEASE_SECONDS", "60")))
+# How often a job may be taken back from a worker that stopped in the middle of it.
+JOB_MAX_LOST: Final = 20
 JOB_MAX_ATTEMPTS: Final = 3
+# A larger body is read only after the token was looked at.
+EARLY_TOKEN_BYTES: Final = 65_536
 
 # An export with more rows than this is noted as misuse to look at.
 LARGE_EXPORT_ROWS: Final = 10_000

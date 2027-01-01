@@ -105,7 +105,9 @@ def _claim(database_url: str) -> dict[str, Any] | None:
         row = cur.fetchone()
         if row is None:
             return None
-        number = int(row["attempts"]) + 1
+        # A sender that stopped on the last try leaves the message waiting. It is tried once more,
+        # and the count stays at the most.
+        number = min(int(row["attempts"]) + 1, MAX_ATTEMPTS)
         cur.execute(
             """
             UPDATE outbox_events SET attempts = %s, next_try_at = now() + make_interval(secs => %s)

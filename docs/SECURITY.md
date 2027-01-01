@@ -87,7 +87,10 @@ Checked on 30 December 2026: `pip-audit` for `requirements-api.lock` and `npm au
 ## Known weak points
 
 - A person with full rights on the database server can remove the newest audit events without a trace. The chain shows changed events and gaps, not a cut end.
-- The API reads a request of up to 8 MB before it checks the token. It is meant for your computer. On the internet, put a server with TLS and its own limits in front of it.
+- The API is meant for your computer. On the internet, put a server with TLS and its own limits in front of it. A request above 64 KB is read only after the token was checked. A smaller one, up to 64 KB, is read first. A webhook of GitHub (up to 1 MB) is read before its signature is checked.
+- At most 64 requests are handled at once (`CSX_MAX_REQUESTS`), more get 503. One person with many tokens can use all of them.
+- A message can arrive twice when the sender or the database stops between sending and saving. It has the same ID both times.
+- The write-ahead log copies and a base backup hold the whole database, not encrypted.
 - A backup file is not encrypted.
 - The check judges what its rules know. "Pass" is no proof that a change is good for your company.
 

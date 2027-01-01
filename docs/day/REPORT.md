@@ -194,3 +194,40 @@ To say honestly:
 - **Please check this:** the secret scan on GitHub flagged the made-up signing key in
   `tests/api/test_day_26.py` line 35. It opens nothing. I added that one finding to
   `.gitleaksignore`, as in Phase 24.
+
+## Phase 27: load, failures and recovery
+
+Works: the 9 points, each with a test in `tests/api/test_day_27.py` that starts the real programs.
+
+```
+python tools/load.py --api http://127.0.0.1:8791 --database <owner> --seconds 600
+  "requests": 10098 ... Wrong answers: 0. Errors 5xx: 0.
+python tools/drill.py
+  "seconds_to_recover": 7.4 ... "ok": true
+python tools/sbom.py check
+  The lists and the lock files agree.
+```
+
+Found by this phase and fixed:
+
+- **A real loss of data, older than today.** A project keeps at most 100 scans, and only the last
+  complete one was spared. After 100 scans of one region, the newest scan of any other account or
+  region was removed with its resources. The 10-minute load run found it (5,000 resources became 0).
+- A webhook message whose sender stopped on its last try was stuck for ever.
+
+To say honestly:
+
+- The code was written before its tests, and the points are in one commit.
+- The API is slow under this load: middle times of 1.7 to 2.7 seconds (`docs/SPEED.md`). The first
+  10-minute run looked fast only because the data was gone.
+- A message can arrive twice when a sender stops between sending and saving. It has the same ID.
+- The recovery drill works with a PostgreSQL whose folder can be reached, not with the containers.
+- Four licences of Python parts are written as `UNKNOWN` (anyio, boto3, botocore, setuptools):
+  the versions installed on the computer that wrote the list differ from the lock file.
+- New package: `psycopg-pool` 3.3.4 (LGPL-3.0-only).
+- **Please check this:** the old test `test_25_08` fails every day between 00:00 and about 03:00
+  UTC. It dates its newest scan "now minus 3 hours", which is then still yesterday. The product is
+  right to answer "not enough data". The test is unchanged, so the closing check of Phase 27 and
+  the push were made after that window.
+- The old test `test_25_11` failed once in a full run (the browser could not fetch a file from the
+  test's own web server) and passed in the other runs.

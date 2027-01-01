@@ -18,7 +18,8 @@ from cloudspartanx_api.ai_config import AiConfig, load_ai_config
 from cloudspartanx_api.db import connect
 
 POLL_SECONDS: Final = 2
-MAX_ATTEMPTS: Final = 3
+# A request is taken again only when its worker stopped: every other fault is kept as a result.
+MAX_ATTEMPTS: Final = 20
 
 
 def _claim(database_url: str, lease: float) -> dict[str, Any] | None:
@@ -76,7 +77,8 @@ def run_once(database_url: str, cfg: AiConfig | None = None) -> str | None:
     """Do one waiting request. Returns ``done``, or None when nothing waits."""
     cfg = cfg or load_ai_config()
     # Long enough for the text, the second look and the retries.
-    row = _claim(database_url, cfg.seconds + 30)
+    lease = os.environ.get("CSX_AI_LEASE_SECONDS")
+    row = _claim(database_url, float(lease) if lease else cfg.seconds + 30)
     if row is None:
         return None
     with observe.following(row.get("request_id"), row.get("trace_parent")):

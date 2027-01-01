@@ -24,6 +24,7 @@ Read from the packages themselves on 30 December 2026. CloudSpartanX is under th
 | opentelemetry-api | 1.46.2 | Apache-2.0 |
 | psycopg | 3.3.11 | LGPL-3.0-only |
 | psycopg-binary | 3.3.11 | LGPL-3.0-only |
+| psycopg-pool | 3.3.4 | LGPL-3.0-only |
 | pycparser | 3.12 | BSD-3-Clause |
 | pydantic | 2.14.4 | MIT |
 | pydantic-core | 2.50.5 | MIT |

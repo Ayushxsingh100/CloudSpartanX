@@ -344,6 +344,15 @@ def following(request: str | None, parent: str | None) -> Iterator[None]:
         trace_parent.reset(two)
 
 
+def request_values() -> tuple[str, str]:
+    """The request ID and the trace of now, each empty when there is none."""
+    rid, parent = request_id.get(), trace_parent.get()
+    return (
+        rid if REQUEST_ID.fullmatch(rid) else "",
+        parent if _TRACE_PARENT.fullmatch(parent) else "",
+    )
+
+
 def connect_options() -> str | None:
     """Settings of a new database connection, so that new rows remember who asked."""
     parts = []

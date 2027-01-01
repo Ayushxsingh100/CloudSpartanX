@@ -298,6 +298,19 @@ docker compose -p csx-phase6 --profile monitoring up -d --wait
 Send a request with the header `X-Request-Id` to follow it: the same ID is in the log lines of the
 API, the worker, the sender and the AI worker.
 
+## Load and limits
+
+| Setting | What | Without it |
+|---|---|---|
+| `CSX_MAX_REQUESTS` | Requests handled at once; more get 503 `busy` with `Retry-After` | 64 |
+| `CSX_DB_POOL_SIZE` | Connections the API keeps to the database | 10 |
+| `CSX_DB_POOL_WAIT` | Seconds a request waits for a connection before 503 | 5 |
+| `CSX_JOB_LEASE_SECONDS` | After this long without a sign of its worker, a job is taken again | 60 |
+| `CSX_AI_LEASE_SECONDS` | The same for an AI request | time limit of the model + 30 |
+
+`/healthz` and `/readyz` are always answered. A request above 64 KB is read only after the token
+was checked. `python tools/sbom.py write` makes the list of all parts in `docs/sbom/`.
+
 ## Messages to a webhook
 
 Off by default. Set `CSX_WEBHOOK_URL` in `.env` and start it with `docker compose -p csx-phase6 --profile webhook up -d`. An `.env` file from before this version also needs `CSX_DB_SENDER_PASSWORD` and `CSX_WEBHOOK_SECRET`, each a long random text.

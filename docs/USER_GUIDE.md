@@ -514,6 +514,33 @@ For people who run the API. The requests and the settings are in `docs/API.md`.
 - An owner of an organisation can take out all its data as one file, and delete it.
 - What to do for each alert is in `docs/guides/`.
 
+## Load, failures and recovery
+
+For people who run the API. The commands run in the folder of the repository.
+
+- The API keeps a few connections to the database open (`CSX_DB_POOL_SIZE`, without it 10). With
+  too much at once it answers 503 or 429 with `Retry-After`, and works again when the load is gone.
+- When the database is away, `/readyz` says no. All programs go on by themselves when it is back.
+- A worker that is ended in the middle of a job does not use up a try of the job. Another worker
+  takes it after a minute.
+- To see it under load, with a local database only:
+
+```powershell
+python tools/load.py --api http://127.0.0.1:8000 --database <address of the database owner> --seconds 60
+```
+
+Recovery to a chosen minute works for a PostgreSQL whose data folder you can reach. It does not
+work for the containers of Compose; for those, `python tools/backup.py save <file>` keeps the state of
+one moment. The steps for the log are at the top of `tools/backup.py`. To try the whole way on your
+computer, without touching your data:
+
+```powershell
+python -m pip install pixeltable-pgserver==0.7.2
+python tools/drill.py
+```
+
+It ends with `"ok": true` and the seconds that the recovery took.
+
 ## Use it from an AI tool (MCP)
 
 ```powershell

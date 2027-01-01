@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -18,6 +19,7 @@ from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from cloudspartanx_api import observe
@@ -35,6 +37,7 @@ from cloudspartanx_api.auth import (
 )
 from cloudspartanx_api.config import (
     DEFAULT_PAGE_LIMIT,
+    EARLY_TOKEN_BYTES,
     IDEMPOTENCY_TTL_SECONDS,
     JOB_INPUT_TTL_SECONDS,
     MAX_PAGE_LIMIT,
@@ -47,7 +50,7 @@ from cloudspartanx_api.config import (
     Settings,
 )
 from cloudspartanx_api.connection_routes import add_connection_routes
-from cloudspartanx_api.db import append_audit_event, connect, tx_lock, user_tx
+from cloudspartanx_api.db import append_audit_event, connect, tx_lock, use_pool, user_tx
 from cloudspartanx_api.fix_routes import add_fix_routes, end_approvals_of
 from cloudspartanx_api.schemas import (
     CreateProjectRequest,
@@ -88,6 +91,9 @@ class ApiError(Exception):
 
 def _log_json(event: str, **fields: Any) -> None:
     observe.log("api", event, **fields)
+
+
+_LATER: Final = {"Retry-After": "5"}
 
 
 def _problem(
@@ -433,16 +439,8 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         redoc_url=None,
     )
     app.state.settings = cfg
+    use_pool(cfg.database_url)
     _start_numbers(cfg.database_url)
-
-    if cfg.cors_origins:
-        app.add_middleware(
-            CORSMiddleware,
-            allow_origins=list(cfg.cors_origins),
-            allow_credentials=False,
-            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-            allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-Id"],
-        )
 
     @app.middleware("http")
     async def request_guard_middleware(request: Request, call_next: Any) -> Response:
@@ -455,6 +453,9 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
 
         # Streaming body size limit before parsing: 1 MB, and more only for a snapshot
         if request.method in ("POST", "PUT", "PATCH"):
+            refused = await _refused_before_reading(request, req_id)
+            if refused is not None:
+                return refused
             snapshot = request.method == "POST" and _SNAPSHOT_PATH_RE.fullmatch(request.url.path)
             max_bytes = MAX_SNAPSHOT_BYTES if snapshot else MAX_REQUEST_BYTES
             cl = request.headers.get("content-length")
@@ -523,6 +524,53 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         observe.NUMBERS.took(elapsed_ms / 1000, route=route)
         return response
 
+    async def _refused_before_reading(request: Request, req_id: str) -> JSONResponse | None:
+        """A large body is read only for somebody who has a good token."""
+        if not cfg.database_url or request.url.path.startswith("/v1/hooks/"):
+            return None  # a hook has a signature over its body and no token
+        length = request.headers.get("content-length", "")
+        chunked = "chunked" in request.headers.get("transfer-encoding", "").lower()
+        if not chunked and not (length.isdigit() and int(length) > EARLY_TOKEN_BYTES):
+            return None
+        try:
+            request.state.principal = await run_in_threadpool(
+                get_principal, request, request.headers.get("authorization")
+            )
+        except ApiError as exc:
+            return _problem(exc.status_code, exc.code, exc.title, exc.detail, req_id, exc.headers)
+        except psycopg.Error:
+            return _problem(503, "unavailable", "Service unavailable", "", req_id, _LATER)
+        return None
+
+    # Added last, so it runs first: too much load is answered before anything else is done.
+    limit = int(os.environ.get("CSX_MAX_REQUESTS", "64"))
+    busy = [0]  # one event loop changes it, so it needs no lock
+
+    @app.middleware("http")
+    async def load_guard_middleware(request: Request, call_next: Any) -> Response:
+        if request.url.path in ("/healthz", "/readyz"):
+            return await call_next(request)
+        if busy[0] >= limit:
+            observe.NUMBERS.count("csx_requests_refused_total")
+            detail = "Too many requests at once. Try again in a moment."
+            rid = str(uuid.uuid4())
+            return _problem(503, "busy", "Service unavailable", detail, rid, _LATER)
+        busy[0] += 1
+        try:
+            return await call_next(request)
+        finally:
+            busy[0] -= 1
+
+    # Added after the guards, so also their answers can be read by the website.
+    if cfg.cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=list(cfg.cors_origins),
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-Id"],
+        )
+
     @app.exception_handler(ApiError)
     async def handle_api_error(request: Request, exc: ApiError) -> JSONResponse:
         req_id = getattr(request.state, "request_id", str(uuid.uuid4()))
@@ -560,7 +608,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             detail = "An owner stopped approvals in this project."
             return _problem(409, "approvals_stopped", "Conflict", detail, req_id)
         if isinstance(exc, psycopg.OperationalError):
-            return _problem(503, "unavailable", "Service unavailable", "", req_id)
+            return _problem(503, "unavailable", "Service unavailable", "", req_id, _LATER)
         return _problem(500, "internal_error", "Internal server error", "", req_id)
 
     def _require_db() -> str:
@@ -572,6 +620,10 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         request: Request,
         authorization: str | None = Header(default=None),
     ) -> Principal:
+        # Looked at already, before a large body was read.
+        early = getattr(request.state, "principal", None)
+        if early is not None:
+            return early
         db_url = _require_db()
         client_ip = request.client.host if request.client else "unknown"
         if not authorization or not authorization.startswith("Bearer "):
@@ -672,7 +724,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
 
     # --- Health endpoints (no auth, no details) ---
     @app.get("/healthz")
-    def healthz() -> dict[str, str]:
+    async def healthz() -> dict[str, str]:  # answers also when every worker thread is busy
         return {"status": "ok"}
 
     @app.get("/readyz")
@@ -680,9 +732,9 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
         if not cfg.database_url:
             return JSONResponse(status_code=503, content={"status": "unavailable"})
         try:
-            with connect(cfg.database_url) as conn, conn.cursor() as cur:
-                cur.execute("SELECT 1")
-                cur.fetchone()
+            # Not from the pool: this asks whether the database is there now.
+            with psycopg.connect(cfg.database_url, connect_timeout=2) as conn:
+                conn.execute("SELECT 1")
             return JSONResponse(status_code=200, content={"status": "ok"})
         except Exception:
             return JSONResponse(status_code=503, content={"status": "unavailable"})
@@ -1721,10 +1773,11 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 ],
             )
 
-            # Enforce max 100 snapshots per project, never deleting the last complete snapshot.
+            # At most 100 snapshots per project. The newest one and the newest complete one of each
+            # account and region always stay: scanning one often never removes another.
             cur.execute(
                 """
-                SELECT id, is_complete FROM snapshots
+                SELECT id, is_complete, account_hash, region FROM snapshots
                 WHERE project_id = %s
                 ORDER BY captured_at DESC, id DESC
                 """,
@@ -1732,9 +1785,14 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             )
             all_snaps = cur.fetchall()
             if len(all_snaps) > 100:
-                last_complete_id = next((str(s["id"]) for s in all_snaps if s["is_complete"]), None)
+                newest: dict[tuple[str, str, bool], str] = {}
+                for s in all_snaps:  # newest first
+                    newest.setdefault((s["account_hash"], s["region"], False), str(s["id"]))
+                    if s["is_complete"]:
+                        newest.setdefault((s["account_hash"], s["region"], True), str(s["id"]))
+                keep = set(newest.values())
                 for old_s in all_snaps[100:]:
-                    if str(old_s["id"]) != last_complete_id:
+                    if str(old_s["id"]) not in keep:
                         cur.execute("DELETE FROM snapshots WHERE id = %s", (old_s["id"],))
 
             # Update finding lifecycle from observed findings.

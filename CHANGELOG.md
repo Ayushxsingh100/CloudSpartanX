@@ -4,6 +4,8 @@ All notable changes are recorded here. No `1.0` tag or release has been publishe
 
 ## Unreleased
 
+- **Day run, Phase 27:** a small pool of database connections in the API, a limit for requests at once, the token checked before a large request is read, a job keeps its tries when its worker is ended, recovery to a chosen minute with a drill, a load test, a long run, lists of all parts. Fixed: a webhook message whose sender stopped on the last try was stuck for ever; after 100 scans of one account and region, the only scan of another one was removed with its resources. Migration `0012`. New package: `psycopg-pool`.
+
 - **Day run, Phase 26:** numbers for Prometheus and traces for OpenTelemetry (off at first), one request ID through all logs, seven Grafana dashboards, alert rules with guides, noticing misuse, incidents and help for owners, retention with a trial run, export and deletion of an organisation, a status page. Migration `0011`. No new package.
 
 - **Day run, Phase 25:** the whole website: all menu areas, pages for one resource, finding and fix, proof on one line of time, money, guardian and architect, chat, connections, jobs, search with `/`, message centre, monthly and planned reports, own dashboard, notes. Keyboard use, axe check, phone width. Migration `0010`. Repaired: the website could not read findings that were being repaired.

@@ -74,6 +74,13 @@ jobs:
           python -m pip install --no-deps -e ./engine
           python -m pip install -e ".[fake,api,export]"
           python -m pip install pytest httpx playwright==1.66.1
+          # A PostgreSQL of its own for the recovery drill.
+          python -m pip install pixeltable-pgserver==0.7.2
+      - name: List of all parts agrees with the lock files
+        run: |
+          python tools/sbom.py check
+          python tools/sbom.py write --folder /tmp/sbom
+          for f in /tmp/sbom/*.cdx.json; do echo "== $f"; cat "$f"; done
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
