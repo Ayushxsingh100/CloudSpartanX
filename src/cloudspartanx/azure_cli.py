@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from cloudspartanx import clock
 from cloudspartanx.azure_client import (
     HOST,
     READS,
@@ -20,6 +23,7 @@ from cloudspartanx.azure_client import (
     url_of,
 )
 from cloudspartanx.azure_scan import scan_azure
+from cloudspartanx.scan_set import SCAN_SET_SCHEMA, write_scan_set
 from cloudspartanx.snapshot import write_snapshot
 
 # A list of the servers, and the rules that can only be asked for one server.
@@ -155,6 +159,35 @@ def run_scan(args: argparse.Namespace) -> int:
         print("Next: look at what was not checked. `azure connect check` tries every read.")
         return 2
     return 0
+
+
+def watch_scan(asked: list[str]) -> Callable[[Path], Path]:
+    """For ``watch --azure``: one round reads each subscription into a scan set."""
+    if not asked:
+        raise ValueError("--azure needs --subscription")
+    clients = [client_for(value) for value in dict.fromkeys(map(subscription_id, asked))]
+
+    def scan(folder: Path) -> Path:
+        entries = []
+        for client in clients:
+            snapshot = scan_azure(client)
+            name = f"azure-{snapshot['account_hash'][:16]}.json"
+            path = write_snapshot(snapshot, folder / name)
+            complete = all(v == "complete" for v in snapshot["coverage"].values())
+            entries.append(
+                {
+                    "account_hash": snapshot["account_hash"],
+                    "account_last4": snapshot["account_last4"],
+                    "region": "all",
+                    "state": "complete" if complete else "partial",
+                    "snapshot_file": name,
+                    "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                }
+            )
+        index = {"schema": SCAN_SET_SCHEMA, "captured_at": clock.utc_now().isoformat()}
+        return write_scan_set({**index, "entries": entries, "findings": []}, folder)
+
+    return scan
 
 
 def run_azure(args: argparse.Namespace) -> int:

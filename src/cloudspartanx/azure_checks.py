@@ -231,10 +231,25 @@ def _finding(record: Record, port: int, severity: str, reads: list[str], public:
     }
 
 
-def open_ports(snapshot: dict[str, Any]) -> tuple[list[Record], list[str]]:
-    estate = _Estate(snapshot)
-    findings: list[Record] = []
-    not_checked: list[str] = []
+class _Judged:
+    """What was found, what is said to be unknown, and which (resource, rule) could not be judged.
+
+    A finding of a pair that could not be judged keeps its state: it is not solved.
+    """
+
+    def __init__(self) -> None:
+        self.findings: list[Record] = []
+        self.not_checked: list[str] = []
+        self.unjudged: set[tuple[str, str]] = set()
+
+    def unknown(self, record: Record, line: str | None, *rules: str) -> None:
+        if line:
+            self.not_checked.append(line)
+        self.unjudged.update((record["key"], rule) for rule in rules)
+
+
+def open_ports(estate: _Estate, judged: _Judged) -> None:
+    findings, not_checked = judged.findings, judged.not_checked
     if estate.coverage.get("network:interfaces") != "complete":
         not_checked.append("open ports: not every network card was read")
     for card in estate.of("network:interface").values():
@@ -247,6 +262,7 @@ def open_ports(snapshot: dict[str, Any]) -> tuple[list[Record], list[str]]:
                 findings.append(_finding(card, port, severity, _CARD_READS, public))
             elif result == UNKNOWN:
                 unknown.append(port)
+                judged.unknown(card, None, PORTS[port])
         if unknown:
             listed = ", ".join(str(p) for p in sorted(unknown))
             word = "port" if len(unknown) == 1 else "ports"
@@ -254,9 +270,11 @@ def open_ports(snapshot: dict[str, Any]) -> tuple[list[Record], list[str]]:
     reads = ["network:interfaces", "network:security_groups", "network:virtual_networks"]
     for group in estate.unused_groups():
         for port in PORTS:
-            if estate.level(group["aws_id"], port, None, None) == OPEN:
+            result = estate.level(group["aws_id"], port, None, None)
+            if result == OPEN:
                 findings.append(_finding(group, port, "Medium", reads, False))
-    return findings, not_checked
+            elif result == UNKNOWN:
+                judged.unknown(group, None, PORTS[port])
 
 
 OWNER_ROLE: Final = "8e3af657-a8ff-443c-a75c-2fe8c4bcb635"
@@ -279,7 +297,8 @@ def _problem(record: Record, rule: str, cause: str, severity: str, *reads: str) 
     }
 
 
-def _storage(estate: _Estate, findings: list[Record], not_checked: list[str]) -> None:
+def _storage(estate: _Estate, judged: _Judged) -> None:
+    findings = judged.findings
     for record in estate.of("storage:account").values():
         of, name = record["attributes"], record["name"]
         https = of.get("https_only")
@@ -294,7 +313,8 @@ def _storage(estate: _Estate, findings: list[Record], not_checked: list[str]) ->
                 )
             )
         elif https is None:
-            not_checked.append(f"storage account {name}: whether HTTPS is needed was not told")
+            line = f"storage account {name}: whether HTTPS is needed was not told"
+            judged.unknown(record, line, "STORAGE_WITHOUT_HTTPS")
         public = of.get("public_blob_access")
         access, default = of.get("public_network_access"), of.get("network_default_action")
         if public is False or access == "Disabled" or default == "Deny":
@@ -310,9 +330,8 @@ def _storage(estate: _Estate, findings: list[Record], not_checked: list[str]) ->
                 )
             )
         else:
-            not_checked.append(
-                f"storage account {name}: whether everybody can read it could not be judged"
-            )
+            line = f"storage account {name}: whether everybody can read it could not be judged"
+            judged.unknown(record, line, "STORAGE_PUBLIC_ACCESS_ALLOWED")
 
 
 def _ranges(rules: list[Record]) -> tuple[bool, bool, bool]:
@@ -333,7 +352,8 @@ def _ranges(rules: list[Record]) -> tuple[bool, bool, bool]:
     return wide, azure, unclear
 
 
-def _databases(estate: _Estate, findings: list[Record], not_checked: list[str]) -> None:
+def _databases(estate: _Estate, judged: _Judged) -> None:
+    findings = judged.findings
     for service in ("sql", "postgresql"):
         reads = (f"{service}:servers", f"{service}:firewall_rules")
         rules: dict[str, list[Record]] = {}
@@ -365,19 +385,24 @@ def _databases(estate: _Estate, findings: list[Record], not_checked: list[str]) 
             # Without a wide rule nothing of the internet gets in, if every rule was read.
             read = record["attributes"].get("rules_told") is True and not unclear
             if wide or not read or access not in ("Enabled", None):
-                not_checked.append(
-                    f"database server {record['name']}: whether the internet reaches it "
-                    "could not be judged"
+                line = f"database server {record['name']}: whether the internet reaches it "
+                judged.unknown(
+                    record,
+                    line + "could not be judged",
+                    "DATABASE_OPEN_TO_INTERNET",
+                    "DATABASE_OPEN_TO_ALL_OF_AZURE",
                 )
 
 
-def _disks(estate: _Estate, findings: list[Record], not_checked: list[str]) -> None:
+def _disks(estate: _Estate, judged: _Judged) -> None:
+    findings = judged.findings
     if estate.coverage.get(ASKED_OWN_KEY) != "complete":
         return
     for record in estate.of("compute:disk").values():
         kind = record["attributes"].get("encryption_type")
         if kind is None:
-            not_checked.append(f"disk {record['name']}: its kind of encryption was not told")
+            line = f"disk {record['name']}: its kind of encryption was not told"
+            judged.unknown(record, line, "DISK_WITHOUT_OWN_KEY")
         elif kind not in _OWN_KEY:
             # The wish is one of the "reads": a scan without it cannot solve the finding.
             findings.append(
@@ -392,7 +417,7 @@ def _disks(estate: _Estate, findings: list[Record], not_checked: list[str]) -> N
             )
 
 
-def _owners(estate: _Estate, findings: list[Record], not_checked: list[str]) -> None:
+def _owners(estate: _Estate, judged: _Judged) -> None:
     """A role assignment names a kind, not a person. Only a group of another organisation is
     surely outside. Whether a user is a guest, Azure does not tell here."""
     untold = 0
@@ -401,7 +426,7 @@ def _owners(estate: _Estate, findings: list[Record], not_checked: list[str]) -> 
         if of.get("role_id") not in (OWNER_ROLE, None):
             continue
         if of.get("role_id") == OWNER_ROLE and of.get("principal_type") == "ForeignGroup":
-            findings.append(
+            judged.findings.append(
                 _problem(
                     record,
                     "OWNER_FOR_OUTSIDERS",
@@ -412,18 +437,21 @@ def _owners(estate: _Estate, findings: list[Record], not_checked: list[str]) -> 
             )
         else:
             untold += 1
+            if of.get("role_id") is None or of.get("principal_type") is None:
+                judged.unknown(record, None, "OWNER_FOR_OUTSIDERS")
     if untold:
-        not_checked.append(
+        judged.not_checked.append(
             f"Owner role: {untold} assignment(s) where it cannot be told whether outside people "
             "or everybody hold it"
         )
 
 
-def judge(snapshot: dict[str, Any]) -> tuple[list[Record], list[str]]:
-    """Every problem of a snapshot, and what could not be judged. Both sorted."""
-    findings, not_checked = open_ports(snapshot)
-    estate = _Estate(snapshot)
-    for check in (_storage, _databases, _disks, _owners):
-        check(estate, findings, not_checked)
-    findings.sort(key=lambda f: (f["resource_key"], f["rule"], f["cause"]))
-    return findings, sorted(set(not_checked))
+def judge(
+    snapshot: dict[str, Any],
+) -> tuple[list[Record], list[str], frozenset[tuple[str, str]]]:
+    """Every problem of a snapshot, what is not checked, and what cannot be called solved."""
+    estate, judged = _Estate(snapshot), _Judged()
+    for check in (open_ports, _storage, _databases, _disks, _owners):
+        check(estate, judged)
+    judged.findings.sort(key=lambda f: (f["resource_key"], f["rule"], f["cause"]))
+    return judged.findings, sorted(set(judged.not_checked)), frozenset(judged.unjudged)

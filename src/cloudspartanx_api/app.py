@@ -449,6 +449,16 @@ def _start_numbers(database_url: str) -> None:
             _NUMBERS_SERVER.append(server)
 
 
+def _azure_unjudged(snapshot: dict[str, Any]) -> frozenset[tuple[str, str]]:
+    """What the Azure snapshot cannot call solved. A file that cannot be judged is refused."""
+    from cloudspartanx.azure_checks import judge
+
+    try:
+        return judge(snapshot)[2]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        raise ApiError(400, "invalid_request", "The Azure resources cannot be judged") from None
+
+
 def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = None) -> FastAPI:
     if settings is None:
         check_at_start("api")
@@ -1862,7 +1872,10 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 )
                 id_by_fp[fr["fingerprint"]] = str(fr["id"])
 
-            guard_found, not_judged = run_rules_on_upload(cur, pid, clean_payload, captured_at)
+            if body.cloud == "azure":  # the rules of a project are about AWS
+                guard_found, not_judged = [], _azure_unjudged(clean_payload)
+            else:
+                guard_found, not_judged = run_rules_on_upload(cur, pid, clean_payload, captured_at)
             all_found = [*body.findings, *guard_found]
             obs_list = [f.model_dump() for f in all_found]
             updated_map, events = apply_scan_to_findings(
@@ -1875,6 +1888,7 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 region=body.region,
                 newer_complete_reads=newer_reads,
                 not_judged=not_judged,
+                cloud=body.cloud,
             )
             obs_by_fp = {finding_fingerprint(f.resource_key, f.rule, f.cause): f for f in all_found}
             for fp, rec in updated_map.items():

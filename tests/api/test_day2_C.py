@@ -986,3 +986,68 @@ def test_C_09_the_map_says_what_depends_on_it_and_why_or_unknown(
     told, rows = touched(net, part)
     assert told["impact_level"] == "unknown" and ("interface", "card1") in rows, told
     assert "compute:virtual_machines" in " ".join(told["incomplete_reasons"]), told
+
+
+def test_C_10_azure_findings_live_the_whole_life_everywhere(api, csx, azure, monkeypatch, tmp_path):
+    fake = azure()
+    monkeypatch.setenv("CSX_AZURE_SIMULATE", fake.url)
+    out, data = tmp_path / "azure.json", tmp_path / "data"
+    _, token = api.user("Lia Life")
+    pid = api.project(token, "life")
+
+    def scan(rules, groups_refused=False):
+        _cards(fake, {"web": (None, rules, "Standard")})
+        if groups_refused:
+            fake.answers[_provider_path("network:security_groups")] = (403, {}, {})
+        time.sleep(0.05)  # every scan is newer than the one before
+        csx("scan", "--azure", "--subscription", SUB, "--snapshot-out", out)
+        _ok(api(token, "POST", f"/v1/projects/{pid}/snapshots", json.loads(out.read_text())))
+        status, told = csx("findings", "--data", data, "--snapshot", out)
+        assert status == 0, told
+        items = _ok(api(token, "GET", f"/v1/projects/{pid}/findings"))["items"]
+        kept = json.loads((data / "finding-states.json").read_text())["findings"].values()
+        server = sorted((f["rule"], f["state"]) for f in items)
+        assert server == sorted((f["rule"], f["state"]) for f in kept), (server, told)
+        return server
+
+    ssh = "SSH_OPEN_TO_INTERNET"
+    open_rules, shut = [_allow(100, "22")], [_deny(100, "22")]
+    assert scan(open_rules) == [(ssh, "open")]
+    # Read only in part: nothing is solved. Read, but not to be judged: nothing is solved either.
+    assert scan(open_rules, groups_refused=True) == [(ssh, "open")]
+    assert scan([_allow(100, "22", "Storage")]) == [(ssh, "open")]
+    assert scan(shut) == [(ssh, "fixed")]
+    assert scan(open_rules) == [(ssh, "reopened")]
+    finding = _ok(api(token, "GET", f"/v1/projects/{pid}/findings"))["items"][0]["id"]
+    until = (datetime.now(UTC) + timedelta(days=3)).isoformat()
+    body = {"reason": "a test machine", "expires_at": until}
+    _ok(api(token, "POST", f"/v1/projects/{pid}/findings/{finding}/suppress", body))
+    _cards(fake, {"web": (None, open_rules, "Standard")})
+    csx("scan", "--azure", "--subscription", SUB, "--snapshot-out", out)
+    _ok(api(token, "POST", f"/v1/projects/{pid}/snapshots", json.loads(out.read_text())))
+    states = _ok(api(token, "GET", f"/v1/projects/{pid}/findings"))["items"]
+    assert [(f["rule"], f["state"]) for f in states] == [(ssh, "suppressed")], states
+    # A file that cannot be judged is refused, not taken as nothing to say.
+    bad = json.loads(out.read_text())
+    for record in bad["resources"]:
+        if record["resource_type"] == "security_rule":
+            record["attributes"]["group_id"] = ["a", "b"]
+    assert api(token, "POST", f"/v1/projects/{pid}/snapshots", bad)[0] == 400
+    status, told = csx("ask", "how many high findings are there?", "--snapshot", out)
+    assert status == 0 and "1 High findings" in told and "Sources:" in told, told
+    # The watch: says it once, keeps it while it cannot judge, and says when it is solved.
+    watch = ("watch", "--azure", "--subscription", SUB, "--data", tmp_path / "watch", "--once")
+    said = []
+    for rules in (open_rules, open_rules, [_allow(100, "22", "Storage")], shut):
+        _cards(fake, {"web": (None, rules, "Standard")})
+        status, told = csx(*watch)
+        said.append(
+            [line for line in told.splitlines() if line.startswith("Message:") and ssh in line]
+        )
+        _, now_open = csx("watch", "status", "--data", tmp_path / "watch")
+        said[-1].append(now_open.strip().splitlines()[-1])
+    assert len(said[0]) == 2 and said[0][-1] == "1 open problem(s).", said
+    assert said[1] == said[2] == ["1 open problem(s)."], said
+    assert len(said[3]) == 2 and said[3][-1] == "0 open problem(s).", said
+    status, told = csx(*watch, "--rules", out)
+    assert status == 3 and "AWS" in told, told

@@ -485,7 +485,7 @@ def scan_azure(client: AzureClient, *, own_key: bool = False) -> dict[str, Any]:
     }
     if own_key:  # the wish for disks with an own key, kept with what was read
         snapshot["coverage"][ASKED_OWN_KEY] = scan.coverage["compute:disks"]
-    findings, unjudged = judge(snapshot)
+    findings, unjudged, _ = judge(snapshot)
     snapshot["findings"] = findings
     snapshot["not_checked"] = sorted(set(scan.not_checked) | set(unjudged))
     return snapshot

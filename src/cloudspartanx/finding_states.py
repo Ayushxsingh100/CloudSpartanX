@@ -13,8 +13,10 @@ from pathlib import Path
 from typing import Any, Final
 
 from cloudspartanx import clock
+from cloudspartanx.azure_checks import judge
 from cloudspartanx.findings_lifecycle import FindingRecord, apply_scan_to_findings
 from cloudspartanx.history import append_event
+from cloudspartanx.snapshot import cloud_of
 
 SCHEMA: Final = "cloudspartanx-finding-states-1"
 FILE_NAME: Final = "finding-states.json"
@@ -106,6 +108,8 @@ class Store:
             for fp, item in self.findings.items()
         }
         observed = list(snapshot.get("findings") or [])
+        cloud = cloud_of(dict(snapshot))
+        unjudged = judge(dict(snapshot))[2] if cloud == "azure" else frozenset()
         updated, events = apply_scan_to_findings(
             records,
             observed,
@@ -114,6 +118,8 @@ class Store:
             now=clock.utc_now(),
             account_hash=snapshot.get("account_hash"),
             region=snapshot.get("region"),
+            cloud=cloud,
+            not_judged=unjudged,
         )
         for fp, record in updated.items():
             item = self.findings.setdefault(fp, {"address": "", "fix": None})

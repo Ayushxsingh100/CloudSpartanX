@@ -123,11 +123,16 @@ def _watch_rounds(args: argparse.Namespace) -> int:
     from cloudspartanx.watch_round import run_round
     from cloudspartanx.watcher import WatchLock
 
-    if bool(args.fake) == bool(args.aws):
-        raise ValueError("give exactly one of --fake or --aws")
+    if sum((bool(args.fake), bool(args.aws), bool(args.azure))) != 1:
+        raise ValueError("give exactly one of --fake, --aws or --azure")
+    if args.azure and (args.rules or args.connections or args.region):
+        raise ValueError("--rules, --connections and --region are for AWS, not for --azure")
     every = _every(args.every)
     data_dir = Path(args.data)
-    scan = _watch_scan(args, with_rules=bool(args.rules))
+    if args.azure:
+        scan = azure_cli.watch_scan(args.subscription or [])
+    else:
+        scan = _watch_scan(args, with_rules=bool(args.rules))
     wished = _scan_wish(args.project) if args.project else None
     with WatchLock(data_dir):
         while True:
@@ -145,9 +150,13 @@ def _watch_rounds(args: argparse.Namespace) -> int:
                     pause=timedelta(seconds=every),
                     settings_path=Path(args.settings) if args.settings else None,
                     where=(
-                        "all connections"
-                        if args.connections
-                        else ", ".join(args.region or ["us-east-1"])
+                        "Azure"
+                        if args.azure
+                        else (
+                            "all connections"
+                            if args.connections
+                            else ", ".join(args.region or ["us-east-1"])
+                        )
                     ),
                 )
             except (ValueError, OSError) as exc:
@@ -278,7 +287,7 @@ def _cmd_watch(args: argparse.Namespace) -> int:
                         or row["resource_key"].endswith(f":{args.resource}")
                     )
                 ]
-                if not keys and not args.resource.startswith("aws:"):
+                if not keys and not args.resource.startswith(("aws:", "azure:")):
                     raise ValueError(
                         "this rule has no open problem on this resource. See: watch status"
                     )
@@ -1924,6 +1933,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_watch.add_argument("--aws", action="store_true", help="Read a real AWS account")
     p_watch.add_argument("--profile", help="AWS profile name, with --aws")
+    p_watch.add_argument("--azure", action="store_true", help="Read Azure subscriptions")
+    p_watch.add_argument(
+        "--subscription", action="append", help="Azure subscription id (may be repeated)"
+    )
     p_watch.add_argument("--region", action="append", help="Region to watch (can be repeated)")
     p_watch.add_argument(
         "--warn-at", type=float, default=75.0, help="Warn at this percent of an hour limit"

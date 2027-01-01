@@ -104,6 +104,7 @@ def apply_scan_to_findings(
     region: str | None = None,
     newer_complete_reads: frozenset[str] = frozenset(),
     not_judged: frozenset[tuple[str, str]] = frozenset(),
+    cloud: str = "aws",
 ) -> tuple[dict[str, FindingRecord], list[LifecycleEvent]]:
     """Apply a scan result to existing findings.
 
@@ -122,8 +123,8 @@ def apply_scan_to_findings(
         None
         if account_hash is None or region is None
         else (
-            f"aws:{account_hash.lower()}:{region.lower()}:",
-            f"aws:{account_hash.lower()}:global:",
+            f"{cloud}:{account_hash.lower()}:{region.lower()}:",
+            f"{cloud}:{account_hash.lower()}:global:",
         )
     )
     scan_utc = scan_time.astimezone(UTC)

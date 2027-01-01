@@ -457,8 +457,9 @@ def load_scan_set(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
             raise ValueError(f"scan set snapshot has no SHA-256: {rel}")
         if _sha256_file(resolved) != expected_sha:
             raise ValueError(f"scan set snapshot hash mismatch: {rel}")
-        _require_region(region)
         snapshot = load_snapshot(resolved)
+        if not (region == "all" and snapshot.get("cloud") == "azure"):  # Azure: all in one
+            _require_region(region)
         if snapshot.get("region") != region:
             raise ValueError(f"scan set snapshot is of another region than its entry: {rel}")
         snapshots.append(snapshot)
