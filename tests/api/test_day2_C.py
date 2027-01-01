@@ -1,7 +1,14 @@
 """Second day, phase C: read Azure. No real Azure was used: every answer here is made up."""
 
+import http.server
 import json
+import re
+import threading
 from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from cloudspartanx import azure_client
 
 HASH = "a" * 64
 OTHER_HASH = "b" * 64
@@ -144,3 +151,97 @@ def test_C_01_a_snapshot_says_its_cloud_and_an_old_one_counts_as_aws(api, csx, t
     status, text = csx("guardian", "--snapshot", path)
     assert status == 0 and "for AWS only" in text and "SSH_OPEN_TO_INTERNET" in text, text
     assert "CLOUDTRAIL" not in text, text
+
+
+SUB = "11111111-2222-3333-4444-" + "5" * 12
+
+
+class _Azure:
+    """A local server that stands for one address. It remembers every request."""
+
+    def __init__(self):
+        self.seen, self.answers = [], {}
+        fake = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def _serve(self):
+                fake.seen.append((self.command, self.path, self.headers.get("Authorization")))
+                status, headers, body = fake.answers.get(
+                    self.path.split("?")[0], (200, {}, {"value": []})
+                )
+                raw = json.dumps(body).encode()
+                self.send_response(status)
+                for name, value in headers.items():
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            do_GET = do_POST = do_PUT = do_DELETE = _serve
+
+            def log_message(self, *_args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+
+@pytest.fixture
+def azure():
+    made = []
+
+    def make():
+        made.append(_Azure())
+        return made[-1]
+
+    yield make
+    for one in made:
+        one.server.shutdown()
+
+
+def test_C_02_the_client_only_sends_get_to_azure_and_only_listed_paths(csx, azure):
+    status, told = csx("azure", "reads")
+    assert status == 0 and "Only GET, only to https://management.azure.com" in told, told
+    for path in ("/providers/Microsoft.Network/networkSecurityGroups", "/roleAssignments"):
+        assert path in told, path
+    assert not re.search(r"listkeys|listsecret|vaults|/secrets|listcredential", told, re.I)
+
+    fake, other = azure(), azure()
+    client = azure_client.AzureClient(SUB, token=lambda: "t0ken", simulate=fake.url)
+    good = azure_client.url_of("network:security_groups", SUB)
+    base = f"https://management.azure.com/subscriptions/{SUB}"
+    refused = [
+        ("POST", good),
+        ("DELETE", good),
+        ("GET", good.replace("https://", "http://")),
+        ("GET", good.replace("management.azure.com", "management.azure.com.evil.test")),
+        ("GET", good.replace("management.azure.com", "user@evil.test")),
+        ("GET", good.replace("management.azure.com", "management.azure.com:444")),
+        ("GET", f"{base}/providers/Microsoft.Storage/storageAccounts/a/listKeys?api-version=x"),
+        ("GET", f"{base}/providers/Microsoft.KeyVault/vaults?api-version=x"),
+        ("GET", f"{base}/resourceGroups/a/providers/Microsoft.Sql/servers/..%2f/firewallRules"),
+        ("GET", f"{base}/resourceGroups/../providers/Microsoft.Sql/servers/s/firewallRules"),
+        ("GET", good.replace(SUB, SUB.replace("1", "9"))),  # a subscription nobody asked for
+    ]
+    for method, url in refused:
+        with pytest.raises(azure_client.AzureRefusedError):
+            client.send(method, url)
+    assert fake.seen == [], "a refused request was sent"
+    assert list(client.items("network:security_groups")) == []
+    assert fake.seen[-1][0] == "GET" and fake.seen[-1][2] == "Bearer t0ken"
+    # A next page that points somewhere else is not followed, and neither is a redirect.
+    path = f"/subscriptions/{SUB}/providers/Microsoft.Network/networkSecurityGroups"
+    for link in (other.url + "/next", "https://evil.test/next", base + "/providers/x/listKeys"):
+        fake.answers[path] = (200, {}, {"value": [{"id": "a"}], "nextLink": link})
+        with pytest.raises(azure_client.AzureRefusedError):
+            list(client.items("network:security_groups"))
+    for code in (301, 302, 307):
+        fake.answers[path] = (code, {"Location": other.url + "/x"}, {})
+        with pytest.raises(azure_client.AzureError):
+            list(client.items("network:security_groups"))
+    assert other.seen == [], "something was sent to another address"
+    # Only a local server can stand in for Azure, so a token cannot be led away.
+    for address in ("https://evil.test", "http://10.0.0.5:80", "http://127.0.0.1.evil.test"):
+        with pytest.raises(azure_client.AzureRefusedError):
+            azure_client.AzureClient(SUB, token=lambda: "t", simulate=address)

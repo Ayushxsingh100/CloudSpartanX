@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from cloudspartanx import clock, guardian_cli, money_cli
+from cloudspartanx import azure_cli, clock, guardian_cli, money_cli
 from cloudspartanx.checker import check_folders, write_report_json
 from cloudspartanx.history import DEFAULT_HISTORY_PATH, append_event
 
@@ -1995,6 +1995,7 @@ def build_parser() -> argparse.ArgumentParser:
     from cloudspartanx.stages import add_commands as add_stages
 
     add_stages(sub)
+    azure_cli.add_parser(sub)
 
     add_commands(sub)
 
