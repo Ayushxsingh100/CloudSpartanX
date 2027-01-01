@@ -2,6 +2,7 @@
 
 import json
 import re
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
 import pytest
@@ -641,3 +642,84 @@ def _found_full(snap):
     return sorted(
         (names[f["resource_key"]], f["rule"], f["cause"], f["severity"]) for f in snap["findings"]
     )
+
+
+def test_D_08_the_map_says_what_depends_on_it_and_why_or_unknown(
+    api, csx, server, monkeypatch, tmp_path
+):
+    fake = server()
+    monkeypatch.setenv("CSX_GCP_SIMULATE", fake.url)
+    _estate(fake)
+    address = {
+        "name": "front",
+        "address": "203.0.113.9",
+        "users": [f"{BASE}/zones/{ZONE}/instances/web-1"],
+    }
+    _zoned(fake, "compute:addresses", "addresses", regions__europe_west1=[address])
+    fake.answers[_path("compute:firewalls")] = (
+        200,
+        {},
+        {"items": [_fw("admin", ["22"]), _fw("tagged", ["80"], targetTags=["web"])]},
+    )
+    _zoned(
+        fake,
+        "compute:instances",
+        "instances",
+        zones__europe_west1_b=[_vm("web-1")],
+        zones__us_central1_a=[_vm("job-1", FAR, public=None, tags=("batch",))],
+    )
+    _status, told, snap = _scan(csx, tmp_path)
+    out = tmp_path / "gcp.json"
+    key = {r["aws_id"]: r["key"] for r in snap["resources"]}
+    account = next(r["key"] for r in snap["resources"] if r["resource_type"] == "service_account")
+
+    def touched(resource, path=out):
+        status, text = csx("impact", "--snapshot", path, "--resource", resource, "--json")
+        assert status == 0, text
+        answer = json.loads(text)
+        rows = answer["direct"] + answer["indirect"]
+        return answer, sorted((r["resource_type"], r["name"]) for r in rows)
+
+    # Worked out by hand from the estate.
+    answer, rows = touched(key["global/networks/main"])
+    assert rows == [
+        ("firewall", "admin"),
+        ("firewall", "tagged"),
+        ("instance", "job-1"),
+        ("instance", "web-1"),
+        ("subnetwork", "a"),
+    ], rows
+    assert all(r["reason"] for r in answer["direct"] + answer["indirect"]), answer
+    assert answer["impact_level"] == "at least wide" and "peering" in answer["not_covered"]
+    assert touched(key["global/firewalls/tagged"])[1] == [("instance", "web-1")]
+    assert touched(key["global/firewalls/admin"])[1] == [
+        ("instance", "job-1"),
+        ("instance", "web-1"),
+    ]
+    assert touched(key[f"zones/{ZONE}/disks/web-1"])[1] == [("instance", "web-1")]
+    assert touched(key["regions/europe-west1/addresses/front"])[1] == [("instance", "web-1")]
+    assert touched(account)[1] == [("instance", "job-1"), ("instance", "web-1")]
+    answer, rows = touched(key[f"zones/{ZONE}/instances/web-1"])
+    assert rows == [] and answer["impact_level"] == "none found in what was read", answer
+    assert "load balancers" in answer["not_covered"], answer
+    status, text = csx("impact", "--snapshot", out, "--resource", key["global/firewalls/tagged"])
+    assert status == 0 and "this rule filters what reaches the server" in text, text
+    _, token = api.user("Mia Map")
+    pid = api.project(token, "gmap")
+    sid = _ok(api(token, "POST", f"/v1/projects/{pid}/snapshots", snap))["id"]
+    query = f"snapshot_id={sid}&resource={key['global/networks/main']}"
+    served = _ok(api(token, "GET", f"/v1/projects/{pid}/impact?{query}"))
+    assert len(served["direct"]) + len(served["indirect"]) == 5, served
+    graph = _ok(api(token, "GET", f"/v1/projects/{pid}/graph?{query}"))
+    assert all(n["key"].startswith("gcp:") for n in graph["nodes"]) and graph["edges"]
+    # Old, or read only in part: unknown, whatever was found.
+    old = tmp_path / "old.json"
+    when = (datetime.now(UTC) - timedelta(days=3)).isoformat()
+    old.write_text(json.dumps({**snap, "captured_at": when}), encoding="utf-8")
+    assert touched(key[f"zones/{ZONE}/instances/web-1"], old)[0]["impact_level"] == "unknown"
+    fake.answers[_path("compute:instances")] = (403, {}, {})
+    part = tmp_path / "part.json"
+    csx("scan", "--gcp", "--project", PROJECT, "--snapshot-out", part)
+    answer, _rows = touched(key["global/networks/main"], part)
+    assert answer["impact_level"] == "unknown", answer
+    assert "compute:instances" in " ".join(answer["incomplete_reasons"]), answer

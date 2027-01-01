@@ -14,7 +14,7 @@ from collections import deque
 from datetime import datetime
 from typing import Any, Final
 
-from cloudspartanx import azure_graph
+from cloudspartanx import azure_graph, gcp_graph
 from cloudspartanx.identity import GLOBAL_SERVICES
 from cloudspartanx.snapshot import cloud_of, snapshot_freshness
 
@@ -86,6 +86,9 @@ _STILL_NOT_READ: Final[dict[tuple[str, str], str]] = {
     ("ec2", "instance"): "programs that use this server",
     ("iam", "role"): "other services and accounts that use this role",
 }
+
+
+_OTHER_CLOUDS: Final = {"azure": azure_graph, "gcp": gcp_graph}
 
 
 def _ensure_node(
@@ -201,23 +204,23 @@ def build_graph(
         )
         return missing_key
 
-    azure = cloud_of(snapshot) == "azure"
-    if azure:  # its own links, with the reason of each
+    other = _OTHER_CLOUDS.get(cloud_of(snapshot))
+    if other:  # its own links, with the reason of each
         read = [r for r in snapshot.get("resources") or [] if isinstance(r, dict)]
-        for from_key, to_key, edge_type, why in azure_graph.links(read):
+        for from_key, to_key, edge_type, why in other.links(read):
             _add_edge(
                 edges,
                 edge_keys,
                 from_key=from_key,
                 to_key=to_key,
                 edge_type=edge_type,
-                source="azure",
+                source=cloud_of(snapshot),
                 confidence="confirmed",
                 reason=why,
             )
 
     # Build AWS-confirmed edges from snapshot attributes.
-    for rec in [] if azure else snapshot.get("resources") or []:
+    for rec in [] if other else snapshot.get("resources") or []:
         if not isinstance(rec, dict):
             continue
         src_key = rec.get("key")
@@ -725,14 +728,17 @@ def compute_impact(
         incomplete_reasons.append(f"resource not found in graph: {resource_key}")
     elif target.get("kind") != "code_only":
         shape = (str(target.get("service")), str(target.get("resource_type")))
-        not_covered = (_NEVER_READ | azure_graph.NEVER_READ).get(shape, _NEVER_READ_DEFAULT)
+        # Two clouds name some things alike, so only the words of this cloud are looked up.
+        other = _OTHER_CLOUDS.get(cloud_of(snapshot or {}))
+        never, wanted = (other.NEVER_READ, other.READS_NEEDED) if other else ({}, {})
+        not_covered = (_NEVER_READ | never).get(shape, _NEVER_READ_DEFAULT)
         given = (snapshot or {}).get("coverage")
         read_states = given if isinstance(given, dict) else {}
         newer = _NEWER_READS.get(shape, ())
         newer_unread = [r for r in newer if read_states.get(r) != "complete"]
         if newer and not newer_unread:
             not_covered = _STILL_NOT_READ[shape]
-        needed = (_READS_NEEDED | azure_graph.READS_NEEDED).get(shape, ())
+        needed = (_READS_NEEDED | wanted).get(shape, ())
         missing = [r for r in needed if r not in read_states]
         if missing:
             incomplete_reasons.append(f"not read: {', '.join(missing)}")
@@ -790,7 +796,7 @@ def compute_impact(
                 "confidence": edge.get("confidence", "unknown"),
                 "path": next_path,
             }
-            if edge.get("reason") and edge.get("source") == "azure":
+            if edge.get("reason") and edge.get("source") in _OTHER_CLOUDS:
                 item["reason"] = edge["reason"]
             if node.get("kind") == "unknown":
                 unknown.append(item)
@@ -807,8 +813,10 @@ def compute_impact(
     total_found = len(direct) + len(indirect)
     has_uncertainty = bool(incomplete_reasons or unknown or truncated)
 
-    azure = snapshot is not None and cloud_of(snapshot) == "azure"
-    if azure and incomplete_reasons:  # old, or read only in part: what was found is still listed
+    other_cloud = snapshot is not None and cloud_of(snapshot) in _OTHER_CLOUDS
+    if (
+        other_cloud and incomplete_reasons
+    ):  # old, or read only in part: what was found is still listed
         level = "unknown"
     elif total_found == 0:
         level = "unknown" if has_uncertainty or newer_unread else "none found"
