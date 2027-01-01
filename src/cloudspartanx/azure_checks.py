@@ -259,8 +259,171 @@ def open_ports(snapshot: dict[str, Any]) -> tuple[list[Record], list[str]]:
     return findings, not_checked
 
 
+OWNER_ROLE: Final = "8e3af657-a8ff-443c-a75c-2fe8c4bcb635"
+ASKED_OWN_KEY: Final = "asked:disk_customer_key"
+_OWN_KEY: Final = frozenset(
+    {"EncryptionAtRestWithCustomerKey", "EncryptionAtRestWithPlatformAndCustomerKeys"}
+)
+
+
+def _problem(record: Record, rule: str, cause: str, severity: str, *reads: str) -> Record:
+    return {
+        "resource_key": record["key"],
+        "rule": rule,
+        "cause": cause,
+        "severity": severity,
+        "required_reads": list(reads),
+        "internet_reachable": None,
+        "reaches_db": True if rule.startswith("DATABASE") else None,
+        "sensitive_data": None,
+    }
+
+
+def _storage(estate: _Estate, findings: list[Record], not_checked: list[str]) -> None:
+    for record in estate.of("storage:account").values():
+        of, name = record["attributes"], record["name"]
+        https = of.get("https_only")
+        if https is False:
+            findings.append(
+                _problem(
+                    record,
+                    "STORAGE_WITHOUT_HTTPS",
+                    "https_only=false",
+                    "Medium",
+                    "storage:accounts",
+                )
+            )
+        elif https is None:
+            not_checked.append(f"storage account {name}: whether HTTPS is needed was not told")
+        public = of.get("public_blob_access")
+        access, default = of.get("public_network_access"), of.get("network_default_action")
+        if public is False or access == "Disabled" or default == "Deny":
+            continue
+        if public is True and default == "Allow" and access != "SecuredByPerimeter":
+            findings.append(
+                _problem(
+                    record,
+                    "STORAGE_PUBLIC_ACCESS_ALLOWED",
+                    "blob_public_access=allowed",
+                    "High",
+                    "storage:accounts",
+                )
+            )
+        else:
+            not_checked.append(
+                f"storage account {name}: whether everybody can read it could not be judged"
+            )
+
+
+def _ranges(rules: list[Record]) -> tuple[bool, bool, bool]:
+    """(a wide range of the internet, the rule for all of Azure, a rule that cannot be read)."""
+    networks: list[Any] = []
+    azure = unclear = False
+    for rule in rules:
+        try:
+            first = ipaddress.IPv4Address(rule.get("start_address"))
+            last = ipaddress.IPv4Address(rule.get("end_address"))
+            if int(first) == 0 and int(last) == 0:
+                azure = True
+                continue
+            networks.extend(ipaddress.summarize_address_range(first, last))
+        except (ValueError, TypeError):
+            unclear = True
+    wide = any(_is_wide_public_cidr(str(n)) for n in ipaddress.collapse_addresses(networks))
+    return wide, azure, unclear
+
+
+def _databases(estate: _Estate, findings: list[Record], not_checked: list[str]) -> None:
+    for service in ("sql", "postgresql"):
+        reads = (f"{service}:servers", f"{service}:firewall_rules")
+        rules: dict[str, list[Record]] = {}
+        for record in estate.of(f"{service}:firewall_rule").values():
+            of = record["attributes"]
+            rules.setdefault(of.get("server_id"), []).append(of)
+        for key, record in estate.of(f"{service}:server").items():
+            access = record["attributes"].get("public_network_access")
+            if access == "Disabled":
+                continue
+            wide, azure, unclear = _ranges(rules.get(key, []))
+            if access == "Enabled" and wide:
+                findings.append(
+                    _problem(
+                        record, "DATABASE_OPEN_TO_INTERNET", "firewall=wide range", "High", *reads
+                    )
+                )
+                continue
+            if access == "Enabled" and azure:
+                findings.append(
+                    _problem(
+                        record,
+                        "DATABASE_OPEN_TO_ALL_OF_AZURE",
+                        "firewall=every Azure resource, also of other customers",
+                        "Medium",
+                        *reads,
+                    )
+                )
+            # Without a wide rule nothing of the internet gets in, if every rule was read.
+            read = record["attributes"].get("rules_told") is True and not unclear
+            if wide or not read or access not in ("Enabled", None):
+                not_checked.append(
+                    f"database server {record['name']}: whether the internet reaches it "
+                    "could not be judged"
+                )
+
+
+def _disks(estate: _Estate, findings: list[Record], not_checked: list[str]) -> None:
+    if estate.coverage.get(ASKED_OWN_KEY) != "complete":
+        return
+    for record in estate.of("compute:disk").values():
+        kind = record["attributes"].get("encryption_type")
+        if kind is None:
+            not_checked.append(f"disk {record['name']}: its kind of encryption was not told")
+        elif kind not in _OWN_KEY:
+            # The wish is one of the "reads": a scan without it cannot solve the finding.
+            findings.append(
+                _problem(
+                    record,
+                    "DISK_WITHOUT_OWN_KEY",
+                    "encryption=platform key",
+                    "Medium",
+                    "compute:disks",
+                    ASKED_OWN_KEY,
+                )
+            )
+
+
+def _owners(estate: _Estate, findings: list[Record], not_checked: list[str]) -> None:
+    """A role assignment names a kind, not a person. Only a group of another organisation is
+    surely outside. Whether a user is a guest, Azure does not tell here."""
+    untold = 0
+    for record in estate.of("authorization:role_assignment").values():
+        of = record["attributes"]
+        if of.get("role_id") not in (OWNER_ROLE, None):
+            continue
+        if of.get("role_id") == OWNER_ROLE and of.get("principal_type") == "ForeignGroup":
+            findings.append(
+                _problem(
+                    record,
+                    "OWNER_FOR_OUTSIDERS",
+                    f"role=Owner kind=ForeignGroup scope={of.get('scope_level')}",
+                    "High",
+                    "authorization:role_assignments",
+                )
+            )
+        else:
+            untold += 1
+    if untold:
+        not_checked.append(
+            f"Owner role: {untold} assignment(s) where it cannot be told whether outside people "
+            "or everybody hold it"
+        )
+
+
 def judge(snapshot: dict[str, Any]) -> tuple[list[Record], list[str]]:
     """Every problem of a snapshot, and what could not be judged. Both sorted."""
     findings, not_checked = open_ports(snapshot)
+    estate = _Estate(snapshot)
+    for check in (_storage, _databases, _disks, _owners):
+        check(estate, findings, not_checked)
     findings.sort(key=lambda f: (f["resource_key"], f["rule"], f["cause"]))
     return findings, sorted(set(not_checked))

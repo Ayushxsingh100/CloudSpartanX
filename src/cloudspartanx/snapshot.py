@@ -262,9 +262,14 @@ AZURE_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
             "storage:accounts",
             "public_blob_access https_only public_network_access network_default_action sku",
         ),
-        ("sql", "server", "sql:servers", "public_network_access"),
+        ("sql", "server", "sql:servers", "public_network_access rules_told"),
         ("sql", "firewall_rule", "sql:firewall_rules", "server_id start_address end_address"),
-        ("postgresql", "server", "postgresql:servers", "public_network_access"),
+        (
+            "postgresql",
+            "server",
+            "postgresql:servers",
+            "public_network_access rules_told",
+        ),
         (
             "postgresql",
             "firewall_rule",

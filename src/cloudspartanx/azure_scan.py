@@ -14,7 +14,7 @@ from collections.abc import Iterator
 from typing import Any, Final
 
 from cloudspartanx import clock
-from cloudspartanx.azure_checks import judge
+from cloudspartanx.azure_checks import ASKED_OWN_KEY, judge
 from cloudspartanx.azure_client import (
     READS,
     AzureClient,
@@ -371,29 +371,32 @@ class _Scan:
             public = properties.get("publicNetworkAccess")
             if service == "postgresql":
                 public = _dict(properties.get("network")).get("publicNetworkAccess")
-            server = self.add(
-                service, "server", read, item, {"public_network_access": _text(public)}
-            )
+            of_server = {"public_network_access": _text(public), "rules_told": False}
+            server = self.add(service, "server", read, item, of_server)
             parts = str(item.get("id") or "").split("/")
             if not server or len(parts) != 9:
                 self.not_checked.append(f"{rules_read}: the rules of a server were not asked for")
                 self.coverage[rules_read] = "partial"
                 continue
             try:
+                every = True
                 for rule in self.items(rules_read, group=parts[4], server=parts[8]):
                     of = _dict(rule.get("properties"))
-                    self.add(
-                        service,
-                        "firewall_rule",
-                        rules_read,
-                        rule,
-                        {
-                            "server_id": server,
-                            "start_address": _text(of.get("startIpAddress")),
-                            "end_address": _text(of.get("endIpAddress")),
-                        },
-                        location=item.get("location"),
+                    every &= bool(
+                        self.add(
+                            service,
+                            "firewall_rule",
+                            rules_read,
+                            rule,
+                            {
+                                "server_id": server,
+                                "start_address": _text(of.get("startIpAddress")),
+                                "end_address": _text(of.get("endIpAddress")),
+                            },
+                            location=item.get("location"),
+                        )
                     )
+                of_server["rules_told"] = every
             except (AzureError, AzureRefusedError) as exc:  # the next server is still asked
                 self.failed(rules_read, exc)
 
@@ -438,7 +441,7 @@ class _Scan:
             )
 
 
-def scan_azure(client: AzureClient) -> dict[str, Any]:
+def scan_azure(client: AzureClient, *, own_key: bool = False) -> dict[str, Any]:
     """Every read of one subscription, as one snapshot."""
     scan = _Scan(client, load_or_create_hash_key())
     captured = clock.utc_now()
@@ -480,6 +483,8 @@ def scan_azure(client: AzureClient) -> dict[str, Any]:
         "not_checked": sorted(set(scan.not_checked)),
         "findings": [],
     }
+    if own_key:  # the wish for disks with an own key, kept with what was read
+        snapshot["coverage"][ASKED_OWN_KEY] = scan.coverage["compute:disks"]
     findings, unjudged = judge(snapshot)
     snapshot["findings"] = findings
     snapshot["not_checked"] = sorted(set(scan.not_checked) | set(unjudged))

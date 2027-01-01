@@ -493,7 +493,8 @@ def test_C_04_a_scan_reads_every_kind_and_all_pages(api, csx, azure, monkeypatch
     ids = _estate(fake)
     out = tmp_path / "azure.json"
     status, told = csx("scan", "--azure", "--subscription", SUB, "--snapshot-out", out)
-    assert status == 0 and "Simulated Azure, subscription ...5555" in told, told
+    assert status == 2 and "Simulated Azure, subscription ...5555" in told, told
+    assert "Owner role: 2 assignment(s)" in told, told  # not judged, and said (C-08)
     text = out.read_text(encoding="utf-8")
     snap = json.loads(text)
     assert snap["cloud"] == "azure" and snap["account_last4"] == "5555" and snap["region"] == "all"
@@ -791,3 +792,128 @@ def test_C_07_open_ports_follow_the_order_of_the_rules_and_both_groups(
     # The card with no group at all needs none to be read: it stays open. No other does.
     assert status == 2 and {row[1] for row in _found(snap)} == {"oldaddress"}, _found(snap)
     assert "network card open: ports 22, " in " | ".join(snap["not_checked"]), snap["not_checked"]
+
+
+def _named(snap):
+    names = {r["key"]: r["name"] or r["aws_id"].split("/")[-1] for r in snap["resources"]}
+    return sorted((names[f["resource_key"]], f["rule"]) for f in snap["findings"])
+
+
+def _data_estate(fake):
+    """Storage accounts, database servers, disks and Owners: each good, bad and unknown."""
+    storage = "Microsoft.Storage"
+    account = {"supportsHttpsTrafficOnly": True, "allowBlobPublicAccess": False}
+    open_net = {"publicNetworkAccess": "Enabled", "networkAcls": {"defaultAction": "Allow"}}
+    accounts = {
+        "shut": {**account, **open_net},
+        "public": {**account, **open_net, "allowBlobPublicAccess": True},
+        "walled": {
+            **account,
+            "allowBlobPublicAccess": True,
+            "networkAcls": {"defaultAction": "Deny"},
+        },
+        "plain": {**account, **open_net, "supportsHttpsTrafficOnly": False},
+        "silent": {**open_net},
+    }
+    _listed(
+        fake,
+        "storage:accounts",
+        *[_item(_id("d", storage, "storageAccounts", n), v) for n, v in accounts.items()],
+    )
+    servers = {
+        "closed": ("Disabled", [("0.0.0.0", "255.255.255.255")]),
+        "world": ("Enabled", [("0.0.0.0", "255.255.255.255")]),
+        "halves": ("Enabled", [("1.0.0.0", "1.255.255.255")]),
+        "office": ("Enabled", [("203.0.113.1", "203.0.113.20"), ("10.0.0.1", "10.0.0.9")]),
+        "azure": ("Enabled", [("0.0.0.0", "0.0.0.0")]),
+        "silent": (None, [("0.0.0.0", "255.255.255.255")]),
+        "broken": ("Enabled", None),
+    }
+    items = []
+    for name, (public, rules) in servers.items():
+        server = _id("d", "Microsoft.Sql", "servers", name)
+        items.append(_item(server, {"publicNetworkAccess": public} if public else {}))
+        listed = [
+            _item(f"{server}/firewallRules/r{n}", {"startIpAddress": a, "endIpAddress": b})
+            for n, (a, b) in enumerate(rules or [])
+        ]
+        answer = (200, {}, {"value": listed}) if rules is not None else (500, {}, {})
+        fake.answers[server + "/firewallRules"] = answer
+    _listed(fake, "sql:servers", *items)
+    disks = {
+        "ownkey": "EncryptionAtRestWithCustomerKey",
+        "platform": "EncryptionAtRestWithPlatformKey",
+        "untold": None,
+    }
+    _listed(
+        fake,
+        "compute:disks",
+        *[
+            _item(
+                _id("d", "Microsoft.Compute", "disks", n),
+                {"encryption": {"type": t}} if t else {},
+            )
+            for n, t in disks.items()
+        ],
+    )
+    given = f"/subscriptions/{SUB}/providers/Microsoft.Authorization/roleAssignments/"
+    roles = {
+        "outsiders": (OWNER, "ForeignGroup"),
+        "someone": (OWNER, "User"),
+        "reader": ("acdd72a7-3385-48ef-bd42-f606fba81ae7", "ForeignGroup"),
+    }
+    _listed(
+        fake,
+        "authorization:role_assignments",
+        *[
+            _item(
+                given + name,
+                {
+                    "roleDefinitionId": "/providers/x/roleDefinitions/" + role,
+                    "principalId": PEOPLE[0],
+                    "principalType": kind,
+                    "scope": f"/subscriptions/{SUB}",
+                },
+            )
+            for name, (role, kind) in roles.items()
+        ],
+    )
+
+
+def test_C_08_storage_databases_disks_and_owners_are_bad_good_or_unknown(
+    csx, azure, monkeypatch, tmp_path
+):
+    fake = azure()
+    monkeypatch.setenv("CSX_AZURE_SIMULATE", fake.url)
+    _data_estate(fake)
+    out = tmp_path / "azure.json"
+    base = ("scan", "--azure", "--subscription", SUB, "--snapshot-out", out)
+    status, told = csx(*base, "--disks-need-own-key")
+    snap = json.loads(out.read_text(encoding="utf-8"))
+    # Worked out by hand.
+    assert _named(snap) == [
+        ("azure", "DATABASE_OPEN_TO_ALL_OF_AZURE"),
+        ("halves", "DATABASE_OPEN_TO_INTERNET"),
+        ("outsiders", "OWNER_FOR_OUTSIDERS"),
+        ("plain", "STORAGE_WITHOUT_HTTPS"),
+        ("platform", "DISK_WITHOUT_OWN_KEY"),
+        ("public", "STORAGE_PUBLIC_ACCESS_ALLOWED"),
+        ("world", "DATABASE_OPEN_TO_INTERNET"),
+    ], told
+    said = " | ".join(snap["not_checked"])
+    for unknown in (
+        "storage account silent",
+        "database server silent",
+        "database server broken",
+        "disk untold",
+        "Owner role",
+    ):
+        assert unknown in said, (unknown, said)
+    for clean in ("shut", "walled", "closed", "office", "ownkey", "reader"):
+        assert f" {clean}:" not in said, (clean, said)
+    assert status == 2 and snap["coverage"]["asked:disk_customer_key"] == "complete"
+    # Without the wish for an own key the disks are not judged, and nobody calls them solved.
+    status, told = csx(*base)
+    snap = json.loads(out.read_text(encoding="utf-8"))
+    assert "DISK_WITHOUT_OWN_KEY" not in {f["rule"] for f in snap["findings"]}, told
+    assert "asked:disk_customer_key" not in snap["coverage"], snap["coverage"]

@@ -1689,6 +1689,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--subscription", action="append", help="Azure subscription id (may be repeated)"
     )
     p_scan.add_argument("--profile", help="AWS profile name for --aws")
+    p_scan.add_argument(
+        "--disks-need-own-key",
+        action="store_true",
+        help="With --azure: a disk without a key of your own is a problem",
+    )
     p_scan.add_argument("--region", action="append", help="AWS region (may be repeated)")
     p_scan.add_argument("--all-regions", action="store_true", help="Scan all opted-in AWS regions")
     p_scan.add_argument("--out", help="Output folder for cloudspartanx-scan-set-1")

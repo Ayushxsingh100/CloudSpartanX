@@ -141,7 +141,9 @@ def run_scan(args: argparse.Namespace) -> int:
         return 3
     complete = True
     for client in clients:
-        snapshot = scan_azure(client)  # a read that fails is said in the snapshot, not raised
+        snapshot = scan_azure(
+            client, own_key=args.disks_need_own_key
+        )  # a read that fails is said in the snapshot, not raised
         if args.out:
             name = f"azure-{snapshot['account_last4']}-{snapshot['account_hash'][:8]}.json"
             path = Path(args.out) / name
