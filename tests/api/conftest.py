@@ -137,9 +137,13 @@ class _Pages(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+class _Server(http.server.ThreadingHTTPServer):
+    request_queue_size = 128  # with 5, the server sometimes refused a file of the website
+
+
 def _serve(folder):
     make = functools.partial(_Pages, directory=str(folder))
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make)
+    server = _Server(("127.0.0.1", 0), make)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_address[1]}"
 
