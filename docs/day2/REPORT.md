@@ -118,3 +118,59 @@ What I am honest about.
 - Attacking my own work found: `new-keys` would have replaced a Slack or tracker secret with random
   text; a settings name written twice kept the old line; a database address in another form put the
   password on a command line; the migration check let a new constraint through. All repaired.
+
+## Phase C: read Azure
+
+What works, with real output. Everything was run against a server on this computer that answers
+made-up data in the form of Microsoft's documentation. **Real Azure was never used.**
+
+`cloudspartanx scan --azure --subscription <id> --snapshot-out azure.json`, exit 2:
+
+```
+Simulated Azure, subscription ...5555 (read-only):
+  authorization:role_assignments   complete  2
+  compute:disks                    complete  2
+  compute:virtual_machines         complete  1
+  network:interfaces               complete  1
+  network:public_addresses         complete  1
+  network:security_groups          complete  3
+  network:virtual_networks         complete  2
+  postgresql:firewall_rules        complete  0
+  postgresql:servers               complete  1
+  sql:firewall_rules               complete  1
+  sql:servers                      complete  1
+  storage:accounts                 complete  1
+Problems: 5
+  High     RDP_OPEN_TO_INTERNET port=3389 card1
+  High     SSH_OPEN_TO_INTERNET port=22 card1
+  High     DATABASE_OPEN_TO_INTERNET firewall=wide range sql1
+  High     STORAGE_PUBLIC_ACCESS_ALLOWED blob_public_access=allowed files1
+  Medium   STORAGE_WITHOUT_HTTPS https_only=false files1
+Not checked (unknown, not clean):
+  Owner role: 2 assignment(s) where it cannot be told whether outside people or everybody hold it
+```
+
+`cloudspartanx money today --snapshot azure.json` (shortened): `"monthly_label": "at least
+$31.22/month"`, `"price_date": "2027-01-01"`, and `vm1: its power state is not known`.
+
+What I am honest about.
+
+- **The forms of the answers come from documentation.** The PostgreSQL operation pages did not open
+  (paths from Microsoft's specification repository), the token scope is not confirmed on a page,
+  and what `statusOnly=true` returns is not shown. The sign-in with `azure-identity` was never run.
+- **The price files are real**, read on 1 January 2027 from Microsoft's public list, for four
+  regions. Databases and storage have no price, so such a total says "at least".
+- **Owners are mostly Not checked.** A role assignment does not say who is a guest.
+- A card with no security group and no public address is Not checked: load balancers are not read.
+- A list with more than 1000 values in one rule is refused by the server on upload.
+- The rules that a project writes itself are about AWS and do not run on Azure.
+- `check` on Azure code reads only what is written out. Values from variables are unknown, and the
+  Pass table is very short.
+- One commit (45a2258, C-07) was pushed with a failing assertion of my test; the next commit
+  (45f42de) corrected the assertion, which expected "port 22" where the product says "ports 22, …".
+- The test of C-04 first expected exit 0. Since C-08 its estate has Owners that cannot be judged,
+  so it expects 2.
+- Attacking my own work found: an AWS option or `--data` was taken by `scan --azure` and ignored;
+  an item listed twice made two equal keys; `money` named AWS list prices; `drift` compared an
+  Azure scan with an AWS state; a README edit made Azure code "Not checked". All repaired.
+- New package: `azure-identity==1.27.1`, only in the extra `azure`. Older tests were not changed.
