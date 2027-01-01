@@ -107,6 +107,11 @@ may pass is in `src/cloudspartanx/pass_table.py`, and a test changes each known 
 - A server that stands for Azure (`CSX_AZURE_SIMULATE`) can only be on this computer, and gets no
   real token.
 
+- All clouds together: a state file is read for the address, type and ID only; the account,
+  subscription or project in an ID is compared as a keyed hash and not kept. A repair changes a
+  copy of the code and nothing in a cloud. `check` lets the senders of a rule become fewer only
+  when the text says, once and only, that the rule allows.
+
 ## Packages
 
 Checked on 30 December 2026: `pip-audit` for `requirements-api.lock` and `npm audit` for `web/` found no known problem. All versions of the API image are fixed with hashes. See [PACKAGES.md](PACKAGES.md).

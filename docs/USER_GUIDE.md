@@ -651,6 +651,60 @@ cloudspartanx mcp --root C:\path\to\terraform
 
 The server has four read-only tools: check two folders, explain a finding, show the impact, estimate the cost. It reads only below the folders you name, and it has no network port.
 
+## All clouds in one place
+
+One `connections.toml` can hold accounts of AWS, Azure and Google Cloud. Only the AWS part takes a
+role; the other two name a subscription or a project.
+
+```toml
+[[connections]]
+name = "shop-aws"
+role_arn = "arn:aws:iam::<account>:role/csx"
+external_id_env = "CSX_EXTERNAL_ID"
+regions = ["us-east-1"]
+
+[[connections]]
+name = "shop-azure"
+cloud = "azure"
+subscription = "<subscription id>"
+
+[[connections]]
+name = "shop-google"
+cloud = "gcp"
+project = "<project id>"
+```
+
+```
+cloudspartanx scan --connections connections.toml --out myscan
+cloudspartanx watch --connections connections.toml --rules rules.json --data WATCH --once
+cloudspartanx guardian --checks
+```
+
+* One scan gives one set. A cloud that cannot be read does not stop the others.
+* The same problem has the same words and the same risk score in every cloud.
+* A guard rule about open ports, public storage, running hours, tags or labels, and regions counts
+  for all clouds. It says for which clouds it counts. What it cannot judge is **Not checked**.
+* `guardian --checks` shows which check exists for which cloud. **Missing is not clean.**
+* Money has one total with the part of each cloud. "at least" means that something was not read or
+  has no known price.
+* The website has a filter and a small label for the cloud.
+* `watch` sends public storage or a database that becomes public in any cloud in the same round.
+
+Repairs for Azure and Google Cloud: closing a port that is open to the internet, and closing public
+storage. Each is a change of your code that passes `check`. The findings file is the same as for
+AWS. Everything else gets a plan for a person.
+
+```
+cloudspartanx fix-findings --findings findings.json --code infra --allowed-range 10.0.0.0/8 --dry-run --out change
+```
+
+To see where an Azure or Google resource is written in your code, give the state file. Only the
+address, type and ID of each resource are read.
+
+```
+cloudspartanx impact --snapshot azure.json --resource <key> --state terraform.tfstate --code infra
+```
+
 ## Read Google Cloud
 
 Set it up with [GCP_SETUP.md](GCP_SETUP.md). It only reads. It has not been tried against real
@@ -670,8 +724,9 @@ cloudspartanx upload --snapshot gcp.json
 * A scan names what is a problem and what is **Not checked**. A service that is switched off is
   `off`, and that is not clean.
 * `check` on code of `google` only: newly opening SSH, RDP or a database port to the internet is
-  Block. Pass is possible for `labels`, the `description` of a firewall rule, and making public
-  access prevention of a bucket `enforced`. Everything else is Not checked.
+  Block. Pass is possible for `labels`, the `description` of a firewall rule, fewer
+  `source_ranges` of a rule that only lets in, and making public access prevention of a bucket
+  `enforced`. Everything else is Not checked.
 
 ## Read Azure
 
@@ -693,8 +748,9 @@ cloudspartanx upload --snapshot azure.json
 * A finding is solved only by a later scan that read and judged everything it needs.
 * `check` on code of `azurerm` only: newly opening SSH, RDP or a database port to the internet is
   Block. Pass is possible for `tags`, the `description` of a security rule, requiring HTTPS on a
-  storage account, and switching off public network access of a storage account or database
-  server. Everything else is Not checked.
+  storage account, switching off public network access of a storage account or database
+  server, fewer senders of a rule that lets in, and forbidding public reading of blobs.
+  Everything else is Not checked.
 
 ## Key safety rules
 

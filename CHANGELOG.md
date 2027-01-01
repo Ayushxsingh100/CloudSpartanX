@@ -4,6 +4,8 @@ All notable changes are recorded here. No `1.0` tag or release has been publishe
 
 ## Unreleased
 
+- **Second day, Phase E:** all clouds in one place: one connections file for three clouds, one list of findings with the same words and score, the cloud on the website, guard rules and guard sentences for all clouds, money with the part of each cloud, a table of guardian checks (`guardian --checks`), repairs for open ports and public storage of Azure and Google, matching through the state file, `watch` over all three. `check` can now pass narrowed senders of an allow rule and forbidding public blobs. Tested with simulated clouds only. No new package.
+
 - **Second day, Phase D:** read Google Cloud: `gcp connect`, `scan --gcp`, problems, the map, the life of findings, `watch --gcp`, costs of disks and addresses from a dated file, and `check` on `google` code. One guard for the reads of Azure and Google. A read can now be `off`. Tested only with a local server that stands for Google. [Set it up](docs/GCP_SETUP.md). New extra package `gcp` (`google-auth`). No migration.
 
 - **Second day, Phase C:** read Azure: `azure connect`, `scan --azure`, problems, the map, the life of findings, `watch --azure`, costs from dated price files of Microsoft's public list, and `check` on `azurerm` code. Tested only with a local server that stands for Azure. [Set it up](docs/AZURE_SETUP.md). Migration `0021`. New extra package `azure` (`azure-identity`).

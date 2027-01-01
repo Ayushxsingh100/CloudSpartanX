@@ -239,3 +239,48 @@ What I am honest about.
   the extra `gcp`, and the test of D-02 takes a real short sign-in file. The workflow now installs
   it, and the phase was closed again.
 
+## Phase E: all clouds in one place
+
+What works. Everything was run with a simulated AWS and local servers that answer made-up Azure
+and Google data. **No real cloud was used.** One connections file holds three clouds; one scan
+gives one set; findings, guard rules, money, guardian, the website, repairs, code matching and
+`watch` work across them. Commands are in [USER_GUIDE.md](../USER_GUIDE.md).
+
+`cloudspartanx guardian --checks`, some of its 44 rows:
+
+```
+Check                                            | AWS     | Azure   | Google Cloud
+-------------------------------------------------+---------+---------+-------------
+A disk that no server uses                       | yes     | missing | missing
+Database takes connections without TLS           | missing | missing | yes
+Outside people hold full control                 | missing | yes     | yes
+SSH open to the internet                         | yes     | yes     | yes
+Storage is not closed to the public              | yes     | yes     | yes
+```
+
+What I am honest about.
+
+- **Most guardian checks exist only for AWS.** The table shows it; nothing was added to fill it.
+- **An exception made in a check:** `check` can now pass two more kinds of change, because a repair
+  could not pass without them: fewer senders of a rule that only lets in (Azure security rules,
+  Google firewall `source_ranges`), and forbidding public blobs. While attacking this I found that
+  a comment saying `access = "Allow"` inside a deny rule would have passed a change that opens
+  more. It is closed and has a test case.
+- A repair of a port replaces all senders of that rule with the allowed range, also private ones
+  that were listed. Another rule or a group outside the code can still keep the port open; only a
+  later scan says that it is solved.
+- Matching by state file: service accounts, project rights and firewall policies cannot be matched
+  by their ID and are **Not checked**. A bucket and a Google database are named without their
+  project in a state file, so the same name in another project would be matched.
+- `watch` with a rules file sends only public storage and public databases by itself for Azure and
+  Google. What was public at the first round is shown as a note, as for AWS.
+- The older test of C-01 says that an Azure result never names CloudTrail. So "there is no check
+  for ..." lines are said on the guardian page and in its table, not by `guardian --snapshot`.
+- For E-02 I saw the test fail only after the code was written. In the test of E-09 my way to pick
+  a resource took the disk with the server's name; I changed the way to pick, not what is expected.
+- The test of E-10 plays 96 rounds and takes about 3.5 minutes. The messages are written by hand;
+  the port rule is compared without its generated name.
+- B-09 failed once in a run of many files against one reused test database (old messages were
+  still waiting) and passed alone.
+- No new package and no migration. One quoted line in `routes.json` was updated for E-03. No older
+  test was changed in this phase.

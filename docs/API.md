@@ -273,13 +273,17 @@ All take a token. A project of somebody else answers `404`.
 |---|---|---|
 | `GET /money`, `GET /money/why?from&to&against&until`, `GET /money/whatif?hours` | every role | The same numbers as the command `money`; an unknown price is `null` |
 | `PUT /money/settings` | owner | `{"budget_usd", "timezone"}` |
-| `GET /guardian`, `POST /architect` | every role | Checks, habits, three points; a setup with cost and Terraform text |
+| `GET /guardian`, `POST /architect` | every role | Checks, habits, three points; a setup with cost and Terraform text. `checks` is the table: for each check `aws`, `azure`, `gcp` true or false |
 | `GET /resource?key`, `GET /findings/{fid}/page`, `GET /fixes/{xid}/page` | every role | One thing with its history. The audit chain is checked for roles that may read it |
 | `GET /search?q` | every role | Resources, findings, rules, fixes |
 | `GET/PUT /dashboard` | every role, not a read-only token to save | Your tiles |
 | `GET/POST /notes`, `PATCH/DELETE /notes/{nid}` | every role; only the writer changes | Notes with history |
 | `GET /reports/month`, `GET /reports` | every role | A month; the planned reports |
 | `POST /report-plans`, `DELETE /report-plans/{pid}` | roles that may upload | `{"every": "weekly" or "monthly", "timezone"}` |
+
+All clouds: findings carry `cloud` and `title`, and `GET /findings?cloud=aws|azure|gcp` filters
+them. A guard rule says its `clouds` and has a result for each. The totals of `GET /money` have
+a part `clouds` with `at_least` for each cloud.
 
 `GET /v1/messages` and `POST /v1/messages/read` `{"ids", "read"}` give the news of your projects.
 A token of one project sees only that project.
