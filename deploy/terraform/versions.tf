@@ -14,8 +14,9 @@ provider "aws" {
 
   default_tags {
     tags = {
-      app   = "cloudspartanx"
-      stage = var.stage
+      app         = "cloudspartanx"
+      Environment = var.stage
+      Owner       = var.owner
     }
   }
 }

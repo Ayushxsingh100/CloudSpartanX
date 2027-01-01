@@ -23,6 +23,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from kind_check import send_checks, stream  # noqa: E402
 from migration_check import main as migration_check  # noqa: E402
+from platform_review import main as platform_review  # noqa: E402
+from platform_review import review  # noqa: E402
 
 # Made in the test, so no key is written down anywhere.
 PASSWORD = uuid.uuid4().hex
@@ -415,3 +417,39 @@ def test_B_06_the_terraform_code_of_the_platform_is_sound(csx, tmp_path):
     # The product itself reads the code: the same code twice takes nothing away.
     status, told = csx("check", "--old", TERRAFORM, "--new", TERRAFORM)
     assert "Traceback" not in told and "BLOCK" not in told, told
+
+
+def test_B_07_our_check_and_guardian_look_at_the_platform_code(csx, tmp_path):
+    found, wrong = review(TERRAFORM)
+    assert wrong == [], wrong
+    assert found["check"] and found["guardian"], "nothing was looked at"
+    beside = TERRAFORM.with_name("terraform.review.json")
+    listed = json.loads(beside.read_text(encoding="utf-8"))["accepted"]
+    assert all(len(entry["why"]) > 20 for entry in listed)
+    # A public database, and no backups: both are named, and neither is in the list.
+    worse = tmp_path / "terraform"
+    shutil.copytree(TERRAFORM, worse, ignore=shutil.ignore_patterns(".terraform"))
+    shutil.copy(beside, tmp_path / "terraform.review.json")
+    database = (worse / "database.tf").read_text(encoding="utf-8")
+    database, one = re.subn(r"(publicly_accessible\s*=\s*)false", r"\g<1>true", database)
+    database, two = re.subn(r"(backup_retention_period\s*=\s*)14", r"\g<1>0", database)
+    assert (one, two) == (1, 1)
+    (worse / "database.tf").write_text(database, encoding="utf-8")
+    assert platform_review(["--folder", str(worse)]) == 1
+    _, wrong = review(worse)
+    assert (
+        "guardian: not in the list: RDS_PUBLICLY_ACCESSIBLE: aws_db_instance.this" in wrong
+    ), wrong
+    assert "guardian: not in the list: RDS_NO_BACKUPS: aws_db_instance.this" in wrong, wrong
+    # The month by hand, from the saved prices of ap-south-1, 730 hours. test: two nodes
+    # 2*730*0.0448 = 65.408, disks 80*0.0912 = 7.296, NAT 730*0.056 = 40.88, address
+    # 730*0.005 = 3.65, database 730*0.042 = 30.66, storage 20*0.131 = 2.62: 150.514.
+    # production has the database in two zones (61.32 and 5.24): 183.794.
+    readme = (TERRAFORM / "README.md").read_text(encoding="utf-8")
+    assert "| **150.51** | **183.79** |" in readme
+    for missing in ("EKS cluster", "traffic", "backups", "taxes"):
+        assert missing in readme.split("**The real bill is higher.**")[1], missing
+    status, told = csx("cost", "--code", TERRAFORM)
+    assert status == 0 and "No price for" in told and "aws_eks_cluster.this" in told, told
+    job = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "python tools/platform_review.py" in job

@@ -87,6 +87,17 @@ resource "aws_launch_template" "node" {
     http_put_response_hop_limit = 1
   }
 
+  # The tags of the provider do not reach the machines of a node group, so they stand here.
+  tag_specifications {
+    resource_type = "instance"
+    tags          = { Name = local.name, Environment = var.stage, Owner = var.owner }
+  }
+
+  tag_specifications {
+    resource_type = "volume"
+    tags          = { Name = local.name, Environment = var.stage, Owner = var.owner }
+  }
+
   block_device_mappings {
     device_name = "/dev/xvda"
 

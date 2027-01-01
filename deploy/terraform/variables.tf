@@ -15,6 +15,16 @@ variable "stage" {
   }
 }
 
+variable "owner" {
+  description = "Who answers for the platform: a person or a team. It becomes the Owner tag."
+  type        = string
+
+  validation {
+    condition     = length(trimspace(var.owner)) > 0
+    error_message = "Name who answers for the platform."
+  }
+}
+
 variable "admin_cidrs" {
   description = "Addresses that may reach the Kubernetes API from outside. Empty means none."
   type        = list(string)

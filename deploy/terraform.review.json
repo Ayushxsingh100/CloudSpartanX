@@ -1,0 +1,219 @@
+{
+  "accepted": [
+    {
+      "from": "check",
+      "match": "INV-SEC-001 returned UNSUPPORTED: *",
+      "why": "The rules about public ports cannot judge the one database rule, because its group and its source are only known at apply. Read by hand: database.tf lets only the cluster's security group reach port 5432, no address range, and the database has no public address."
+    },
+    {
+      "from": "check",
+      "match": "INV-SEC-002 returned UNSUPPORTED: *",
+      "why": "The rules about public ports cannot judge the one database rule, because its group and its source are only known at apply. Read by hand: database.tf lets only the cluster's security group reach port 5432, no address range, and the database has no public address."
+    },
+    {
+      "from": "check",
+      "match": "aws_security_group.database returned UNSUPPORTED: *",
+      "why": "The rules about public ports cannot judge the one database rule, because its group and its source are only known at apply. Read by hand: database.tf lets only the cluster's security group reach port 5432, no address range, and the database has no public address."
+    },
+    {
+      "from": "check",
+      "match": "aws_vpc_security_group_ingress_rule.database returned UNSUPPORTED: *",
+      "why": "The rules about public ports cannot judge the one database rule, because its group and its source are only known at apply. Read by hand: database.tf lets only the cluster's security group reach port 5432, no address range, and the database has no public address."
+    },
+    {
+      "from": "check",
+      "match": "opens a port to a public range that no rule judges: aws_vpc_security_group_ingress_rule.database *",
+      "why": "The rules about public ports cannot judge the one database rule, because its group and its source are only known at apply. Read by hand: database.tf lets only the cluster's security group reach port 5432, no address range, and the database has no public address."
+    },
+    {
+      "from": "check",
+      "match": "engine returned REJECTED: REQUIRED_UNSUPPORTED",
+      "why": "Follows from the two rules above that cannot judge the code."
+    },
+    {
+      "from": "check",
+      "match": "PRODUCT-RULE NOT_CHECKED: attached policy cannot be judged",
+      "why": "These are the AWS managed policies that EKS needs for its cluster and nodes (containers.tf). Their content belongs to AWS and is not in the code, so it cannot be judged from it."
+    },
+    {
+      "from": "check",
+      "match": "aws_iam_role_policy_attachment.*: attached policy cannot be judged",
+      "why": "These are the AWS managed policies that EKS needs for its cluster and nodes (containers.tf). Their content belongs to AWS and is not in the code, so it cannot be judged from it."
+    },
+    {
+      "from": "check",
+      "match": "attribute on new resource not judged: aws_db_instance.*",
+      "why": "The product has no rule for these arguments, so nobody but a person judges them. Read by hand."
+    },
+    {
+      "from": "check",
+      "match": "attribute on new resource not judged: aws_iam_role_policy_attachment.*",
+      "why": "The product has no rule for these arguments, so nobody but a person judges them. Read by hand."
+    },
+    {
+      "from": "check",
+      "match": "attribute on new resource not judged: aws_route_table_association.*",
+      "why": "The product has no rule for these arguments, so nobody but a person judges them. Read by hand."
+    },
+    {
+      "from": "check",
+      "match": "attribute on new resource not judged: aws_security_group.*",
+      "why": "The product has no rule for these arguments, so nobody but a person judges them. Read by hand."
+    },
+    {
+      "from": "check",
+      "match": "attribute on new resource not judged: aws_subnet.*",
+      "why": "The product has no rule for these arguments, so nobody but a person judges them. Read by hand."
+    },
+    {
+      "from": "check",
+      "match": "changed attribute not judged: aws_db_instance.*",
+      "why": "The product has no rule for these arguments, so nobody but a person judges them. Read by hand."
+    },
+    {
+      "from": "check",
+      "match": "changed attribute not judged: aws_security_group.*",
+      "why": "The product has no rule for these arguments, so nobody but a person judges them. Read by hand."
+    },
+    {
+      "from": "check",
+      "match": "changed attribute not judged: aws_vpc.*",
+      "why": "The product has no rule for these arguments, so nobody but a person judges them. Read by hand."
+    },
+    {
+      "from": "check",
+      "match": "changed block not judged: data *",
+      "why": "These only read the account, the region and write policy text. They create nothing."
+    },
+    {
+      "from": "check",
+      "match": "changed value is not known: *",
+      "why": "Ids and names that AWS gives at apply. They are not in the code, so no check of the code can know them."
+    },
+    {
+      "from": "check",
+      "match": "unsupported resource added: * (aws_cloudwatch_log_group)",
+      "why": "The product has no rule for this kind of resource, so nobody but a person judges it. Read by hand."
+    },
+    {
+      "from": "check",
+      "match": "unsupported resource added: * (aws_db_parameter_group)",
+      "why": "The product has no rule for this kind of resource, so nobody but a person judges it. Read by hand."
+    },
+    {
+      "from": "check",
+      "match": "unsupported resource added: * (aws_db_subnet_group)",
+      "why": "The product has no rule for this kind of resource, so nobody but a person judges it. Read by hand."
+    },
+    {
+      "from": "check",
+      "match": "unsupported resource added: * (aws_default_security_group)",
+      "why": "The product has no rule for this kind of resource, so nobody but a person judges it. Read by hand."
+    },
+    {
+      "from": "check",
+      "match": "unsupported resource added: * (aws_ecr_repository)",
+      "why": "The product has no rule for this kind of resource, so nobody but a person judges it. Read by hand."
+    },
+    {
+      "from": "check",
+      "match": "unsupported resource added: * (aws_eip)",
+      "why": "The product has no rule for this kind of resource, so nobody but a person judges it. Read by hand."
+    },
+    {
+      "from": "check",
+      "match": "unsupported resource added: * (aws_eks_cluster)",
+      "why": "The product has no rule for this kind of resource, so nobody but a person judges it. Read by hand."
+    },
+    {
+      "from": "check",
+      "match": "unsupported resource added: * (aws_eks_node_group)",
+      "why": "The product has no rule for this kind of resource, so nobody but a person judges it. Read by hand."
+    },
+    {
+      "from": "check",
+      "match": "unsupported resource added: * (aws_flow_log)",
+      "why": "The product has no rule for this kind of resource, so nobody but a person judges it. Read by hand."
+    },
+    {
+      "from": "check",
+      "match": "unsupported resource added: * (aws_kms_alias)",
+      "why": "The product has no rule for this kind of resource, so nobody but a person judges it. Read by hand."
+    },
+    {
+      "from": "check",
+      "match": "unsupported resource added: * (aws_kms_key)",
+      "why": "The product has no rule for this kind of resource, so nobody but a person judges it. Read by hand."
+    },
+    {
+      "from": "check",
+      "match": "unsupported resource added: * (aws_launch_template)",
+      "why": "The product has no rule for this kind of resource, so nobody but a person judges it. Read by hand."
+    },
+    {
+      "from": "check",
+      "match": "unsupported resource added: * (aws_nat_gateway)",
+      "why": "The product has no rule for this kind of resource, so nobody but a person judges it. Read by hand."
+    },
+    {
+      "from": "check",
+      "match": "unsupported resource added: * (aws_secretsmanager_secret)",
+      "why": "The product has no rule for this kind of resource, so nobody but a person judges it. Read by hand."
+    },
+    {
+      "from": "guardian",
+      "match": "CLOUDTRAIL_* not checked: incomplete reads: cloudtrail:trails",
+      "why": "CloudTrail belongs to the AWS account, not to this platform, and this code does not create it. Turn it on in the account before first use."
+    },
+    {
+      "from": "guardian",
+      "match": "EBS_SNAPSHOT_PUBLIC not checked: *",
+      "why": "The code makes no copy of a disk."
+    },
+    {
+      "from": "guardian",
+      "match": "ECS_* not checked: *",
+      "why": "The code makes nothing of ECS. Kubernetes runs the containers."
+    },
+    {
+      "from": "guardian",
+      "match": "ELB_* not checked: *",
+      "why": "The code makes no load balancer. How the API is reached from outside is not part of it."
+    },
+    {
+      "from": "guardian",
+      "match": "IAM_* not checked: *",
+      "why": "The guardian reads roles from a scan of an account, not from code. Read by hand: each role is trusted by one AWS service; the only policy of our own writes refused traffic into one log group; the others are the four AWS managed EKS policies."
+    },
+    {
+      "from": "guardian",
+      "match": "LAMBDA_* not checked: *",
+      "why": "The code makes no function."
+    },
+    {
+      "from": "guardian",
+      "match": "S3_* not checked: *",
+      "why": "The code makes no bucket."
+    },
+    {
+      "from": "guardian",
+      "match": "VPC_FLOW_LOGS_MISSING not checked: *",
+      "why": "The guardian takes this from a scan. The code turns the log of refused traffic on (network.tf)."
+    },
+    {
+      "from": "guardian",
+      "match": "WASTE_CLASSIC_LB_EMPTY not checked: *",
+      "why": "The code makes no load balancer."
+    },
+    {
+      "from": "guardian",
+      "match": "WASTE_LB_NO_HEALTHY_TARGETS not checked: *",
+      "why": "The code makes no load balancer."
+    },
+    {
+      "from": "guardian",
+      "match": "WASTE_UNUSED_EIP not checked: *",
+      "why": "The one public address belongs to the NAT gateway (network.tf)."
+    }
+  ]
+}
