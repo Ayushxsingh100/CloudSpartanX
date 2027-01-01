@@ -74,6 +74,11 @@ def _walk(filters: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
             yield from _walk(flt.get(key, []))
 
 
+def region_clouds(region: str) -> list[str]:
+    """The clouds whose regions are written like this one."""
+    return [cloud for cloud, form in _REGION_FORMS.items() if form.match(region)]
+
+
 def regions_not_of(policy: dict[str, Any], cloud: str) -> bool:
     """A rule about regions that names only regions of other clouds cannot judge this one."""
     named = [r for f in _walk(policy["filters"]) for r in f.get("regions", [])]

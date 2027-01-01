@@ -1,7 +1,10 @@
 """Second day, phase E: all clouds in one place. No real cloud was used: answers are made up."""
 
 import json
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from test_day2_C import SUB, _aws_snapshot, _Azure
@@ -346,3 +349,66 @@ def test_E_04_guard_rules_count_for_all_clouds_and_say_not_checked_where_they_ca
     last = listed[rules["ssh"]["id"]]["last_result"]
     assert last["status"] == "breach" and sorted(last["clouds"]) == ["aws", "azure", "gcp"], last
     assert sorted(listed[rules["google"]["id"]]["last_result"]["clouds"]) == ["gcp"]
+
+
+def test_E_05_sentences_name_their_clouds_and_old_sentences_give_the_same_rules(api, csx):
+    _, token = api.user("Sam Sentence")
+    base = f"/v1/projects/{api.project(token, 'words')}"
+
+    def read(words):
+        got = _ok(api(token, "POST", f"{base}/guard/read", {"words": words}))
+        rule = got["rule"] or {}
+        return got["status"], rule.get("template"), rule.get("params"), got["message"]
+
+    def rule(words):
+        status, template, params, message = read(words)
+        assert status == "rule", (words, status, message)
+        return template, params
+
+    def asked(words):
+        status, _, _, message = read(words)
+        assert status == "question", (words, status)
+        return message
+
+    # Written by hand from the point.
+    night = ("runs_at_night", {"timezone": "UTC", "clouds": ["azure"]})
+    assert rule("flag servers in Azure running at night in UTC") == night
+    assert rule("servers in Azure at night in UTC") == night
+    assert "time zone" in asked("servers in Azure at night")
+    assert rule("no Azure servers may run at night in Europe/Berlin")[1]["clouds"] == ["azure"]
+    assert rule("no database in Google Cloud may be public") == (
+        "no_public_rds",
+        {"clouds": ["gcp"]},
+    )
+    both = ("no_open_port", {"port": 22, "clouds": ["aws", "azure"]})
+    assert rule("port 22 must not be open to the internet on AWS and Azure") == both
+    assert rule("no storage account in Azure may be public") == (
+        "s3_block_public",
+        {"clouds": ["azure"]},
+    )
+    # A sentence that names no cloud gives the rule it gave before.
+    assert rule("port 22 must not be open to the internet") == ("no_open_port", {"port": 22})
+    assert rule("no server may run longer than 6 hours") == ("max_hours", {"hours": 6.0})
+    assert rule("no bucket may be public in any cloud") == ("s3_block_public", {})
+    away = {"resource": "aws.ec2", "regions": ["eu-west-1"]}
+    assert rule("flag servers outside eu-west-1") == ("outside_regions", away)
+    # A cloud that is not named, and that matters: the names of regions differ by little.
+    assert "Google Cloud" in asked("flag servers outside europe-west1")
+    assert "Azure" in asked("flag servers outside westeurope")
+    google = {"resource": "aws.ec2", "regions": ["europe-west1"], "clouds": ["gcp"]}
+    assert rule("flag servers in Google Cloud outside europe-west1") == ("outside_regions", google)
+    assert rule("flag servers in Azure outside westeurope")[1]["regions"] == ["westeurope"]
+    # What cannot be judged for the named cloud, or leaves a cloud out, is not made a rule.
+    assert "Azure" in asked("flag servers in Azure outside us-east-1")
+    assert "Azure" in asked("all databases in Azure must be encrypted")
+    assert "Google Cloud" in asked("only t3.micro servers are allowed in Google Cloud")
+    asked("no bucket may be public except in Azure")
+    asked("port 22 must not be open to the internet, but not in Azure")
+    # The command line reads the same.
+    status, told = csx("guard", "explain", "--rule", "no database in Azure may be public")
+    assert status == 0 and "It counts for:  Azure\n" in told, told
+    # The scorer of the 306 sentences: not worse than the 102 points it gave before.
+    scorer = [sys.executable, str(Path(__file__).resolve().parents[2] / "tools/dataset/score.py")]
+    done = subprocess.run(scorer, capture_output=True, text=True, check=True, timeout=300)
+    program = json.loads(done.stdout)["program"]
+    assert program["points"] >= 102 and program["wrong_rule"] == 0 and program["sentences"] == 306
