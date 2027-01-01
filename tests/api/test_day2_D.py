@@ -1,6 +1,8 @@
 """Second day, phase D: read Google Cloud. No real Google Cloud was used: answers are made up."""
 
+import json
 import re
+from urllib.parse import urlsplit
 
 import pytest
 from test_day2_C import _Azure
@@ -112,3 +114,83 @@ def test_D_01_google_gets_only_listed_reads_and_shares_the_guard_of_azure(csx, s
     for address in ("https://evil.test", "http://10.0.0.5:80", "http://127.0.0.1.evil.test"):
         with pytest.raises(gcp_client.GcpRefusedError):
             gcp_client.GcpClient(PROJECT, token=lambda: "t", simulate=address)
+
+
+RIGHTS = [  # written by hand: one right for each read of the list
+    "cloudasset.assets.searchAllIamPolicies",
+    "cloudsql.instances.list",
+    "compute.addresses.list",
+    "compute.disks.list",
+    "compute.firewalls.list",
+    "compute.instances.getEffectiveFirewalls",
+    "compute.instances.list",
+    "compute.networks.list",
+    "compute.subnetworks.list",
+    "iam.serviceAccounts.list",
+    "storage.buckets.getIamPolicy",
+    "storage.buckets.list",
+]
+
+
+def _path(read, **names):
+    return urlsplit(gcp_client.url_of(read, PROJECT, **names)).path
+
+
+def _said(told):
+    return dict(re.findall(r"^  (\w+:\w+) +(.+)$", told, re.M))
+
+
+def test_D_02_the_role_the_check_of_each_read_and_no_key_files(csx, server, monkeypatch, tmp_path):
+    status, told = csx("gcp", "connect", "template")
+    assert status == 0, told
+    role = json.loads(told[told.index("{") : told.rindex("}") + 1])
+    assert sorted(role["includedPermissions"]) == RIGHTS, role
+    for step in ("gcloud services enable", "gcloud iam roles create", "add-iam-policy-binding"):
+        assert step in told, step
+
+    fake = server()
+    monkeypatch.setenv("CSX_GCP_SIMULATE", fake.url)
+    denied = {"error": {"code": 403, "status": "PERMISSION_DENIED", "message": "x@y.test"}}
+    off = {"error": {"code": 403, "details": [{"reason": "SERVICE_DISABLED"}]}}
+    fake.answers[_path("compute:instances")] = (
+        200,
+        {},
+        {"items": {"zones/europe-west1-b": {"instances": [{"name": "web-1"}]}}},
+    )
+    one = _path("compute:effective_firewalls", zone="europe-west1-b", instance="web-1")
+    fake.answers[one] = (200, {}, {})
+    fake.answers[_path("compute:disks")] = (403, {}, denied)
+    fake.answers[_path("sql:instances")] = (403, {}, off)
+    status, told = csx("gcp", "connect", "check", "--project", PROJECT)
+    said = _said(told)
+    assert status == 2 and len(said) == 12, told
+    assert said["compute:disks"] == "refused" and said["sql:instances"] == "off", said
+    assert said["compute:instances"] == said["compute:effective_firewalls"] == "ok", said
+    # No bucket was listed, so the rights of a bucket could not be tried: that is not "ok".
+    assert said["storage:bucket_rights"].startswith("not tried"), said
+    assert "Simulated Google Cloud" in told and "x@y.test" not in told, told
+    assert all(method == "GET" and who == "Bearer simulated" for method, _, who in fake.seen)
+    status, told = csx("gcp", "connect", "check", "--project", "Not A Project")
+    assert status != 0 and "Next:" in told and "Traceback" not in told, told
+    fake.answers.clear()
+
+    # A key file is refused before anything is sent: named by the variable, or left where the
+    # Google command line keeps its sign-in.
+    monkeypatch.delenv("CSX_GCP_SIMULATE")
+    key = {"type": "service_account", "private_" + "key": "made up", "client_email": "a@b.test"}
+    path = tmp_path / "key.json"
+    path.write_text(json.dumps(key), encoding="utf-8")
+    config = tmp_path / "gcloud"
+    config.mkdir()
+    (config / "application_default_credentials.json").write_text(json.dumps(key), "utf-8")
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(config))
+    for named in (str(path), ""):
+        monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", named)
+        status, told = csx("gcp", "connect", "check", "--project", PROJECT)
+        assert status == 3 and "key file" in told and "Next:" in told, told
+        assert "made up" not in told and "a@b.test" not in told, told
+    # A short sign-in is taken. Nothing is asked of Google until the first read.
+    short = {"type": "authorized_user", "client_id": "i", "client_secret": "s"}
+    path.write_text(json.dumps({**short, "refresh_" + "token": "r"}), encoding="utf-8")
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(path))
+    assert gcp_client.client_for(PROJECT).project == PROJECT

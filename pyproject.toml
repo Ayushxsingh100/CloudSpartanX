@@ -28,6 +28,9 @@ api = [
 azure = [
     "azure-identity==1.27.1",
 ]
+gcp = [
+    "google-auth[requests]==2.63.7",
+]
 mcp = [
     "mcp==2.4.1",
 ]

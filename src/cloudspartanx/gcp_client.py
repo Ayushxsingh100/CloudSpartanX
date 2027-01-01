@@ -9,10 +9,12 @@ not used. ``searchAllIamPolicies`` of Cloud Asset is a ``GET`` and is used inste
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Final
 from urllib.parse import quote, urlencode
 
@@ -97,6 +99,105 @@ class GcpError(cloud_guard.CloudError):
     """A read that did not work. ``status`` is None when there was no answer."""
 
 
+class GcpOffError(GcpError):
+    """The service is not switched on for the project: its things are unknown, not absent."""
+
+
+# The words Google uses for a service that is not switched on. Not confirmed by a page of Google
+# that was read; any other refusal stays "refused", so nothing is ever taken as clean.
+_OFF: Final = ("SERVICE_DISABLED", "accessNotConfigured")
+
+
+def _switched_off(body: bytes) -> bool:
+    try:
+        error = json.loads(body)["error"]
+        parts = [*(error.get("details") or []), *(error.get("errors") or [])]
+        return any(part.get("reason") in _OFF for part in parts)
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return False
+
+
+# Sign-ins that Google itself renews and ends. A key file stays good until somebody deletes it.
+_SHORT: Final = (
+    "authorized_user",
+    "external_account",
+    "external_account_authorized_user",
+    "impersonated_service_account",
+)
+_NO_KEY: Final = (
+    "a key file is not accepted. Next: sign in with `gcloud auth application-default login`."
+)
+
+
+def sign_in_file() -> Path | None:
+    """The file the sign-in of Google would be read from, when there is one."""
+    named = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "")
+    if named:
+        return Path(named)
+    config = os.environ.get("CLOUDSDK_CONFIG", "")
+    if not config:
+        base = os.environ.get("APPDATA") if os.name == "nt" else None
+        config = str(Path(base) / "gcloud") if base else str(Path.home() / ".config" / "gcloud")
+    path = Path(config) / "application_default_credentials.json"
+    return path if path.is_file() else None
+
+
+def _short_sign_in(value: Any) -> bool:
+    """False for a key file, also for one that another sign-in starts from."""
+    if not isinstance(value, dict) or "private_key" in value:
+        return False
+    source = value.get("source_credentials")
+    return value.get("type") in _SHORT and (source is None or _short_sign_in(source))
+
+
+def _credentials() -> Any:
+    path = sign_in_file()
+    if path:  # looked at before the library of Google reads it
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            raise GcpError("the sign-in file cannot be read. Next: sign in again.") from None
+        if not _short_sign_in(value):
+            raise GcpError(_NO_KEY)
+    try:
+        import google.auth
+    except ImportError:
+        raise GcpError("google-auth is not installed. Next: pip install -e '.[gcp]'") from None
+    try:
+        if path:
+            return google.auth.load_credentials_from_file(str(path), scopes=[TOKEN_SCOPE])[0]
+        return google.auth.default(scopes=[TOKEN_SCOPE])[0]  # for example of the machine it is on
+    except Exception as exc:  # the text of a sign-in error can name people and projects
+        raise GcpError(
+            f"the sign-in did not work ({type(exc).__name__}). "
+            "Next: run `gcloud auth application-default login`."
+        ) from None
+
+
+def client_for(project: str) -> GcpClient:
+    """The client of one project: signed in at Google, or at the server that stands for it."""
+    simulate = simulated_server()
+    if simulate:  # never the real sign-in for a server that is not Google
+        return GcpClient(project, token=lambda: "simulated", simulate=simulate)
+    project_id(project)
+    credentials = _credentials()
+
+    def token() -> str:
+        try:
+            if not credentials.valid:
+                from google.auth.transport.requests import Request
+
+                credentials.refresh(Request())
+            return str(credentials.token)
+        except Exception as exc:
+            raise GcpError(
+                f"the sign-in did not work ({type(exc).__name__}). "
+                "Next: run `gcloud auth application-default login`."
+            ) from None
+
+    return GcpClient(project, token=token)
+
+
 _GOOGLE: Final = cloud_guard.Cloud("Google Cloud", GcpRefusedError, GcpError)
 
 
@@ -150,6 +251,8 @@ class GcpClient(cloud_guard.GuardedClient):
     def page(self, url: str) -> dict[str, Any]:
         """The answer of one address, as Google wrote it."""
         status, _headers, body = self.fetch(url)
+        if status != 200 and _switched_off(body):
+            raise GcpOffError("the service is switched off", status)
         data = self.read_json(status, body)
         if not isinstance(data, dict):
             raise self.unknown_form(status)
