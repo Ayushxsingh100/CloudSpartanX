@@ -221,3 +221,56 @@ def test_A_03_pages_for_approval_rules_and_overdue_emergencies(api, site):
         assert reason in late.inner_text()
     _sign_in_again(page, viewer)
     assert page.get_by_role("region", name="Emergencies nobody has checked").count() == 0
+
+
+def test_A_04_settings_for_ai(api, site, monkeypatch):
+    monkeypatch.setenv("CSX_AI_MODEL", "fake-model")  # nothing is asked: no AI worker runs
+    _, olga = api.user("Olga Owner")
+    pid = api.project(olga, "shop")
+    path = f"/v1/projects/{pid}"
+    viewer = _member(api, olga, pid, "viewer", "Vera Viewer")
+
+    def ask(name="daily-summary"):
+        return _ok(api(olga, "POST", f"{path}/ai/tasks/{name}", {}))["ai"]
+
+    page = site()
+    _enter(page, olga)
+    _open(page, "AI settings")
+    whole = page.get_by_role("region", name="The whole project")
+    whole.get_by_text("Used today: 0 of 100 requests").wait_for()
+    whole.get_by_label("Requests a day").fill("1")
+    whole.get_by_role("button", name="Save limits").click()
+    whole.get_by_text("Used today: 0 of 1 requests").wait_for()
+    assert ask()["state"] == "waiting"
+    assert ask()["reason"] == "the limit of requests of the project for today is reached"
+    page.reload()
+    _enter(page, olga)
+    _open(page, "AI settings")
+    whole.get_by_text("Used today: 1 of 1 requests").wait_for()
+
+    # A limit of the project can only be stricter than the one of the server.
+    whole.get_by_label("Requests a day").fill("100000")
+    whole.get_by_role("button", name="Save limits").click()
+    whole.get_by_text("Used today: 1 of 100 requests").wait_for()
+    summary = page.get_by_role("group", name="Summary of one day")
+    summary.get_by_label("Requests a day").fill("1")
+    summary.get_by_role("button", name="Save limits").click()
+    summary.get_by_text("of 1 requests").wait_for()
+    assert "of the task daily-summary" in ask()["reason"]
+    summary.get_by_role("button", name="Switch off").click()
+    summary.get_by_role("button", name="Switch on").wait_for()
+    assert ask()["reason"] == "AI is switched off for this task"
+    whole.get_by_role("button", name="Switch off all AI").click()
+    whole.get_by_role("button", name="Switch AI on again").wait_for()
+
+    status = _ok(api(olga, "GET", f"{path}/ai"))
+    assert status["all_switched_off"] is True
+    assert status["day_limits"]["requests_per_day"] == 100
+    task = next(t for t in status["tasks"] if t["name"] == "daily-summary")
+    assert (task["switched_off"], task["day_limits"]["requests_per_day"]) == (True, 1)
+
+    _sign_in_again(page, viewer)
+    _open(page, "AI settings")
+    whole.get_by_text("Used today:").wait_for()
+    assert page.get_by_role("button", name="Save limits").count() == 0
+    assert page.get_by_role("button", name="Switch off all AI").count() == 0

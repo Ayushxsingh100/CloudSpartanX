@@ -385,6 +385,13 @@ class DecideFixRequest(StrictModel):
     reason: str = Field(min_length=1, max_length=500)
 
 
+class AiLimitsRequest(StrictModel):
+    task: str = Field(min_length=1, max_length=40)  # "*" means the whole project
+    requests_per_day: int | None = Field(default=None, ge=0, le=1_000_000)
+    tokens_per_day: int | None = Field(default=None, ge=0, le=1_000_000_000)
+    usd_per_day: str | None = Field(default=None, pattern=r"^[0-9]{1,7}(\.[0-9]{1,4})?$")
+
+
 class AiSwitchRequest(StrictModel):
     task: str = Field(min_length=1, max_length=40)  # "*" means every task
     on: bool

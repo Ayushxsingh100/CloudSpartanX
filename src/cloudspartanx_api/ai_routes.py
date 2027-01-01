@@ -21,10 +21,11 @@ from cloudspartanx.ai_tasks import ANSWERS, TASKS, Task, TaskAnswer, clip, task_
 from cloudspartanx.clock import utc_now
 from cloudspartanx.explain import AI_LABEL
 from cloudspartanx_api import ai_facts
-from cloudspartanx_api.ai_config import AiConfig, load_ai_config
+from cloudspartanx_api.ai_config import AiConfig, Limit, load_ai_config
 from cloudspartanx_api.auth import Principal
 from cloudspartanx_api.db import append_audit_event, connect, tx_lock, user_tx
 from cloudspartanx_api.schemas import (
+    AiLimitsRequest,
     AiSwitchRequest,
     AiTaskRequest,
     ChatRequest,
@@ -55,13 +56,56 @@ def _use_shown(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _own_limits(cur: psycopg.Cursor[Any], pid: str) -> dict[str, dict[str, Any]]:
+    """The limits the Administrator of the project set. The task '*' is the whole project."""
+    cur.execute(
+        "SELECT task, requests_per_day, tokens_per_day, usd_per_day FROM ai_limits "
+        "WHERE project_id = %s",
+        (pid,),
+    )
+    return {r["task"]: r for r in cur.fetchall()}
+
+
+def _tighter(server: Limit | None, own: dict[str, Any] | None) -> Limit | None:
+    """The smaller of both for each part: a project never gets more than the server gives."""
+    if own is None:
+        return server
+    base = server or Limit()
+
+    def least(first: Any, second: Any) -> Any:
+        given = [v for v in (first, second) if v is not None]
+        return min(given) if given else None
+
+    return Limit(
+        least(base.requests_per_day, own["requests_per_day"]),
+        least(base.tokens_per_day, own["tokens_per_day"]),
+        least(base.usd_per_day, own["usd_per_day"]),
+    )
+
+
+def _limits_shown(limit: Limit, own: dict[str, Any] | None) -> dict[str, Any]:
+    return {
+        "requests_per_day": limit.requests_per_day,
+        "tokens_per_day": limit.tokens_per_day,
+        "usd_per_day": None if limit.usd_per_day is None else str(limit.usd_per_day),
+        "set_here": own is not None,
+    }
+
+
 def _over_limit(
     cur: psycopg.Cursor[Any], cfg: AiConfig, pid: str, task: Task, tokens: int, cost: Any
 ) -> str:
     """Why no model may be asked, or an empty text. The caller holds the lock of the project."""
-    checks = (("the project", cfg.project, None), (f"the task {task.name}", None, task.name))
+    own = _own_limits(cur, pid)
+    checks = (
+        ("the project", _tighter(cfg.project, own.get("*")), None),
+        (
+            f"the task {task.name}",
+            _tighter(cfg.tasks.get(task.name), own.get(task.name)),
+            task.name,
+        ),
+    )
     for what, limit, name in checks:
-        limit = limit or cfg.tasks.get(task.name)
         if limit is None:
             continue
         used = _used(cur, pid, name)
@@ -180,12 +224,19 @@ def add_ai_routes(
         with connect(require_db()) as conn, user_tx(conn, principal.user_id) as cur:
             _require_project_access(cur, principal, pid, action="read")
             off = _switched_off(cur, pid)
+            own = _own_limits(cur, pid)
+            whole = _tighter(cfg.project, own.get("*")) or cfg.project
             tasks = [
                 task.to_dict()
                 | {
                     "on": cfg.model_on and not off & {"*", task.name},
                     "switched_off": task.name in off,
                     "used_today": _use_shown(_used(cur, pid, task.name)),
+                    "day_limits": _limits_shown(
+                        _tighter(cfg.tasks.get(task.name) or cfg.project, own.get(task.name))
+                        or cfg.project,
+                        own.get(task.name),
+                    ),
                 }
                 for task in TASKS.values()
             ]
@@ -195,6 +246,7 @@ def add_ai_routes(
             "model": cfg.model,
             "all_switched_off": "*" in off,
             "used_today": used,
+            "day_limits": _limits_shown(whole, own.get("*")),
             "tasks": tasks,
         }
 
@@ -231,6 +283,44 @@ def add_ai_routes(
                 target_id=body.task,
             )
         return {"task": body.task, "on": body.on, "stopped": stopped}
+
+    @app.put("/v1/projects/{project_id}/ai/limits")
+    def set_limits(
+        project_id: str, body: AiLimitsRequest, principal: Principal = Depends(get_principal)
+    ) -> dict[str, Any]:
+        """Limits of this project. With nothing given, only the limits of the server count."""
+        pid = _parse_uuid(project_id)
+        if body.task != "*" and body.task not in TASKS:
+            raise ApiError(404, "not_found", "Not found")
+        values = (body.requests_per_day, body.tokens_per_day, body.usd_per_day)
+        with connect(require_db()) as conn, user_tx(conn, principal.user_id) as cur:
+            _require_project_access(cur, principal, pid, action="admin")
+            tx_lock(cur, "ai", pid)
+            if all(v is None for v in values):
+                cur.execute(
+                    "DELETE FROM ai_limits WHERE project_id = %s AND task = %s", (pid, body.task)
+                )
+            else:
+                cur.execute(
+                    """
+                    INSERT INTO ai_limits (project_id, task, requests_per_day, tokens_per_day,
+                      usd_per_day, changed_by) VALUES (%s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (project_id, task) DO UPDATE SET
+                      requests_per_day = EXCLUDED.requests_per_day,
+                      tokens_per_day = EXCLUDED.tokens_per_day,
+                      usd_per_day = EXCLUDED.usd_per_day,
+                      changed_by = EXCLUDED.changed_by, changed_at = now()
+                    """,
+                    (pid, body.task, *values, principal.user_id),
+                )
+            append_audit_event(
+                cur,
+                project_id=pid,
+                actor_id=principal.user_id,
+                action="ai.limits_set",
+                target_id=body.task,
+            )
+        return {"task": body.task}
 
     @app.post("/v1/projects/{project_id}/ai/tasks/{task_name}")
     def run_task(

@@ -363,6 +363,7 @@ TABLE = [
     ("POST", _P + "/fixes/{fix_id}/merged", "write_ops", None),
     ("GET", _P + "/ai", "read", None),
     ("PUT", _P + "/ai/switch", "admin", {"task": "*", "on": True}),
+    ("PUT", _P + "/ai/limits", "admin", {"task": "*"}),
     ("POST", _P + "/ai/tasks/{task_name}", "read", {}),
     ("GET", _P + "/ai/runs/{run_id}", "read", None),
     ("POST", _P + "/chat", "read", {"question": "what is open"}),

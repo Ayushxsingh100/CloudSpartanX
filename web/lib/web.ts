@@ -333,3 +333,27 @@ export const readEmergencyFix = shape({
   emergency_reason: text,
   emergency_review: amount,
 });
+
+const readUse = shape({ requests: count, tokens: count, usd: amount, usd_known_part: text });
+const readDayLimits = shape({
+  requests_per_day: count,
+  tokens_per_day: count,
+  usd_per_day: amount,
+  set_here: flag,
+});
+export const readAiStatus = shape({
+  model_on: flag,
+  model: text,
+  all_switched_off: flag,
+  used_today: readUse,
+  day_limits: readDayLimits,
+  tasks: list(
+    shape({
+      name: text,
+      title: text,
+      switched_off: flag,
+      used_today: readUse,
+      day_limits: readDayLimits,
+    })
+  ),
+});
