@@ -790,4 +790,4 @@ def test_C_07_open_ports_follow_the_order_of_the_rules_and_both_groups(
     snap = json.loads(out.read_text(encoding="utf-8"))
     # The card with no group at all needs none to be read: it stays open. No other does.
     assert status == 2 and {row[1] for row in _found(snap)} == {"oldaddress"}, _found(snap)
-    assert "network card open: port 22 " in " | ".join(snap["not_checked"]), snap["not_checked"]
+    assert "network card open: ports 22, " in " | ".join(snap["not_checked"]), snap["not_checked"]
