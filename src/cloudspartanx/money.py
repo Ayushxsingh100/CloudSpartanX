@@ -376,6 +376,12 @@ def cost_today(
     }
 
 
+def _place(snapshot: Mapping[str, Any], part: Mapping[str, Any]) -> str:
+    """The region of AWS. Azure and Google Cloud are read whole: their cloud is named with it."""
+    cloud = cloud_of(snapshot)
+    return str(part["region"]) if cloud == "aws" else f"{cloud} {part['region']}"
+
+
 def totals_of(snapshots: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """``cost_today`` of several accounts and regions together."""
     if not snapshots:
@@ -383,12 +389,18 @@ def totals_of(snapshots: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     parts = [cost_today(snap) for snap in snapshots]
     hourly = Decimal(0)
     by_kind: dict[str, Decimal] = {}
-    for snap in snapshots:
+    by_cloud: dict[str, Decimal] = {}
+    unsure: dict[str, bool] = {}
+    for snap, part in zip(snapshots, parts, strict=True):
+        cloud = cloud_of(snap)
+        by_cloud.setdefault(cloud, Decimal(0))
+        unsure[cloud] = unsure.get(cloud, False) or part["at_least"]
         prices = load_region_prices(str(snap.get("region") or ""))
         for rec in snap.get("resources") or []:
             for line in resource_lines(rec, prices):
                 if line.hourly is not None:
                     hourly += line.hourly
+                    by_cloud[cloud] += line.hourly
                     by_kind[line.kind] = by_kind.get(line.kind, Decimal(0)) + line.hourly
     at_least = any(p["at_least"] for p in parts)
     total = _amounts(hourly)
@@ -397,12 +409,24 @@ def totals_of(snapshots: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "monthly_label": f"{'at least ' if at_least else ''}${total['monthly_usd']}/month",
         "at_least": at_least,
         "by_kind": {kind: _amounts(value) for kind, value in sorted(by_kind.items())},
+        "clouds": {
+            cloud: {**_amounts(value), "at_least": unsure[cloud]}
+            for cloud, value in sorted(by_cloud.items())
+        },
         "regions": sorted({p["region"] for p in parts}),
-        "price_dates": {p["region"]: p["price_date"] for p in parts},
+        "price_dates": {
+            _place(s, p): p["price_date"] for s, p in zip(snapshots, parts, strict=True)
+        },
         "unknown": sorted(
             (u for p in parts for u in p["unknown"]), key=lambda u: (u["name"], u["key"])
         ),
-        "not_read": sorted({f"{p['region']}: {r}" for p in parts for r in p["not_read"]}),
+        "not_read": sorted(
+            {
+                f"{_place(s, p)}: {r}"
+                for s, p in zip(snapshots, parts, strict=True)
+                for r in p["not_read"]
+            }
+        ),
         "items": sorted(
             (i for p in parts for i in p["items"]),
             key=lambda x: (-_d(x["hourly_usd"]), x["key"]),

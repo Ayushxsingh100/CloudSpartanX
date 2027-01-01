@@ -412,3 +412,121 @@ def test_E_05_sentences_name_their_clouds_and_old_sentences_give_the_same_rules(
     done = subprocess.run(scorer, capture_output=True, text=True, check=True, timeout=300)
     program = json.loads(done.stdout)["program"]
     assert program["points"] >= 102 and program["wrong_rule"] == 0 and program["sentences"] == 306
+
+
+def _priced(cloud, at, **gap):
+    """One resource of one cloud with a price that is shipped. With a gap, its read failed."""
+    account = {"aws": "a", "azure": "b", "gcp": "c"}[cloud] * 64
+    service, kind, read, region, aws_id, attributes = {
+        "aws": (
+            "ec2",
+            "volume",
+            "ec2:volumes",
+            "us-east-1",
+            "vol-1",
+            {"size": 100, "volume_type": "gp3", "state": "in-use"},
+        ),
+        "azure": (
+            "network",
+            "public_address",
+            "network:public_addresses",
+            "westeurope",
+            "ip1",
+            {"sku": "Standard", "allocation": "Static"},
+        ),
+        "gcp": (
+            "compute",
+            "disk",
+            "compute:disks",
+            "us-central1",
+            "d1",
+            {"size_gb": 100, "type": "pd-ssd"},
+        ),
+    }[cloud]
+    reads = {
+        "aws": [
+            "ec2:instances",
+            "ec2:volumes",
+            "rds:db_instances",
+            "ec2:nat_gateways",
+            "ec2:addresses",
+            "elbv2:load_balancers",
+            "elb:load_balancers",
+        ],
+        "azure": ["compute:virtual_machines", "compute:disks", "network:public_addresses"],
+        "gcp": ["compute:instances", "compute:disks", "compute:addresses"],
+    }[cloud]
+    where = region if cloud == "aws" else "all"
+    key = f"{cloud}:{account}:{region if cloud == 'aws' else 'all'}:{service}:{kind}:{aws_id}"
+    record = {
+        "key": key,
+        "service": service,
+        "resource_type": kind,
+        "aws_id": aws_id,
+        "region": region,
+        "name": aws_id,
+        "read": read,
+        "attributes": attributes,
+    }
+    body = {
+        "schema": "cloudspartanx-snapshot-1",
+        "captured_at": at.isoformat(),
+        "account_hash": account,
+        "account_last4": "0000",
+        "region": where,
+        "coverage": {r: "failed" if gap and r == read else "complete" for r in reads},
+        "resources": [] if gap else [record],
+        "not_checked": [],
+        "findings": [],
+    }
+    return body if cloud == "aws" else {**body, "cloud": cloud}
+
+
+def test_E_06_money_has_one_total_with_the_part_of_each_cloud_and_says_at_least(api, site):
+    _, token = api.user("Mo Money")
+    pid = api.project(token, "money")
+    base = f"/v1/projects/{pid}"
+    now = datetime.now(UTC).replace(microsecond=0)
+    first = now.replace(hour=0, minute=0, second=0) - timedelta(days=1)
+    at = [first + timedelta(hours=4 * n) for n in range(13) if first + timedelta(hours=4 * n) < now]
+    at.append(now - timedelta(seconds=30))
+    for cloud in ("aws", "azure", "gcp"):
+        for moment in at:
+            _ok(api(token, "POST", f"{base}/snapshots", _priced(cloud, moment)))
+    money = _ok(api(token, "GET", f"{base}/money"))
+    today = money["today"]
+    # By hand: 100 GiB gp3 at 0.08; one address at 0.005 an hour; 100 GiB pd-ssd at 0.17.
+    assert (today["monthly_usd"], today["at_least"]) == ("28.65", False), today
+    parts = {c: (p["monthly_usd"], p["at_least"]) for c, p in today["clouds"].items()}
+    assert parts == {"aws": ("8.00", False), "azure": ("3.65", False), "gcp": ("17.00", False)}
+    day = money["days"]["days"][0]
+    assert (day["day"], day["cost_usd"], day["at_least"]) == (
+        first.date().isoformat(),
+        "0.94",
+        False,
+    )
+    parts = {c: (p["cost_usd"], p["at_least"]) for c, p in day["clouds"].items()}
+    assert parts == {"aws": ("0.26", False), "azure": ("0.12", False), "gcp": ("0.56", False)}
+    month = money["forecast"]
+    start = now.replace(day=1, hour=0, minute=0, second=0)
+    hours = (at[-1] - max(start, first)).total_seconds() / 3600
+    by_hand = {"aws": 8 / 730, "azure": 0.005, "gcp": 17 / 730}
+    for cloud, hourly in by_hand.items():
+        assert abs(float(month["clouds"][cloud]["measured_usd"]) - hourly * hours) <= 0.01, month
+    assert abs(float(month["measured_usd"]) - sum(by_hand.values()) * hours) <= 0.02, month
+
+    # Azure cannot be read any more: its part and the total say "at least", the others do not.
+    _ok(api(token, "POST", f"{base}/snapshots", _priced("azure", now, failed=True)))
+    money = _ok(api(token, "GET", f"{base}/money"))
+    today = money["today"]
+    assert today["monthly_label"] == "at least $25.00/month" and today["at_least"], today
+    flags = {c: p["at_least"] for c, p in today["clouds"].items()}
+    assert flags == {"aws": False, "azure": True, "gcp": False}, today["clouds"]
+    assert today["clouds"]["azure"]["monthly_usd"] == "0.00" and month["clouds"], today
+    page = site()
+    _enter(page, token)
+    _open(page, "Spending")
+    page.get_by_role("heading", name="Today").wait_for()
+    told = _text(page)
+    assert "AWS: $8.00 a month" in told and "Azure: at least $0.00 a month" in told, told
+    assert "Google Cloud: $17.00 a month" in told and "at least $25.00/month" in told, told

@@ -33,6 +33,7 @@ export const readMoney = shape({
       items: list(shape({ key: text, name: text, resource_type: text, monthly_usd: text })),
       unknown: list(shape({ key: text, name: text, why: text })),
       not_read: list(text),
+      clouds: record(shape({ monthly_usd: text, at_least: flag })),
     })
   ),
   emergency: maybe(
@@ -56,6 +57,8 @@ export const readMoney = shape({
       month: text,
       status: text,
       measured_usd: text,
+      measured_at_least: flag,
+      clouds: record(shape({ measured_usd: text, at_least: flag })),
       budget_usd: amount,
       over_budget: maybe(flag),
       complete_days: count,
@@ -68,7 +71,14 @@ export const readMoney = shape({
     shape({
       total_usd: text,
       at_least: flag,
-      days: list(shape({ day: text, cost_usd: text, complete: flag })),
+      days: list(
+        shape({
+          day: text,
+          cost_usd: text,
+          complete: flag,
+          clouds: record(shape({ cost_usd: text, at_least: flag })),
+        })
+      ),
     })
   ),
 });

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { CloudChoice, CloudTag } from "@/components/Cloud";
 import { Loaded, PlatformPage, useAction, useLoad, type PlatformContext } from "@/components/Platform";
 import { call, isExample } from "@/lib/api";
-import { cloudOf, kindName, plain } from "@/lib/platform";
+import { CLOUDS, cloudOf, kindName, plain, type Cloud } from "@/lib/platform";
 import { anything } from "@/lib/shape";
 import { readMoney, readWhatIf, readWhy } from "@/lib/web";
 
@@ -137,6 +137,21 @@ function kindOf(key: string, type: string): string {
   return cloud === "aws" ? plain(type) : kindName(cloud, key.split(":")[3] ?? "", type);
 }
 
+const least = (unsure: boolean) => (unsure ? "at least " : "");
+
+/** The part of each cloud in a total. */
+function Parts<T>({ parts, say }: { parts: Record<string, T>; say: (part: T) => string }) {
+  return (
+    <ul className="plain-list muted">
+      {Object.entries(parts).map(([cloud, part]) => (
+        <li key={cloud}>
+          {CLOUDS[cloud as Cloud] ?? cloud}: {say(part)}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function Money({ c }: { c: PlatformContext }) {
   const url = `${c.base}/money`;
   const { value, again } = useLoad(url, (signal) => call(url, readMoney, { signal }));
@@ -160,6 +175,10 @@ function Money({ c }: { c: PlatformContext }) {
                 ${m.today.daily_usd} a day, ${m.today.hourly_usd} an hour
                 {m.today.at_least ? ", at least: not all prices or reads are known" : ""}.
               </p>
+              <Parts
+                parts={m.today.clouds}
+                say={(p) => `${least(p.at_least)}$${p.monthly_usd} a month`}
+              />
               <ul>
                 {m.today.items
                   .filter((i) => chosen(i.key))
@@ -185,7 +204,13 @@ function Money({ c }: { c: PlatformContext }) {
           {m.forecast ? (
             <section className="card">
               <h2>This month ({m.forecast.month})</h2>
-              <p>Measured so far: ${m.forecast.measured_usd}.</p>
+              <p>
+                Measured so far: {least(m.forecast.measured_at_least)}${m.forecast.measured_usd}.
+              </p>
+              <Parts
+                parts={m.forecast.clouds}
+                say={(p) => `${least(p.at_least)}$${p.measured_usd} so far`}
+              />
               <p>
                 {m.forecast.status === "ok"
                   ? `Forecast: $${m.forecast.middle_usd} (between $${m.forecast.low_usd} and $${m.forecast.high_usd}).`
@@ -203,6 +228,9 @@ function Money({ c }: { c: PlatformContext }) {
                   <li key={d.day}>
                     {d.day}: ${d.cost_usd}
                     {d.complete ? "" : " (the day is not complete)"}
+                    {Object.keys(d.clouds).length > 1 ? (
+                      <Parts parts={d.clouds} say={(p) => `${least(p.at_least)}$${p.cost_usd}`} />
+                    ) : null}
                   </li>
                 ))}
               </ul>
