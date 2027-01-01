@@ -109,11 +109,19 @@ def _report(snapshot: dict[str, Any], path: Path) -> bool:
         print(f"  {read:32} {state:9} {count}")
     complete = all(state == "complete" for state in snapshot["coverage"].values())
     if not complete:
-        print("Missing (unknown, not clean):")
+        missing = [r for r, state in snapshot["coverage"].items() if state != "complete"]
+        print(f"Missing (unknown, not clean): {', '.join(missing)}")
+    names = {r["key"]: r["name"] for r in snapshot["resources"]}
+    print(f"Problems: {len(snapshot['findings'])}")
+    for finding in snapshot["findings"]:
+        name = names.get(finding["resource_key"], "")
+        print(f"  {finding['severity']:8} {finding['rule']} {finding['cause']} {name}")
+    if snapshot["not_checked"]:
+        print("Not checked (unknown, not clean):")
         for line in snapshot["not_checked"]:
             print(f"  {line}")
     print(f"Written: {path}")
-    return complete
+    return complete and not snapshot["not_checked"]
 
 
 def run_scan(args: argparse.Namespace) -> int:
@@ -141,9 +149,8 @@ def run_scan(args: argparse.Namespace) -> int:
             path = Path(args.snapshot_out)
         write_snapshot(snapshot, path)
         complete = _report(snapshot, path) and complete
-    print("Problems were not looked for.")
     if not complete:
-        print("Next: azure connect check, then scan again.")
+        print("Next: look at what was not checked. `azure connect check` tries every read.")
         return 2
     return 0
 

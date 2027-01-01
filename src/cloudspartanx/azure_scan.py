@@ -14,6 +14,7 @@ from collections.abc import Iterator
 from typing import Any, Final
 
 from cloudspartanx import clock
+from cloudspartanx.azure_checks import judge
 from cloudspartanx.azure_client import (
     READS,
     AzureClient,
@@ -202,8 +203,10 @@ class _Scan:
                 {
                     "subnet_ids": self.references(properties.get("subnets")),
                     "interface_ids": self.references(properties.get("networkInterfaces")),
+                    "rules_told": isinstance(properties.get("securityRules"), list),
                 },
             )
+            own = self.records[-1] if group else None
             for field, is_default in (("securityRules", False), ("defaultSecurityRules", True)):
                 if not isinstance(properties.get(field), list):
                     if not is_default:  # without its rules nothing is known about the group
@@ -211,17 +214,19 @@ class _Scan:
                         self.coverage[read] = "partial"
                     continue
                 for rule in _dicts(properties[field]):
-                    self._rule(read, rule, group, item.get("location"), is_default)
+                    added = self._rule(read, rule, group, item.get("location"), is_default)
+                    if not added and own:  # a rule that was not read could have closed a port
+                        own["attributes"]["rules_told"] = False
 
     def _rule(
         self, read: str, rule: dict[str, Any], group: str | None, location: Any, is_default: bool
-    ) -> None:
+    ) -> str | None:
         of = _dict(rule.get("properties"))
         sources = _one_or_many(of, "sourceAddressPrefix", "sourceAddressPrefixes")
         targets = _one_or_many(of, "destinationAddressPrefix", "destinationAddressPrefixes")
         source_groups = self.references(of.get("sourceApplicationSecurityGroups"))
         target_groups = self.references(of.get("destinationApplicationSecurityGroups"))
-        self.add(
+        return self.add(
             "network",
             "security_rule",
             read,
@@ -463,7 +468,7 @@ def scan_azure(client: AzureClient) -> dict[str, Any]:
             }.get(read)
             if rules:  # rules of servers that were not listed were not read either
                 scan.failed(rules, exc)
-    return {
+    snapshot = {
         "schema": SNAPSHOT_SCHEMA,
         "cloud": "azure",
         "captured_at": captured.isoformat(),
@@ -475,3 +480,7 @@ def scan_azure(client: AzureClient) -> dict[str, Any]:
         "not_checked": sorted(set(scan.not_checked)),
         "findings": [],
     }
+    findings, unjudged = judge(snapshot)
+    snapshot["findings"] = findings
+    snapshot["not_checked"] = sorted(set(scan.not_checked) | set(unjudged))
+    return snapshot

@@ -223,7 +223,12 @@ AZURE_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
             "network:virtual_networks",
             "network_id address_prefixes security_group_id",
         ),
-        ("network", "security_group", "network:security_groups", "subnet_ids interface_ids"),
+        (
+            "network",
+            "security_group",
+            "network:security_groups",
+            "subnet_ids interface_ids rules_told",
+        ),
         (
             "network",
             "security_rule",

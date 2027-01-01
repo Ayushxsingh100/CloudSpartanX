@@ -191,7 +191,7 @@ class StartCheckRequest(StrictModel):
 
 
 class SnapshotFindingInput(StrictModel):
-    resource_key: str = Field(min_length=1, max_length=500)
+    resource_key: str = Field(min_length=1, max_length=900)  # ids of Azure are long
     rule: str = Field(min_length=1, max_length=120)
     cause: str = Field(min_length=1, max_length=500)
     severity: Literal["Critical", "High", "Medium", "Low"]

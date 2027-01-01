@@ -657,3 +657,137 @@ def test_C_06_many_subscriptions_each_with_its_own_state_and_no_full_number(
         "scan", "--azure", "--subscription", SUB, "--subscription", other, "--snapshot-out", out
     )
     assert status == 3 and "--out" in told, told
+
+
+def _allow(priority, ports, source="*", access="Allow", **more):
+    rule = {
+        "direction": "Inbound",
+        "access": access,
+        "priority": priority,
+        "protocol": "Tcp",
+        "sourcePortRange": "*",
+        "destinationAddressPrefix": "*",
+        **more,
+    }
+    rule["sourceAddressPrefixes" if isinstance(source, list) else "sourceAddressPrefix"] = source
+    rule["destinationPortRanges" if isinstance(ports, list) else "destinationPortRange"] = ports
+    return rule
+
+
+def _deny(priority, ports, source="*"):
+    return _allow(priority, ports, source, access="Deny")
+
+
+def _cards(fake, cases, unused=()):
+    """Each case: name -> (rules of the subnet group, rules of the card group, public IP or None).
+
+    None for rules means that there is no group at that place. "missing" names a group that the
+    list of groups does not hold.
+    """
+    net = "Microsoft.Network"
+    groups, subnets, cards, addresses = [], [], [], []
+
+    def group(name, rules):
+        if rules is None:
+            return {}
+        gid = _id("g", net, "networkSecurityGroups", name)
+        if rules != "missing":
+            listed = [
+                _item(f"{gid}/securityRules/r{n}", rule) for n, rule in enumerate(rules, start=1)
+            ]
+            default = _item(gid + "/defaultSecurityRules/DenyAll", _deny(65500, "*"))
+            groups.append(_item(gid, {"securityRules": listed, "defaultSecurityRules": [default]}))
+        return {"networkSecurityGroup": {"id": gid}}
+
+    for number, (name, (outer, inner, public)) in enumerate(cases.items(), start=1):
+        subnet = _id("g", net, "virtualNetworks", "v", "subnets", name)
+        subnets.append(_item(subnet, {"addressPrefix": "10.0.0.0/16", **group("s-" + name, outer)}))
+        setting = {"subnet": {"id": subnet}, "privateIPAddress": f"10.0.{number}.4"}
+        if public:
+            address = _id("g", net, "publicIPAddresses", name)
+            addresses.append(_item(address, {}, sku={"name": public}))
+            setting["publicIPAddress"] = {"id": address}
+        card = _id("g", net, "networkInterfaces", name)
+        cards.append(
+            _item(
+                card, {"ipConfigurations": [{"properties": setting}], **group("c-" + name, inner)}
+            )
+        )
+    for name, rules in unused:
+        group(name, rules)
+    network = _id("g", net, "virtualNetworks", "v")
+    _listed(fake, "network:virtual_networks", _item(network, {"subnets": subnets}))
+    _listed(fake, "network:security_groups", *groups)
+    _listed(fake, "network:interfaces", *cards)
+    _listed(fake, "network:public_addresses", *addresses)
+
+
+def _found(snap):
+    names = {r["key"]: (r["resource_type"], r["name"]) for r in snap["resources"]}
+    return sorted((*names[f["resource_key"]], f["rule"], f["cause"]) for f in snap["findings"])
+
+
+def test_C_07_open_ports_follow_the_order_of_the_rules_and_both_groups(
+    api, csx, azure, monkeypatch, tmp_path
+):
+    fake = azure()
+    monkeypatch.setenv("CSX_AZURE_SIMULATE", fake.url)
+    web = [_allow(100, "22")]
+    cases = {
+        "open": (None, web, "Standard"),
+        "denyfirst": (None, [_deny(100, "22", "Internet"), _allow(200, "22")], None),
+        "allowfirst": (None, [_allow(100, "22", "Internet"), _deny(200, "22")], None),
+        "narrowdeny": (None, [_deny(100, "22", "203.0.113.0/24"), _allow(200, "22")], None),
+        "range": (None, [_allow(100, "3000-4000", "Internet")], None),
+        "lists": (None, [_allow(100, ["5432", "8080"], ["10.0.0.0/8", "0.0.0.0/0"])], None),
+        "inside": (None, [_allow(100, "22", "VirtualNetwork")], None),
+        "tag": (None, [_allow(100, "22", "Storage")], None),
+        "fewpeople": (None, [_allow(100, "22", "203.0.113.0/24")], None),
+        "carddenies": (web, [], None),
+        "subnetdenies": ([], web, None),
+        "bothallow": (web, web, None),
+        "otherhost": (None, [_allow(100, "22", destinationAddressPrefix="10.9.9.9")], None),
+        "udp": (None, [_allow(100, "22", protocol="Udp")], None),
+        "nogroup": (None, None, "Standard"),
+        "oldaddress": (None, None, "Basic"),
+        "unread": ("missing", web, None),
+    }
+    _cards(fake, cases, unused=[("spare", [_allow(100, "3389")])])
+    out = tmp_path / "azure.json"
+    status, told = csx("scan", "--azure", "--subscription", SUB, "--snapshot-out", out)
+    snap = json.loads(out.read_text(encoding="utf-8"))
+    ssh, db = "SSH_OPEN_TO_INTERNET", "DATABASE_PORT_OPEN_TO_INTERNET"
+    rdp = "RDP_OPEN_TO_INTERNET"
+    every = [(ssh, 22), (rdp, 3389)] + [(db, n) for n in (1433, 1521, 3306, 5432, 6379, 27017)]
+    # Worked out by hand, rule by rule.
+    expected = [
+        ("interface", "open", ssh, "port=22"),
+        ("interface", "allowfirst", ssh, "port=22"),
+        ("interface", "narrowdeny", ssh, "port=22"),
+        ("interface", "range", rdp, "port=3389"),
+        ("interface", "range", db, "port=3306"),
+        ("interface", "lists", db, "port=5432"),
+        ("interface", "bothallow", ssh, "port=22"),
+        ("security_group", "spare", rdp, "port=3389"),
+        *[("interface", "oldaddress", rule, f"port={port}") for rule, port in every],
+    ]
+    assert _found(snap) == sorted(expected), told
+    said = " | ".join(snap["not_checked"])
+    assert "network card tag: port 22 " in said and "network card unread: port 22 " in said, said
+    for name in ("denyfirst", "inside", "fewpeople", "carddenies", "subnetdenies", "nogroup"):
+        assert f"card {name}:" not in said, said
+    severity = {(f["severity"], f["internet_reachable"]) for f in snap["findings"]}
+    assert severity == {("High", True), ("Medium", None), ("Medium", False)}, severity
+    assert status == 2 and "SSH_OPEN_TO_INTERNET" in told and "Not checked" in told, told
+    _, token = api.user("Nia Net")
+    pid = api.project(token, "ports")
+    _ok(api(token, "POST", f"/v1/projects/{pid}/snapshots", snap))
+    listed = _ok(api(token, "GET", f"/v1/projects/{pid}/findings"))["items"]
+    assert len(listed) == len(expected), len(listed)
+    # Without the groups nothing is judged, and nothing is called clean.
+    fake.answers[_provider_path("network:security_groups")] = (403, {}, {})
+    status, told = csx("scan", "--azure", "--subscription", SUB, "--snapshot-out", out)
+    snap = json.loads(out.read_text(encoding="utf-8"))
+    # The card with no group at all needs none to be read: it stays open. No other does.
+    assert status == 2 and {row[1] for row in _found(snap)} == {"oldaddress"}, _found(snap)
+    assert "network card open: port 22 " in " | ".join(snap["not_checked"]), snap["not_checked"]
