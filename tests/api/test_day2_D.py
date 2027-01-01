@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
@@ -723,3 +724,79 @@ def test_D_08_the_map_says_what_depends_on_it_and_why_or_unknown(
     answer, _rows = touched(key["global/networks/main"], part)
     assert answer["impact_level"] == "unknown", answer
     assert "compute:instances" in " ".join(answer["incomplete_reasons"]), answer
+
+
+def test_D_09_google_findings_live_the_whole_life_everywhere(
+    api, csx, server, monkeypatch, tmp_path
+):
+    fake = server()
+    monkeypatch.setenv("CSX_GCP_SIMULATE", fake.url)
+    _estate(fake)
+    _rights(fake, _binding("roles/viewer", "user:a@b.test"))
+    _say(fake, "sql:instances", {})
+    _say(fake, "storage:bucket_rights", {}, bucket="shop-files")
+    out, data = tmp_path / "gcp.json", tmp_path / "data"
+    _, token = api.user("Gil Life")
+    pid = api.project(token, "glife")
+    shut = [_fw("admin", ["22"], ("10.0.0.0/8",))]
+    open_rules = [_fw("admin", ["22"])]
+
+    def rules_are(rules):
+        fake.answers[_path("compute:firewalls")] = (200, {}, {"items": rules})
+        _zoned(fake, "compute:instances", "instances", zones__europe_west1_b=[_vm("web-1")])
+
+    def scan(rules, refused=False):
+        rules_are(rules)
+        if refused:
+            fake.answers[_path("compute:firewalls")] = (403, {}, {})
+        time.sleep(0.05)  # every scan is newer than the one before
+        csx("scan", "--gcp", "--project", PROJECT, "--snapshot-out", out)
+        _ok(api(token, "POST", f"/v1/projects/{pid}/snapshots", json.loads(out.read_text())))
+        status, told = csx("findings", "--data", data, "--snapshot", out)
+        assert status == 0, told
+        items = _ok(api(token, "GET", f"/v1/projects/{pid}/findings"))["items"]
+        kept = json.loads((data / "finding-states.json").read_text())["findings"].values()
+        server_side = sorted((f["rule"], f["state"]) for f in items)
+        assert server_side == sorted((f["rule"], f["state"]) for f in kept), (server_side, told)
+        return server_side
+
+    ssh = "SSH_OPEN_TO_INTERNET"
+    assert scan(open_rules) == [(ssh, "open")]
+    # Read only in part: nothing is solved. Read, but not to be judged: nothing is solved either.
+    assert scan(open_rules, refused=True) == [(ssh, "open")]
+    assert scan([_fw("admin", ["22"], ("nonsense",))]) == [(ssh, "open")]
+    assert scan(shut) == [(ssh, "fixed")]
+    assert scan(open_rules) == [(ssh, "reopened")]
+    finding = _ok(api(token, "GET", f"/v1/projects/{pid}/findings"))["items"][0]["id"]
+    until = (datetime.now(UTC) + timedelta(days=3)).isoformat()
+    body = {"reason": "a test machine", "expires_at": until}
+    _ok(api(token, "POST", f"/v1/projects/{pid}/findings/{finding}/suppress", body))
+    rules_are(open_rules)
+    csx("scan", "--gcp", "--project", PROJECT, "--snapshot-out", out)
+    _ok(api(token, "POST", f"/v1/projects/{pid}/snapshots", json.loads(out.read_text())))
+    states = _ok(api(token, "GET", f"/v1/projects/{pid}/findings"))["items"]
+    assert [(f["rule"], f["state"]) for f in states] == [(ssh, "suppressed")], states
+    # A file that cannot be judged is refused, not taken as nothing to say.
+    bad = json.loads(out.read_text())
+    for record in bad["resources"]:
+        if record["resource_type"] == "firewall":
+            record["attributes"]["network_id"] = ["a", "b"]
+    assert api(token, "POST", f"/v1/projects/{pid}/snapshots", bad)[0] == 400
+    status, told = csx("ask", "how many high findings are there?", "--snapshot", out)
+    assert status == 0 and "1 High findings" in told and "Sources:" in told, told
+    # The watch: says it once, keeps it while it cannot judge, and says when it is solved.
+    watch = ("watch", "--gcp", "--gcp-project", PROJECT, "--data", tmp_path / "watch", "--once")
+    said = []
+    for rules in (open_rules, open_rules, [_fw("admin", ["22"], ("nonsense",))], shut):
+        rules_are(rules)
+        status, told = csx(*watch)
+        said.append(
+            [line for line in told.splitlines() if line.startswith("Message:") and ssh in line]
+        )
+        _, now_open = csx("watch", "status", "--data", tmp_path / "watch")
+        said[-1].append(now_open.strip().splitlines()[-1])
+    assert len(said[0]) == 2 and said[0][-1] == "1 open problem(s).", said
+    assert said[1] == said[2] == ["1 open problem(s)."], said
+    assert len(said[3]) == 2 and said[3][-1] == "0 open problem(s).", said
+    status, told = csx(*watch, "--rules", out)
+    assert status == 3 and "AWS" in told, told

@@ -5,10 +5,11 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from cloudspartanx.azure_cli import report
+from cloudspartanx.azure_cli import report, write_cloud_scan_set
 from cloudspartanx.finding_states import Store
 from cloudspartanx.gcp_client import (
     READS,
@@ -118,6 +119,19 @@ def try_reads(client: GcpClient) -> dict[str, str]:
         except GcpRefusedError as exc:
             told[read] = f"failed ({exc})"
     return {read: told[read] for read in READS}
+
+
+def watch_scan(asked: list[str]) -> Callable[[Path], Path]:
+    """For ``watch --gcp``: one round reads each project into a scan set."""
+    if not asked:
+        raise ValueError("--gcp needs --gcp-project")
+    clients = [client_for(value) for value in dict.fromkeys(map(project_id, asked))]
+
+    def scan(folder: Path) -> Path:
+        snapshots = [scan_gcp(client) for client in clients]
+        return write_cloud_scan_set("gcp", snapshots, folder)
+
+    return scan
 
 
 def run_gcp(args: argparse.Namespace) -> int:

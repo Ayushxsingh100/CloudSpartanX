@@ -12,8 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
-from cloudspartanx import clock
-from cloudspartanx.azure_checks import judge
+from cloudspartanx import clock, cloud_judges
 from cloudspartanx.findings_lifecycle import FindingRecord, apply_scan_to_findings
 from cloudspartanx.history import append_event
 from cloudspartanx.snapshot import cloud_of
@@ -109,7 +108,7 @@ class Store:
         }
         observed = list(snapshot.get("findings") or [])
         cloud = cloud_of(dict(snapshot))
-        unjudged = judge(dict(snapshot))[2] if cloud == "azure" else frozenset()
+        unjudged = cloud_judges.unjudged(dict(snapshot))
         updated, events = apply_scan_to_findings(
             records,
             observed,

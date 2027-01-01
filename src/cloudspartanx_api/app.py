@@ -449,14 +449,15 @@ def _start_numbers(database_url: str) -> None:
             _NUMBERS_SERVER.append(server)
 
 
-def _azure_unjudged(snapshot: dict[str, Any]) -> frozenset[tuple[str, str]]:
-    """What the Azure snapshot cannot call solved. A file that cannot be judged is refused."""
-    from cloudspartanx.azure_checks import judge
+def _cloud_unjudged(snapshot: dict[str, Any]) -> frozenset[tuple[str, str]]:
+    """What a snapshot of Azure or Google cannot call solved. One that cannot be judged is
+    refused."""
+    from cloudspartanx import cloud_judges
 
     try:
-        return judge(snapshot)[2]
+        return cloud_judges.unjudged(snapshot)
     except (AttributeError, KeyError, TypeError, ValueError):
-        raise ApiError(400, "invalid_request", "The Azure resources cannot be judged") from None
+        raise ApiError(400, "invalid_request", "The resources cannot be judged") from None
 
 
 def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = None) -> FastAPI:
@@ -1872,10 +1873,8 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 )
                 id_by_fp[fr["fingerprint"]] = str(fr["id"])
 
-            if body.cloud == "azure":  # the rules of a project are about AWS
-                guard_found, not_judged = [], _azure_unjudged(clean_payload)
-            elif body.cloud == "gcp":
-                guard_found, not_judged = [], frozenset()
+            if body.cloud != "aws":  # the rules of a project are about AWS
+                guard_found, not_judged = [], _cloud_unjudged(clean_payload)
             else:
                 guard_found, not_judged = run_rules_on_upload(cur, pid, clean_payload, captured_at)
             all_found = [*body.findings, *guard_found]

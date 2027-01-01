@@ -183,26 +183,30 @@ def watch_scan(asked: list[str]) -> Callable[[Path], Path]:
     clients = [client_for(value) for value in dict.fromkeys(map(subscription_id, asked))]
 
     def scan(folder: Path) -> Path:
-        entries = []
-        for client in clients:
-            snapshot = scan_azure(client)
-            name = f"azure-{snapshot['account_hash'][:16]}.json"
-            path = write_snapshot(snapshot, folder / name)
-            complete = all(v == "complete" for v in snapshot["coverage"].values())
-            entries.append(
-                {
-                    "account_hash": snapshot["account_hash"],
-                    "account_last4": snapshot["account_last4"],
-                    "region": "all",
-                    "state": "complete" if complete else "partial",
-                    "snapshot_file": name,
-                    "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-                }
-            )
-        index = {"schema": SCAN_SET_SCHEMA, "captured_at": clock.utc_now().isoformat()}
-        return write_scan_set({**index, "entries": entries, "findings": []}, folder)
+        return write_cloud_scan_set("azure", [scan_azure(client) for client in clients], folder)
 
     return scan
+
+
+def write_cloud_scan_set(cloud: str, snapshots: list[dict[str, Any]], folder: Path) -> Path:
+    """One scan set of the accounts of a cloud that has no regions to tell apart."""
+    entries = []
+    for snapshot in snapshots:
+        name = f"{cloud}-{snapshot['account_hash'][:16]}.json"
+        path = write_snapshot(snapshot, folder / name)
+        complete = all(v == "complete" for v in snapshot["coverage"].values())
+        entries.append(
+            {
+                "account_hash": snapshot["account_hash"],
+                "account_last4": snapshot["account_last4"],
+                "region": "all",
+                "state": "complete" if complete else "partial",
+                "snapshot_file": name,
+                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            }
+        )
+    index = {"schema": SCAN_SET_SCHEMA, "captured_at": clock.utc_now().isoformat()}
+    return write_scan_set({**index, "entries": entries, "findings": []}, folder)
 
 
 def run_azure(args: argparse.Namespace) -> int:

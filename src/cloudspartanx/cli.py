@@ -123,14 +123,18 @@ def _watch_rounds(args: argparse.Namespace) -> int:
     from cloudspartanx.watch_round import run_round
     from cloudspartanx.watcher import WatchLock
 
-    if sum((bool(args.fake), bool(args.aws), bool(args.azure))) != 1:
-        raise ValueError("give exactly one of --fake, --aws or --azure")
-    if args.azure and (args.rules or args.connections or args.region):
-        raise ValueError("--rules, --connections and --region are for AWS, not for --azure")
+    if sum((bool(args.fake), bool(args.aws), bool(args.azure), bool(args.gcp))) != 1:
+        raise ValueError("give exactly one of --fake, --aws, --azure or --gcp")
+    if (args.azure or args.gcp) and (args.rules or args.connections or args.region):
+        raise ValueError("--rules, --connections and --region are for AWS only")
+    if args.gcp_project and not args.gcp:
+        raise ValueError("--gcp-project needs --gcp")
     every = _every(args.every)
     data_dir = Path(args.data)
     if args.azure:
         scan = azure_cli.watch_scan(args.subscription or [])
+    elif args.gcp:
+        scan = gcp_cli.watch_scan(args.gcp_project or [])
     else:
         scan = _watch_scan(args, with_rules=bool(args.rules))
     wished = _scan_wish(args.project) if args.project else None
@@ -153,9 +157,13 @@ def _watch_rounds(args: argparse.Namespace) -> int:
                         "Azure"
                         if args.azure
                         else (
-                            "all connections"
-                            if args.connections
-                            else ", ".join(args.region or ["us-east-1"])
+                            "Google Cloud"
+                            if args.gcp
+                            else (
+                                "all connections"
+                                if args.connections
+                                else ", ".join(args.region or ["us-east-1"])
+                            )
                         )
                     ),
                 )
@@ -287,7 +295,7 @@ def _cmd_watch(args: argparse.Namespace) -> int:
                         or row["resource_key"].endswith(f":{args.resource}")
                     )
                 ]
-                if not keys and not args.resource.startswith(("aws:", "azure:")):
+                if not keys and not args.resource.startswith(("aws:", "azure:", "gcp:")):
                     raise ValueError(
                         "this rule has no open problem on this resource. See: watch status"
                     )
@@ -1946,6 +1954,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_watch.add_argument("--aws", action="store_true", help="Read a real AWS account")
     p_watch.add_argument("--profile", help="AWS profile name, with --aws")
     p_watch.add_argument("--azure", action="store_true", help="Read Azure subscriptions")
+    p_watch.add_argument("--gcp", action="store_true", help="Read Google Cloud projects")
+    p_watch.add_argument(
+        "--gcp-project", action="append", help="Google Cloud project id (may be repeated)"
+    )
     p_watch.add_argument(
         "--subscription", action="append", help="Azure subscription id (may be repeated)"
     )

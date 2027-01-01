@@ -11,9 +11,8 @@ from typing import Any, Final
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from cloudspartanx import clock
+from cloudspartanx import clock, cloud_judges
 from cloudspartanx.aws_session import error_code
-from cloudspartanx.azure_checks import judge
 from cloudspartanx.guard_rules import load_rules_file, reads_of, run_rule
 from cloudspartanx.guardian_checks import BY_ID, PUBLIC_DATA
 from cloudspartanx.identity import GLOBAL_SERVICES
@@ -28,7 +27,7 @@ from cloudspartanx.money_history import (
 )
 from cloudspartanx.notifier import NotifierChannel
 from cloudspartanx.scan_set import load_scan_set
-from cloudspartanx.snapshot import cloud_of, states_that_count
+from cloudspartanx.snapshot import states_that_count
 from cloudspartanx.watcher import WatchObservation, WatchStore
 
 _HOUR_RULES = ("max_hours", "gpu_max_hours")
@@ -257,7 +256,7 @@ def finding_parts(index_path: Path, now: datetime, store: WatchStore) -> list[Pa
         if snap is None:
             continue
         found = set()
-        unjudged = judge(snap)[2] if cloud_of(snap) == "azure" else frozenset()
+        unjudged = cloud_judges.unjudged(snap)
         for finding in snap.get("findings") or []:
             found.add((finding["rule"], finding["resource_key"]))
             part.observations.append(
