@@ -669,7 +669,8 @@ def test_25_17_keyboard_only_and_no_serious_accessibility_problem(api, site):
     _settled(page)
     _tab_to(page, "Findings")
     page.keyboard.press("Enter")
-    page.get_by_role("link", name="SSH open to internet").first.wait_for()
+    # The dashboard has a link of the same name: wait for what only the list of findings has.
+    page.get_by_role("columnheader", name="Score").wait_for()
     _tab_to(page, "SSH open to internet")
     page.keyboard.press("Enter")
     page.get_by_role("heading", name="What you can do").wait_for()

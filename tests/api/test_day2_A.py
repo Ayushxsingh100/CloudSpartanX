@@ -3,6 +3,8 @@
 import io
 import json
 import os
+import shutil
+import socket
 import subprocess
 import sys
 import tarfile
@@ -16,10 +18,12 @@ from pathlib import Path
 import psycopg
 import pytest
 import test_day_24 as tools
+from conftest import _Pages, _Server
 from test_day_25 import (
     ACCOUNT,
     NEW,
     OLD,
+    PAGES,
     _enter,
     _finding,
     _fix,
@@ -973,3 +977,94 @@ def test_A_10_a_database_of_main_goes_up_down_and_up(api, tmp_path):
     finally:
         with psycopg.connect(f"{server}/postgres", autocommit=True) as conn:
             conn.execute(f"DROP DATABASE {name} WITH (FORCE)")
+
+
+def test_A_11_no_file_is_refused_and_no_page_forgets_the_token(api, site):
+    # The first cause: the web server of the tests let only 5 connections wait. A refused file
+    # makes the website load the whole page again, and then the typed token is gone.
+    server = _Server(("127.0.0.1", 0), _Pages)  # busy: it takes nothing yet
+    waiting = []
+    try:
+        for _ in range(40):
+            waiting.append(socket.create_connection(server.server_address, timeout=2))
+    finally:
+        for one in waiting:
+            one.close()
+        server.server_close()
+    assert len(waiting) == 40
+
+    # The second cause: the build started one worker for every processor and ran out of memory.
+    asked = "import('./next.config.mjs').then(c => console.log(c.default.experimental?.cpus))"
+    node = subprocess.run(
+        [shutil.which("node"), "-e", asked],
+        cwd=ROOT / "web",
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert node.stdout.strip() == "4"
+
+    _, owner = api.user("Olive Owner")
+    api.project(owner)
+    page = site()
+    _enter(page, owner)
+    loads = []
+    page.on("request", lambda r: loads.append(r.url) if r.resource_type == "document" else None)
+    for name in PAGES:
+        api.sql("DELETE FROM rate_limits")  # as if a minute passed
+        _open(page, name)
+    assert loads == []  # no page was loaded whole, so nobody was signed out
+    assert page.get_by_label("API token").count() == 0
+
+
+def test_A_11_names_are_found_without_asking_about_every_project(api):
+    """The pages of the website took longer with every run, until the browser gave up."""
+    mia_id, mia = api.user("Mia Owner")
+    pid = api.project(mia, "shop")
+    oid = _ok(api(mia, "GET", "/v1/projects"))["items"][0]["organisation_id"]
+    vic_id, vic = api.user("Vic Viewer")
+    bo_id, _bo = api.user("Bo Blocked")
+    for who in (vic_id, bo_id):
+        body = {"user_id": who, "role": "viewer"}
+        _ok(api(mia, "PUT", f"/v1/projects/{pid}/members/{who}", body))
+    tina_id, tina = api.user("Tina Team")
+    team = _ok(api(mia, "POST", f"/v1/organisations/{oid}/teams", {"name": "Ops"}), 201)["id"]
+    _ok(api(mia, "PUT", f"/v1/projects/{pid}/teams/{team}", {"role": "approver"}))
+    _ok(api(mia, "PUT", f"/v1/organisations/{oid}/teams/{team}/members/{tina_id}"))
+    api.sql(
+        "INSERT INTO organisation_blocked (organisation_id, user_id) VALUES (%s, %s)", (oid, bo_id)
+    )
+    sid, stranger = api.user("Sam Stranger")
+    for n in range(20):
+        api.project(stranger, f"other{n}")
+
+    def seen_by(user_id):
+        """The people this person sees, and how often the database looked up a role for that."""
+        with psycopg.connect(api.owner_url) as conn, conn.cursor() as cur:
+            cur.execute("SET track_functions = 'all'")
+            cur.execute("SELECT set_config('app.user_id', %s, true)", (user_id,))
+            cur.execute("SET LOCAL ROLE csx_api")
+            cur.execute("SELECT id FROM users")
+            people = {str(r[0]) for r in cur.fetchall()}
+            cur.execute("RESET ROLE")
+            cur.execute(
+                "SELECT coalesce(sum(calls), 0) FROM pg_stat_xact_user_functions "
+                "WHERE funcname = 'csx_roles_raw'"
+            )
+            looked = cur.fetchone()[0]
+            cur.execute("SELECT count(*) FROM users")
+            return people, looked, cur.fetchone()[0]
+
+    together = {mia_id, vic_id, tina_id}
+    for asks, sees in (
+        (vic_id, together),
+        (tina_id, together),
+        (mia_id, together | {bo_id}),  # who runs the organisation also sees who is blocked
+        (sid, {sid}),
+        (bo_id, {bo_id}),
+    ):
+        people, looked, everybody = seen_by(asks)
+        assert people == sees, asks
+        # one or two projects of one's own: a few looks for each person, however many projects
+        projects = 20 if asks == sid else 1
+        assert looked <= 2 * projects * everybody + 10, (asks, looked, everybody)
