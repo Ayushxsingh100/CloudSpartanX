@@ -10,9 +10,11 @@ Every user-facing message calls this a "simulated deploy".
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import itertools
 import json
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -194,12 +196,19 @@ def _state_resource_from_addr(full_addr: str, attrs: dict[str, Any]) -> dict[str
     return _state_resource(rtype, rname, attrs)
 
 
+def _seed_ids(name: str) -> None:
+    from moto.moto_api._internal import mock_random
+
+    mock_random.seed(int.from_bytes(hashlib.sha256(name.encode("utf-8")).digest()[:8], "big"))
+
+
 def simulated_deploy(
     code_dir: Path,
     *,
     session: boto3.Session | None = None,
     state_dir: Path | None = None,
     region: str = _DEFAULT_REGION,
+    stable_ids: bool = False,
 ) -> SimulatedDeployResult:
     """Deploy a Terraform folder into an active moto session and write a v4 state file."""
     if not is_moto_active(session):
@@ -244,13 +253,27 @@ def simulated_deploy(
     for res in resources:
         by_type.setdefault(res.resource_type, []).append(res)
 
+    steps = itertools.count()
+
+    def each(resource_type: str) -> Iterator[Resource]:
+        """The resources of one type. With stable IDs the same address gets the same IDs."""
+        step = next(steps)
+        for item in by_type.get(resource_type, []):
+            if stable_ids:
+                _seed_ids(f"{step}:{item.address}")
+            yield item
+
+    if stable_ids:
+        _seed_ids("the account itself")
+        ec2.describe_vpcs()  # the simulated account makes its default network now
+
     id_map: dict[str, str] = {}
     name_map: dict[str, str] = {}
     state_resources: list[dict[str, Any]] = []
     inline_rule_groups: dict[str, str] = {}
 
     # 1. VPCs
-    for res in by_type.get("aws_vpc", []):
+    for res in each("aws_vpc"):
         cidr = _attr(res, "cidr_block", id_map, name_map, "10.0.0.0/16")
         resp = ec2.create_vpc(CidrBlock=str(cidr))
         vpc_id = resp["Vpc"]["VpcId"]
@@ -262,7 +285,7 @@ def simulated_deploy(
         )
 
     # 2. Subnets, Internet Gateways, Security Groups
-    for res in by_type.get("aws_subnet", []):
+    for res in each("aws_subnet"):
         vpc_id = _attr(res, "vpc_id", id_map, name_map)
         cidr = _attr(res, "cidr_block", id_map, name_map)
         kwargs: dict[str, Any] = {"VpcId": str(vpc_id), "CidrBlock": str(cidr)}
@@ -279,7 +302,7 @@ def simulated_deploy(
             )
         )
 
-    for res in by_type.get("aws_internet_gateway", []):
+    for res in each("aws_internet_gateway"):
         igw_id = ec2.create_internet_gateway()["InternetGateway"]["InternetGatewayId"]
         vpc_id = _attr(res, "vpc_id", id_map, name_map)
         if vpc_id:
@@ -291,7 +314,7 @@ def simulated_deploy(
             )
         )
 
-    for res in by_type.get("aws_security_group", []):
+    for res in each("aws_security_group"):
         vpc_id = _attr(res, "vpc_id", id_map, name_map)
         sg_name = _attr(res, "name", id_map, name_map) or res.address.split(".", 1)[1]
         desc = _attr(res, "description", id_map, name_map) or f"Simulated SG {sg_name}"
@@ -317,7 +340,7 @@ def simulated_deploy(
         )
 
     # Apply inline SG rules after all SG IDs exist
-    for res in by_type.get("aws_security_group", []):
+    for res in each("aws_security_group"):
         sg_id = id_map[res.address]
         for direction, fn in (
             ("ingress", ec2.authorize_security_group_ingress),
@@ -337,7 +360,7 @@ def simulated_deploy(
                         inline_rule_groups[rid] = sg_id
 
     # 3. Route tables
-    for res in by_type.get("aws_route_table", []):
+    for res in each("aws_route_table"):
         vpc_id = _attr(res, "vpc_id", id_map, name_map)
         rtb_id = ec2.create_route_table(VpcId=str(vpc_id))["RouteTable"]["RouteTableId"]
         routes = _attr(res, "route", id_map, name_map) or []
@@ -361,7 +384,7 @@ def simulated_deploy(
         )
 
     # 4. Route table associations, DB subnet groups, Security group rules
-    for res in by_type.get("aws_route_table_association", []):
+    for res in each("aws_route_table_association"):
         subnet_id = _attr(res, "subnet_id", id_map, name_map)
         rtb_id = _attr(res, "route_table_id", id_map, name_map)
         assoc_id = ec2.associate_route_table(SubnetId=str(subnet_id), RouteTableId=str(rtb_id))[
@@ -375,7 +398,7 @@ def simulated_deploy(
             )
         )
 
-    for res in by_type.get("aws_db_subnet_group", []):
+    for res in each("aws_db_subnet_group"):
         sg_name = _attr(res, "name", id_map, name_map) or res.address.split(".", 1)[1]
         subnet_ids = _attr(res, "subnet_ids", id_map, name_map) or []
         rds.create_db_subnet_group(
@@ -391,7 +414,7 @@ def simulated_deploy(
             )
         )
 
-    for res in by_type.get("aws_security_group_rule", []):
+    for res in each("aws_security_group_rule"):
         rule_type = str(_attr(res, "type", id_map, name_map, "ingress")).lower()
         sg_id = str(_attr(res, "security_group_id", id_map, name_map))
         rule_dict = {
@@ -428,7 +451,7 @@ def simulated_deploy(
         )
 
     # 5. EC2 instances and RDS DB instances
-    for res in by_type.get("aws_instance", []):
+    for res in each("aws_instance"):
         ami = _attr(res, "ami", id_map, name_map, "ami-0123456789abcdef0")
         itype = _attr(res, "instance_type", id_map, name_map, "t3.micro")
         subnet_id = _attr(res, "subnet_id", id_map, name_map)
@@ -447,7 +470,7 @@ def simulated_deploy(
         id_map[res.address] = inst_id
         state_resources.append(_state_resource_from_addr(real_addr(res.address), {"id": inst_id}))
 
-    for res in by_type.get("aws_db_instance", []):
+    for res in each("aws_db_instance"):
         identifier = _attr(res, "identifier", id_map, name_map) or res.address.split(".", 1)[1]
         engine = _attr(res, "engine", id_map, name_map, "postgres")
         db_class = _attr(res, "instance_class", id_map, name_map, "db.t3.micro")
@@ -478,7 +501,7 @@ def simulated_deploy(
         )
 
     # 6. S3 buckets, public access blocks, ACLs, policies
-    for res in by_type.get("aws_s3_bucket", []):
+    for res in each("aws_s3_bucket"):
         bucket = _attr(res, "bucket", id_map, name_map) or res.address.split(".", 1)[1]
         s3.create_bucket(Bucket=str(bucket))
         id_map[res.address] = str(bucket)
@@ -486,7 +509,7 @@ def simulated_deploy(
             _state_resource_from_addr(real_addr(res.address), {"id": str(bucket)})
         )
 
-    for res in by_type.get("aws_s3_bucket_public_access_block", []):
+    for res in each("aws_s3_bucket_public_access_block"):
         bucket = str(_attr(res, "bucket", id_map, name_map))
         cfg = {
             "BlockPublicAcls": bool(_attr(res, "block_public_acls", id_map, name_map, False)),
@@ -503,14 +526,14 @@ def simulated_deploy(
             _state_resource_from_addr(real_addr(res.address), {"id": bucket, **del_flags})
         )
 
-    for res in by_type.get("aws_s3_bucket_acl", []):
+    for res in each("aws_s3_bucket_acl"):
         bucket = str(_attr(res, "bucket", id_map, name_map))
         acl = str(_attr(res, "acl", id_map, name_map, "private"))
         with contextlib.suppress(Exception):
             s3.put_bucket_acl(Bucket=bucket, ACL=acl)
         state_resources.append(_state_resource_from_addr(real_addr(res.address), {"id": bucket}))
 
-    for res in by_type.get("aws_s3_bucket_policy", []):
+    for res in each("aws_s3_bucket_policy"):
         bucket = str(_attr(res, "bucket", id_map, name_map))
         pol = _attr(res, "policy", id_map, name_map)
         pol_str = pol if isinstance(pol, str) else json.dumps(pol)
@@ -518,7 +541,7 @@ def simulated_deploy(
         state_resources.append(_state_resource_from_addr(real_addr(res.address), {"id": bucket}))
 
     # 7. IAM roles, managed policies, inline policies, attachments
-    for res in by_type.get("aws_iam_role", []):
+    for res in each("aws_iam_role"):
         rname = str(_attr(res, "name", id_map, name_map) or res.address.split(".", 1)[1])
         assume = _attr(res, "assume_role_policy", id_map, name_map)
         assume_str = assume if isinstance(assume, str) else json.dumps(assume)
@@ -527,7 +550,7 @@ def simulated_deploy(
         name_map[res.address] = rname
         state_resources.append(_state_resource_from_addr(real_addr(res.address), {"id": rname}))
 
-    for res in by_type.get("aws_iam_policy", []):
+    for res in each("aws_iam_policy"):
         pname = str(_attr(res, "name", id_map, name_map) or res.address.split(".", 1)[1])
         pol = _attr(res, "policy", id_map, name_map)
         pol_str = pol if isinstance(pol, str) else json.dumps(pol)
@@ -540,7 +563,7 @@ def simulated_deploy(
         ("aws_iam_user_policy", "user", iam.put_user_policy, "UserName"),
         ("aws_iam_group_policy", "group", iam.put_group_policy, "GroupName"),
     ):
-        for res in by_type.get(rtype, []):
+        for res in each(rtype):
             owner = str(_attr(res, key_attr, id_map, name_map))
             pname = str(_attr(res, "name", id_map, name_map) or res.address.split(".", 1)[1])
             pol = _attr(res, "policy", id_map, name_map)
@@ -552,7 +575,7 @@ def simulated_deploy(
                 _state_resource_from_addr(real_addr(res.address), {"id": state_id})
             )
 
-    for res in by_type.get("aws_iam_role_policy_attachment", []):
+    for res in each("aws_iam_role_policy_attachment"):
         role = str(_attr(res, "role", id_map, name_map))
         arn = str(_attr(res, "policy_arn", id_map, name_map))
         with contextlib.suppress(Exception):

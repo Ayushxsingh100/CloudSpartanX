@@ -1,5 +1,87 @@
 # CloudSpartanX User Guide
 
+## One story: from the first start to Trusted
+
+You see the whole way once: find a problem, repair the code, approve the repair, and prove with a
+new scan that the problem is gone. You need no AWS account: the AWS in this story is simulated. A
+test runs these commands word by word.
+
+Install it once (Python 3.12), in the folder of the repository:
+
+```text
+python -m pip install -e ./engine
+python -m pip install -e ".[fake,api]"
+python -m pip install pixeltable-pgserver==0.7.2
+```
+
+**Window 1.** Start the product. Leave this window open.
+
+```powershell
+python tools/try_locally.py
+```
+
+It shows an API token and the ID of your first project, then `Ready.`
+
+**Window 2.** Run the next commands here. Put your own values where you see `<...>`.
+
+1. Say where the API is and who you are.
+
+```powershell
+$env:CSX_API_URL = "http://127.0.0.1:8000"
+$env:CSX_API_TOKEN = "<token>"
+```
+
+2. Scan the simulated AWS account that is built from the demo code, and upload the result.
+
+```powershell
+cloudspartanx scan --fake --code demo/terraform --snapshot-out .cloudspartanx/before.json
+cloudspartanx upload --project <project> --snapshot .cloudspartanx/before.json
+```
+
+The upload lists the open problems. One says `SSH_OPEN_TO_INTERNET`: anybody can try to sign in to
+your server. Its ID is `<finding>` in the next step.
+
+3. The folder `demo/terraform-repaired` holds the repaired code. Let the
+server check the change and ask for its approval.
+
+```powershell
+cloudspartanx approval request --project <project> --old demo/terraform --new demo/terraform-repaired --resource aws_security_group_rule.app_ssh_public --kind close_ssh --finding <finding>
+```
+
+Only a change with the check result Pass is registered. The answer shows the ID of the change
+(`<fix>`) and its version (`<version>`).
+
+4. Approve exactly this version. With more than one member, another person must approve.
+
+```powershell
+cloudspartanx approval approve --project <project> --id <fix> --version <version> --reason "SSH must not be open to everybody"
+```
+
+5. Right before you apply the change, ask if exactly this code is approved. Then apply it in your
+own way (the product never changes a cloud) and say that it is done.
+
+```powershell
+cloudspartanx approval verify --project <project> --id <fix> --old demo/terraform --new demo/terraform-repaired
+cloudspartanx approval merged --project <project> --id <fix>
+```
+
+6. Scan again. Here the scan reads the simulated account that is built from the repaired code.
+
+```powershell
+cloudspartanx scan --fake --code demo/terraform-repaired --snapshot-out .cloudspartanx/after.json
+cloudspartanx upload --project <project> --snapshot .cloudspartanx/after.json
+cloudspartanx approval list --project <project>
+```
+
+The problem is no longer in the list, and the change is `trusted`. Nothing but a complete, later
+scan can say that.
+
+When you are done, press Ctrl+C in window 1. Then stop the database:
+
+```text
+python tools/local_db.py stop
+```
+
 ## Local checks (no AWS account needed)
 
 ```powershell

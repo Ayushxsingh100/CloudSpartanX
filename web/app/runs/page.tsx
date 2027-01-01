@@ -39,7 +39,7 @@ export default function RunsPage() {
       .order("created_at", { ascending: false });
     setLoading(false);
     if (fetchError) {
-      setError(fetchError.message);
+      setError(`${fetchError.message}. Reload the page and try again.`);
       return;
     }
     setRuns((data ?? []) as RunRow[]);
@@ -85,7 +85,7 @@ export default function RunsPage() {
     event.target.value = ""; // so the same file can be chosen again
     if (!file) return;
     if (file.size > MAX_UPLOAD_BYTES) {
-      setUploadError("File is too large. Maximum size is 500 KB.");
+      setUploadError("File is too large. Choose a run file of 500 KB at most.");
       return;
     }
     try {
@@ -98,7 +98,7 @@ export default function RunsPage() {
       }
       setPendingRun(checked.run);
     } catch {
-      setUploadError("The selected file is not valid JSON.");
+      setUploadError("The selected file is not valid JSON. Choose a file made by `cloudspartanx export`.");
     }
   }
 
@@ -110,7 +110,7 @@ export default function RunsPage() {
     const { error: insertError } = await supabase.from("runs").insert({ run: pendingRun });
     setSaving(false);
     if (insertError) {
-      setUploadError(insertError.message);
+      setUploadError(`${insertError.message}. Choose the file again and try again.`);
       return;
     }
     setPendingRun(null);
@@ -124,7 +124,7 @@ export default function RunsPage() {
     if (!window.confirm("Delete this run? This cannot be undone.")) return;
     const { error: delError } = await supabase.from("runs").delete().eq("id", id);
     if (delError) {
-      setError(delError.message);
+      setError(`${delError.message}. Reload the page and try again.`);
       return;
     }
     setRuns((prev) => prev.filter((row) => row.id !== id));

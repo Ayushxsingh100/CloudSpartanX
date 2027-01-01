@@ -13,7 +13,7 @@ import { readFindingPage } from "@/lib/web";
 
 const ACTIONS: Record<string, string> = {
   accept: "Accept it for some time (form above).",
-  register_fix: "Register a fix with the command `cloudspartanx approval request`.",
+  register_fix: "Register a fix on the page Jobs, or with the command `cloudspartanx approval request`.",
   decide_fix: "Approve or reject a registered fix.",
 };
 

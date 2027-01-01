@@ -192,6 +192,7 @@ def _scan_wish(project: str) -> Any:
             return datetime.fromisoformat(at) if at else None
         except (ApiClientError, ValueError, TypeError) as exc:
             print(f"Cannot ask for scan wishes: {_safe_reason(exc)}", file=sys.stderr)
+            print("Next: check CSX_API_URL and CSX_API_TOKEN. The watch goes on.", file=sys.stderr)
             return None
 
     return wanted
@@ -558,7 +559,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             from cloudspartanx.fake_aws import simulated_deploy
 
             with mock_aws():
-                deployed = simulated_deploy(code_dir)
+                deployed = simulated_deploy(code_dir, stable_ids=True)
                 scan = scan_aws(deployed.session, include_extended=extended)
                 state_path = Path(args.state) if args.state else deployed.state_path
                 smap = load_state_map(state_path)
@@ -1024,6 +1025,8 @@ def _cmd_eval_compare(args: argparse.Namespace) -> int:
         return 0
     except (OSError, ValueError, KeyError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
+        hint = "Next: give two result files that `cloudspartanx eval --model` wrote"
+        print(hint, file=sys.stderr)
         return 3
 
 
@@ -1054,6 +1057,7 @@ def _cmd_ai(args: argparse.Namespace) -> int:
         return 0
     except (OSError, ValueError, KeyError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
+        print("Next: give a question in quotes, or --measure evals/search.json", file=sys.stderr)
         return 3
 
 
@@ -1062,6 +1066,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         return _cmd_eval_compare(args)
     if not args.model:
         print("Error: eval needs --model ollama:<model> or gemini:<model>", file=sys.stderr)
+        print("Next: add --model, for example --model ollama:llama3", file=sys.stderr)
         return 2
     try:
         from cloudspartanx.evaluate import load_cases, run_eval
@@ -1237,6 +1242,8 @@ def _cmd_export_data(args: argparse.Namespace) -> int:
         return 0
     except (ValueError, OSError, KeyError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
+        hint = "make a snapshot with `cloudspartanx scan --snapshot-out FILE` and give that file"
+        print(f"Next: {hint}", file=sys.stderr)
         return 3
 
 
@@ -1295,6 +1302,12 @@ def _cmd_findings(args: argparse.Namespace) -> int:
         return 0
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
+        if args.words:
+            print(
+                "Next: give a SARIF 2.1.0 or Security Hub file that exists: "
+                "findings import FILE --data DIR",
+                file=sys.stderr,
+            )
         return 3
 
 

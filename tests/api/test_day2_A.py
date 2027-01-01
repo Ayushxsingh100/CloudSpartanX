@@ -3,7 +3,10 @@
 import io
 import json
 import os
+import re
+import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -37,6 +40,7 @@ from test_day_25 import (
     _text,
 )
 
+from cloudspartanx.cli import _scan_wish
 from cloudspartanx.clock import utc_now
 from cloudspartanx.code_bundle import bundle_hash
 from cloudspartanx_api import connectors, delivery
@@ -1068,3 +1072,188 @@ def test_A_11_names_are_found_without_asking_about_every_project(api):
         # one or two projects of one's own: a few looks for each person, however many projects
         projects = 20 if asks == sid else 1
         assert looked <= 2 * projects * everybody + 10, (asks, looked, everybody)
+
+
+def _story():
+    """The command blocks of the story in the guide, as lists of lines."""
+    guide = (ROOT / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+    title = "## One story: from the first start to Trusted"
+    assert title in guide, "the guide has no story"
+    part = guide.split(title, 1)[1].split("\n## ", 1)[0]
+    blocks = re.findall(r"```powershell\n(.*?)```", part, re.DOTALL)
+    return [[x.strip() for x in b.splitlines() if x.strip()[:1] not in ("", "#")] for b in blocks]
+
+
+def _words(line):
+    words = shlex.split(line)
+    assert words[0] in ("python", "cloudspartanx"), f"the story has an unknown command: {line}"
+    program = sys.executable
+    if words[0] == "cloudspartanx":
+        program = shutil.which("cloudspartanx", path=os.path.dirname(sys.executable))
+        program = program or shutil.which("cloudspartanx")
+    return [program, *words[1:]]
+
+
+def _free(port):
+    with socket.socket() as sock:
+        return sock.connect_ex(("127.0.0.1", port)) != 0
+
+
+def test_A_12_the_story_of_the_guide_runs_word_by_word(tmp_path):
+    (start, *rest), *blocks = _story()
+    assert start == "python tools/try_locally.py" and not rest
+    assert _free(8000), "the story needs port 8000: stop the program that uses it"
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("AWS_", "CSX_"))}
+    env |= {"AWS_CONFIG_FILE": str(tmp_path / "none"), "AWS_EC2_METADATA_DISABLED": "true"}
+    env |= {"AWS_SHARED_CREDENTIALS_FILE": str(tmp_path / "none"), "PYTHONUNBUFFERED": "1"}
+    group = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+    first = subprocess.Popen(
+        _words(start),
+        cwd=ROOT,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        creationflags=group,
+    )
+    guard = threading.Timer(900, first.kill)
+    guard.start()
+    said = {}
+    try:
+        shown = []
+        for line in first.stdout:
+            shown.append(line)
+            if found := re.match(r"(API token|Project): (\S+)", line):
+                said["token" if found[1] == "API token" else "project"] = found[2]
+            if line.startswith("Ready."):
+                break
+        assert set(said) == {"token", "project"}, "".join(shown)
+        outputs = []
+        for line in [x for block in blocks for x in block]:
+            line = re.sub(r"<(\w+)>", lambda m: said[m[1]], line)
+            if found := re.fullmatch(r'\$env:(\w+) = "(.*)"', line):
+                env[found[1]] = found[2]
+                continue
+            done = subprocess.run(
+                _words(line),
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=400,
+                check=False,
+            )
+            out = done.stdout + done.stderr
+            assert done.returncode == 0, f"{line}\n{out}"
+            outputs.append((line, out))
+            if found := re.search(r"Open problem (\S+)\s+\S+\s+SSH_OPEN_TO_INTERNET", out):
+                said["finding"] = found[1]
+            if found := re.search(r"Waiting for approval: (\S+)\s+.*version (\w+)", out):
+                said["fix"], said["version"] = found[1], found[2]
+        uploads = [out for line, out in outputs if " upload " in line]
+        assert len(uploads) == 2, outputs
+        assert "SSH_OPEN_TO_INTERNET" in uploads[0] and "SSH_OPEN_TO_INTERNET" not in uploads[1]
+        verify = next(out for line, out in outputs if " approval verify " in line)
+        assert "Yes: this exact code is approved" in verify
+        last_line, last = outputs[-1]
+        assert " approval list " in last_line
+        trusted = rf"{said['fix']}\s+trusted\s+aws_security_group_rule\.app_ssh_public"
+        assert re.search(trusted, last)
+    finally:
+        # Ctrl+C in the first window stops the product.
+        first.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGINT)
+        try:
+            first.wait(timeout=60)
+        finally:
+            first.kill()
+            guard.cancel()
+    assert _free(8000), "the product still runs after Ctrl+C"
+
+
+def test_A_12_each_error_of_the_new_commands_says_what_to_do(csx, tmp_path, capsys, monkeypatch):
+    (tmp_path / "bad.json").write_text("not json", encoding="utf-8")
+    (tmp_path / "empty.json").write_text("{}", encoding="utf-8")
+    sarif = (
+        "Next: give a SARIF 2.1.0 or Security Hub file that exists: findings import FILE --data DIR"
+    )
+    scan = "Next: make a snapshot with `cloudspartanx scan --snapshot-out FILE` and give that file"
+    evals = "Next: give two result files that `cloudspartanx eval --model` wrote"
+    for words, next_step in (
+        (("findings", "import", "none.sarif", "--data", "d"), sarif),
+        (("findings", "import", "bad.json", "--data", "d"), sarif),
+        (("findings", "import", "empty.json", "--data", "d"), sarif),
+        (("findings", "export"), sarif),
+        (("export-data", "--snapshot", "none.json", "--out", "o"), scan),
+        (("export-data", "--snapshot", "bad.json", "--out", "o"), scan),
+        (("eval", "compare", "none.json", "none.json"), evals),
+        (("eval", "compare", "empty.json", "empty.json"), evals),
+        (("eval",), "Next: add --model, for example --model ollama:llama3"),
+        (("ai", "search"), "Next: give a question in quotes, or --measure evals/search.json"),
+        (("ai", "search", "--measure", "none.json"), "Next: give a question in quotes"),
+    ):
+        code, text = csx(*words)
+        assert code in (2, 3) and "Error: " in text, (words, text)
+        assert next_step in text, (words, text)
+    assert not (tmp_path / "d" / "external-findings.json").exists()
+
+    # `watch --project` asks the server for wishes. Here no server listens.
+    monkeypatch.setenv("CSX_API_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("CSX_API_TOKEN", "csx_" + "x" * 20)
+    wished = _scan_wish("00000000-0000-0000-0000-000000000000")
+    capsys.readouterr()
+    assert wished() is None
+    said = capsys.readouterr().err
+    assert "Cannot ask for scan wishes: " in said, said
+    assert "Next: check CSX_API_URL and CSX_API_TOKEN. The watch goes on." in said, said
+
+
+def test_A_12_each_error_of_the_website_says_what_to_do(api, site):
+    _, token = api.user("Erin Errors")
+    api.project(token, "shop")
+    page = site()
+    _enter(page, token)
+    cors = {"Access-Control-Allow-Origin": "*"}
+
+    def answers(status, detail):
+        body = json.dumps({"detail": detail})
+        return lambda route: route.fulfill(
+            status=status, headers=cors, body=body, content_type="application/json"
+        )
+
+    for route, said in (
+        (
+            lambda r: r.abort(),
+            "The API does not answer. Check that it runs and that CSX_CORS_ORIGINS holds the "
+            "address of this website.",
+        ),
+        (
+            answers(403, "Forbidden"),
+            "This does not exist, or your role may not see or do it. Choose another project, or "
+            "ask an Administrator of the project.",
+        ),
+        (
+            answers(409, "Somebody else changed it"),
+            "Somebody else changed it. Reload the page and try again.",
+        ),
+        (
+            answers(422, "the name is too long"),
+            "the name is too long. Correct what you entered and try again.",
+        ),
+        (
+            answers(500, "Internal error"),
+            "Internal error. Try again. If it happens again, tell the person who runs the server.",
+        ),
+        (answers(429, "slow down"), "Too many requests. Wait a minute, then try again."),
+        (
+            lambda r: r.fulfill(status=200, headers=cors, body="{}"),
+            "Reload the page. If it happens again, update the website and the API to the same "
+            "version.",
+        ),
+    ):
+        page.route("**/v1/projects/*/findings*", route)
+        _open(page, "Findings")
+        page.get_by_role("alert").get_by_text(said).wait_for()
+        assert page.get_by_role("navigation", name="Project pages").is_visible()
+        page.unroute("**/v1/projects/*/findings*")
+        _open(page, "Dashboard")
+    page.problems.clear()  # the refusals above are meant
