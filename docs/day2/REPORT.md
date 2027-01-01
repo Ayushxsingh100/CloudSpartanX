@@ -42,3 +42,7 @@ What I am honest about:
   is more than 10 minutes behind could still give a second one.
 - Names of projects may still be blank. Listing projects takes about 0.3 s with 1000 projects.
 - Simulated AWS is not AWS. No real account was scanned.
+- The first two runs of `close A` failed. One: my own tests left AI requests waiting, and
+  `test_26_08` took one of them; they clean up now. Two: `test_27_03` (load, with time limits)
+  failed once among four test jobs at a time. Alone it passed 3 of 3, and the next `close A` passed.
+  I did not find which of its limits was passed, because the check keeps only the end of the output.
