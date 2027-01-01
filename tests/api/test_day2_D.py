@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 import pytest
 from test_day2_C import _Azure
 
-from cloudspartanx import azure_client, cloud_guard, gcp_client
+from cloudspartanx import azure_client, cloud_guard, gcp_check, gcp_client
 
 PROJECT = "shop-web-1"
 SUB = "11111111-2222-3333-4444-555555555555"
@@ -875,3 +875,163 @@ def test_D_10_costs_come_from_a_dated_file_and_unknown_prices_and_discounts_are_
     shipped = json.loads((DATA / "gcp_prices_us-central1.json").read_text(encoding="utf-8"))
     assert shipped["source"][0].startswith("https://cloud.google.com/") and shipped["price_date"]
     assert shipped["vm_hourly_usd"] == {} and "region" in shipped["basis"], shipped
+
+
+def _tf(kind, attributes, label="x", blocks=""):
+    lines = "".join(f"  {name} = {value}\n" for name, value in attributes.items())
+    return f'resource "{kind}" "{label}" {{\n{lines}{blocks}}}\n'
+
+
+def _wall(label, ports='["22"]', word="allow", **more):
+    of = {
+        "name": f'"{label}"',
+        "network": "google_compute_network.x.name",
+        "source_ranges": '["0.0.0.0/0"]',
+        **more,
+    }
+    inner = f'  {word} {{\n    protocol = "tcp"\n    ports    = {ports}\n  }}\n'
+    return _tf("google_compute_firewall", of, label, inner)
+
+
+def _database(value='"0.0.0.0/0"', public="true"):
+    inner = f"""  settings {{
+    tier = "db-f1-micro"
+    ip_configuration {{
+      ipv4_enabled = {public}
+      authorized_networks {{
+        value = {value}
+      }}
+    }}
+  }}
+"""
+    return _tf("google_sql_database_instance", {"name": '"d"'}, "d", inner)
+
+
+def _checked(csx, tmp_path, name, old, new):
+    for side, text in (("old", old), ("new", new)):
+        folder = tmp_path / name / side
+        folder.mkdir(parents=True)
+        (folder / "main.tf").write_text(text, encoding="utf-8")
+    return csx("check", "--old", tmp_path / name / "old", "--new", tmp_path / name / "new")
+
+
+def test_D_11_opening_a_dangerous_port_is_block_and_unproven_is_not_checked(csx, tmp_path):
+    net = _tf("google_compute_network", {"name": '"n"'})
+    stop = _wall("stop", '["22"]', "deny", priority="900")
+    blocked = {
+        "rule": (net, net + _wall("a")),
+        "range": (net, net + _wall("a", '["3000-4000"]')),
+        "stopgone": (net + _wall("a") + stop, net + _wall("a")),
+        "opened": (net + _wall("a", source_ranges='["10.0.0.0/8"]'), net + _wall("a")),
+        "onetag": (
+            net + _wall("stop", '["22"]', "deny", priority="900", target_tags='["a"]'),
+            net
+            + _wall("stop", '["22"]', "deny", priority="900", target_tags='["a"]')
+            + _wall("a", target_tags='["a", "b"]'),
+        ),
+        "database": ("", _database()),
+    }
+    for name, (old, new) in blocked.items():
+        status, told = _checked(csx, tmp_path, name, old, new)
+        assert status == 1 and "Result: BLOCK" in told and "internet" in told, (name, told)
+        assert "INV-SEC" not in told and "AZURE" not in told, told
+    unproven = {
+        "shadowed": (net + stop, net + stop + _wall("a")),
+        "variable": (net, net + _wall("a", source_ranges="var.who")),
+        "web": (net, net + _wall("a", '["443"]')),
+        "office": (net, net + _wall("a", source_ranges='["203.0.113.0/24"]')),
+        "off": (net, net + _wall("a", disabled="true")),
+        "egress": (net, net + _wall("a", direction='"EGRESS"')),
+        "unknownstop": (
+            net + stop.replace("900", "var.p"),
+            net + stop.replace("900", "var.p") + _wall("a"),
+        ),
+        "already": (net + _wall("a"), net + _wall("a", name='"renamed"')),
+        "gone": (net + _wall("a"), net),
+        "tags": (
+            net + _tf("google_compute_instance", {"tags": '["a"]'}),
+            net + _tf("google_compute_instance", {"tags": '["b"]'}),
+        ),
+        "private": ("", _database(public="false")),
+        "other": ("", 'resource "google_kms_key_ring" "k" {\n  name = "k"\n}\n'),
+        "local": ("locals {\n  a = 1\n}\n" + net, "locals {\n  a = 2\n}\n" + net),
+    }
+    for name, (old, new) in unproven.items():
+        status, told = _checked(csx, tmp_path, name, old, new)
+        assert status == 2 and "Result: NOT_CHECKED" in told, (name, status, told)
+    assert "already open" in _checked(csx, tmp_path, "again", *unproven["already"])[1]
+    status, told = _checked(csx, tmp_path, "same", net + stop, net + stop)
+    assert status == 0 and "Result: PASS" in told, told
+
+
+# One example of each kind the Pass table names: attribute -> (as it is, as it is changed to).
+EXAMPLES = {
+    "google_compute_network": {
+        "name": ('"a"', '"b"'),
+        "auto_create_subnetworks": ("false", "true"),
+    },
+    "google_compute_subnetwork": {
+        "name": ('"a"', '"b"'),
+        "ip_cidr_range": ('"10.0.0.0/24"', '"10.0.0.0/8"'),
+    },
+    "google_compute_firewall": {
+        "name": ('"r"', '"s"'),
+        "priority": ("1000", "10"),
+        "source_ranges": ('["10.0.0.0/8"]', '["203.0.113.0/24"]'),
+        "target_tags": ('["a"]', "[]"),
+        "disabled": ("true", "false"),
+        "description": ('"one"', '"two"'),
+    },
+    "google_compute_address": {
+        "name": ('"a"', '"b"'),
+        "address_type": ('"INTERNAL"', '"EXTERNAL"'),
+    },
+    "google_compute_instance": {
+        "name": ('"vm"', '"vn"'),
+        "machine_type": ('"e2-small"', '"e2-medium"'),
+        "can_ip_forward": ("false", "true"),
+        "metadata_startup_script": ('"a"', '"b"'),
+    },
+    "google_compute_disk": {"name": ('"d"', '"e"'), "size": ("10", "20")},
+    "google_storage_bucket": {
+        "name": ('"b"', '"c"'),
+        "public_access_prevention": ('"enforced"', '"inherited"'),
+        "uniform_bucket_level_access": ("true", "false"),
+        "force_destroy": ("false", "true"),
+    },
+    "google_sql_database_instance": {
+        "name": ('"s"', '"t"'),
+        "deletion_protection": ("true", "false"),
+        "database_version": ('"POSTGRES_16"', '"POSTGRES_15"'),
+    },
+}
+
+
+def test_D_11_only_the_changes_of_the_short_table_may_pass(csx, tmp_path):
+    assert set(EXAMPLES) == set(gcp_check.PASS_CHANGES), sorted(gcp_check.PASS_CHANGES)
+    assert all(reason for table in gcp_check.PASS_CHANGES.values() for reason in table.values())
+    passed = []
+    for kind, attributes in EXAMPLES.items():
+        start = {name: old for name, (old, _new) in attributes.items()}
+        changes = {name: new for name, (_old, new) in attributes.items()}
+        changes["labels"] = '{ owner = "x" }'
+        changes["count"] = "2"
+        changes["something_unknown"] = '"x"'
+        for name, new in changes.items():
+            status, told = _checked(
+                csx, tmp_path, f"{kind}-{name}", _tf(kind, start), _tf(kind, {**start, name: new})
+            )
+            assert status in (0, 1, 2), told
+            if status == 0:
+                passed.append((kind, name))
+    # Written by hand: labels where a resource has them, and the note of a firewall rule.
+    labelled = ("address", "instance", "disk")
+    assert sorted(passed) == sorted(
+        [(f"google_compute_{k}", "labels") for k in labelled]
+        + [("google_storage_bucket", "labels"), ("google_compute_firewall", "description")]
+    ), passed
+    # The one-way setting passes the safe way; it was tried the unsafe way above.
+    kind = "google_storage_bucket"
+    old, new = ({"public_access_prevention": v} for v in ('"inherited"', '"enforced"'))
+    status, told = _checked(csx, tmp_path, "safe", _tf(kind, old), _tf(kind, new))
+    assert status == 0 and "Google table" in told, told

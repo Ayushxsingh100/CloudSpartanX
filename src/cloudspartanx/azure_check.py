@@ -57,6 +57,8 @@ class _Resource:
     written: dict[str, str]  # setting or inner block -> its text
     inner: list[dict[str, str]] = field(default_factory=list)  # security_rule blocks
     unclear: bool = False  # made by a loop: its rules are not all written out
+    # Every inner block at any depth: (its path, such as "settings.ip_configuration", settings)
+    nested: list[tuple[str, dict[str, str]]] = field(default_factory=list)
 
 
 @dataclass
@@ -94,6 +96,17 @@ def _read(folder: Path) -> dict[str, _Resource] | None:
                     )
                 elif item.type == "dynamic":
                     resource.unclear = True
+                inner = [(item.type, item)]
+                while inner:
+                    path, node = inner.pop()
+                    attributes = {}
+                    for i in node.body.items:
+                        if isinstance(i, Attribute):
+                            attributes[i.name] = text(i.expr)
+                        else:
+                            resource.unclear |= i.type == "dynamic"
+                            inner.append((f"{path}.{i.type}", i))
+                    resource.nested.append((path, attributes))
             resource.unclear |= bool({"count", "for_each", "security_rule"} & set(resource.written))
             found[f"{kind}.{name}"] = resource
     return found
@@ -203,11 +216,19 @@ def _judge_ports(old: dict[str, _Resource], new: dict[str, _Resource], verdict: 
                 verdict.blocks.append((address, why))
 
 
-def _may_pass(resource: _Resource, name: str, before: str | None, after: str | None) -> bool:
-    reason = PASS_CHANGES.get(resource.kind, {}).get(name)
+def judge_changes(
+    table: dict[str, dict[str, str]],
+    one_way: dict[str, tuple[str, str]],
+    resource: _Resource,
+    name: str,
+    before: str | None,
+    after: str | None,
+) -> bool:
+    """Whether a table of Passes allows this change."""
+    reason = table.get(resource.kind, {}).get(name)
     if reason is None:
         return False
-    return reason not in _ONE_WAY or (before, after) == _ONE_WAY[reason]
+    return reason not in one_way or (before, after) == one_way[reason]
 
 
 def is_azure(old_dir: Path, new_dir: Path) -> tuple[bool, bool]:
@@ -221,12 +242,30 @@ def judge(
     old_dir: Path, new_dir: Path, outside: Callable[[Path], list[str]] | None = None
 ) -> Verdict:
     """What newly opens a port, and every change that is not proven harmless."""
+    return judge_resources(
+        old_dir,
+        new_dir,
+        outside,
+        ports=_judge_ports,
+        may_pass=lambda r, name, b, a: judge_changes(PASS_CHANGES, _ONE_WAY, r, name, b, a),
+    )
+
+
+def judge_resources(
+    old_dir: Path,
+    new_dir: Path,
+    outside: Callable[[Path], list[str]] | None,
+    *,
+    ports: Callable[[dict[str, _Resource], dict[str, _Resource], Verdict], None],
+    may_pass: Callable[[_Resource, str, str | None, str | None], bool],
+) -> Verdict:
+    """The same for the code of any cloud: its ports, and what of it may pass."""
     verdict = Verdict()
     old, new = _read(old_dir), _read(new_dir)
     if old is None or new is None:
         verdict.not_checked.append("a folder could not be read as Terraform code")
         return verdict
-    _judge_ports(old, new, verdict)
+    ports(old, new, verdict)
     if outside is not None and outside(old_dir) != outside(new_dir):
         verdict.not_checked.append("changed code outside the resources is not judged")
     for address in sorted(set(old) | set(new)):
@@ -237,7 +276,7 @@ def judge(
             continue
         for name in sorted(set(before.written) | set(after.written)):
             was, now = before.written.get(name), after.written.get(name)
-            if was != now and not _may_pass(after, name, was, now):
+            if was != now and not may_pass(after, name, was, now):
                 setting = name.split("[")[0]
                 verdict.not_checked.append(f"changed attribute not judged: {address}.{setting}")
     return verdict
