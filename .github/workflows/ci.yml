@@ -70,6 +70,13 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0  # a test runs the product as it is on main
+      - name: Terraform 1.15.8, checked (only format and validate run, never plan or apply)
+        run: |
+          curl -fsSL -o terraform.zip https://releases.hashicorp.com/terraform/1.15.8/terraform_1.15.8_linux_amd64.zip
+          echo "d25ce7b6902013ad905db3d2eab0be4cd905887fe88b81a6171b8d5503c31f3d  terraform.zip" | sha256sum -c -
+          unzip -q terraform.zip terraform -d "$HOME/.local/bin"
+          rm terraform.zip
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"

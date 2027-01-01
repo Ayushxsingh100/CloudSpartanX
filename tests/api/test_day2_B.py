@@ -3,6 +3,8 @@
 import io
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -362,3 +364,54 @@ def test_B_05_the_version_before_works_on_the_new_database(api, tmp_path, capsys
     assert migration_check(["--dir", str(breaking)]) == 0, capsys.readouterr().out
     job = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "python tools/migration_check.py" in job
+
+
+TERRAFORM = ROOT / "deploy" / "terraform"
+
+
+def _terraform(folder, *args):
+    program = shutil.which("terraform")
+    assert program, "the terraform program is needed for this test"
+    ran = subprocess.run([program, *args], cwd=folder, capture_output=True, text=True)
+    return ran.returncode, ran.stdout + ran.stderr
+
+
+def test_B_06_the_terraform_code_of_the_platform_is_sound(csx, tmp_path):
+    files = sorted(TERRAFORM.glob("*.tf"))
+    assert files, "deploy/terraform has no code"
+    code = "\n".join(path.read_text(encoding="utf-8") for path in files)
+    assert _terraform(TERRAFORM, "fmt", "-check", "-diff") == (0, "")
+    # In a copy, so nothing Terraform writes lands in the repository.
+    copy = tmp_path / "copy"
+    copy.mkdir()
+    for path in [*files, TERRAFORM / ".terraform.lock.hcl"]:
+        shutil.copy(path, copy)
+    status, told = _terraform(copy, "init", "-backend=false", "-input=false", "-lockfile=readonly")
+    assert status == 0, told
+    status, told = _terraform(copy, "validate", "-no-color")
+    assert status == 0 and "Success" in told and "Warning" not in told, told
+    for kind in (
+        "aws_vpc",  # network
+        "aws_eks_cluster",  # containers
+        "aws_db_instance",
+        "aws_secretsmanager_secret",
+        "aws_cloudwatch_log_group",
+    ):
+        assert f'resource "{kind}"' in code, kind
+    assert re.search(r"backup_retention_period\s*=\s*(1[4-9]|[23]\d)\b", code), "no backup"
+    assert re.search(r"deletion_protection\s*=\s*true", code)
+    assert re.search(r"publicly_accessible\s*=\s*false", code)
+    # Least rights, no secret in the code, no account number and no state.
+    assert "AdministratorAccess" not in code and "FullAccess" not in code
+    assert "aws_secretsmanager_secret_version" not in code
+    assert not re.search(r"^\s*(password|secret_string)\s*=", code, flags=re.M)
+    assert not re.search(r"(?<![\w.])\d{12}(?![\w.])", code), "a number like an account number"
+    assert not list(TERRAFORM.rglob("*.tfstate*"))
+    # Nothing in the product starts it.
+    started = re.compile(r"terraform[\"', ]+(apply|destroy|plan)\b")
+    for path in [*(ROOT / "src").rglob("*.py"), *(ROOT / ".github").rglob("*.yml")]:
+        text = path.read_text(encoding="utf-8")
+        assert "deploy/terraform" not in text or not started.search(text), path
+    # The product itself reads the code: the same code twice takes nothing away.
+    status, told = csx("check", "--old", TERRAFORM, "--new", TERRAFORM)
+    assert "Traceback" not in told and "BLOCK" not in told, told
