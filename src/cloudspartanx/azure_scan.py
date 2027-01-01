@@ -307,8 +307,25 @@ class _Scan:
                 },
             )
 
+    def power_states(self, read: str) -> dict[str, str]:
+        """Whether each server runs. Asked apart: when it is not told, it is unknown."""
+        states: dict[str, str] = {}
+        try:
+            for item in self.client.items(read, query="&statusOnly=true"):
+                view = _dict(_dict(item.get("properties")).get("instanceView"))
+                for status in _dicts(view.get("statuses")):
+                    code = str(status.get("code") or "")
+                    server = self.short(item.get("id"))
+                    if server and code.startswith("PowerState/"):
+                        states[server] = code.split("/", 1)[1].lower()
+        except (AzureError, AzureRefusedError) as exc:
+            self.not_checked.append(f"{read}: the power states were not told ({exc})")
+        return states
+
     def virtual_machines(self, read: str) -> None:
+        states: dict[str, str] | None = None
         for item in self.items(read):
+            states = self.power_states(read) if states is None else states
             properties = _dict(item.get("properties"))
             storage = _dict(properties.get("storageProfile"))
             disks = [_dict(storage.get("osDisk")), *_dicts(storage.get("dataDisks"))]
@@ -325,6 +342,8 @@ class _Scan:
                     "disk_ids": (
                         self.references([d.get("managedDisk") for d in disks]) if storage else None
                     ),
+                    "power_state": states.get(self.short(item.get("id")) or ""),
+                    "purchase": _text(properties.get("priority")),
                 },
             )
 

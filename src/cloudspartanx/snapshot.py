@@ -253,7 +253,7 @@ AZURE_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
             "compute",
             "virtual_machine",
             "compute:virtual_machines",
-            "vm_size os_type interface_ids disk_ids",
+            "vm_size os_type interface_ids disk_ids power_state purchase",
         ),
         ("compute", "disk", "compute:disks", "size_gb sku encryption_type state machine_id"),
         (

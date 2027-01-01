@@ -227,9 +227,9 @@ class AzureClient:
             raise AzureError("the address of the next page has an unknown form", status)
         return items, following or None
 
-    def items(self, read: str, **names: str) -> Iterator[dict[str, Any]]:
-        """Every item of every page of one read."""
-        url: str | None = url_of(read, self.subscription, **names)
+    def items(self, read: str, query: str = "", **names: str) -> Iterator[dict[str, Any]]:
+        """Every item of every page of one read. ``query`` is added to the first address."""
+        url: str | None = url_of(read, self.subscription, **names) + query
         seen: set[str] = set()
         while url:
             if url in seen or len(seen) >= _MAX_PAGES:

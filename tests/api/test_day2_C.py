@@ -1,16 +1,19 @@
 """Second day, phase C: read Azure. No real Azure was used: every answer here is made up."""
 
 import http.server
+import importlib.util
 import json
 import re
 import threading
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
 from cloudspartanx import azure_client
 
+DATA = Path(__file__).resolve().parents[2] / "src" / "cloudspartanx" / "data"
 HASH = "a" * 64
 OTHER_HASH = "b" * 64
 
@@ -1051,3 +1054,136 @@ def test_C_10_azure_findings_live_the_whole_life_everywhere(api, csx, azure, mon
     assert len(said[3]) == 2 and said[3][-1] == "0 open problem(s).", said
     status, told = csx(*watch, "--rules", out)
     assert status == 3 and "AWS" in told, told
+
+
+def test_C_11_costs_come_from_a_dated_price_file_and_unknown_stays_unknown(
+    csx, azure, monkeypatch, tmp_path
+):
+    fake = azure()
+    monkeypatch.setenv("CSX_AZURE_SIMULATE", fake.url)
+    here = {"location": "westeurope"}
+    compute, net = "Microsoft.Compute", "Microsoft.Network"
+
+    def server(name, os_type="Linux", size="Standard_B2s"):
+        profile = {"osDisk": {"osType": os_type}}
+        properties = {"hardwareProfile": {"vmSize": size}, "storageProfile": profile}
+        return _item(_id("g", compute, "virtualMachines", name), properties, **here)
+
+    servers = [
+        server("run"),
+        server("off"),
+        server("halted"),
+        server("win", "Windows"),
+        server("mute"),
+        server("rare", size="Standard_Z9"),
+    ]
+    states = {"run": "running", "off": "deallocated", "halted": "stopped", "win": "running"}
+    states["rare"] = "running"
+    _listed(fake, "compute:virtual_machines", *servers)
+    path = _provider_path("compute:virtual_machines")
+    told_states = []
+    for one in servers:
+        state = states.get(one["name"])
+        view = {"statuses": [{"code": f"PowerState/{state}"}]} if state else {}
+        told_states.append({"id": one["id"], "properties": {"instanceView": view}})
+    query = f"{path}?api-version=2026-04-01&statusOnly=true"
+    fake.answers[query] = (200, {}, {"value": told_states})
+    disks = {
+        "small": ("Premium_LRS", 30),
+        "big": ("Standard_LRS", 512),
+        "ultra": ("UltraSSD_LRS", 8),
+    }
+    _listed(
+        fake,
+        "compute:disks",
+        *[
+            _item(_id("g", compute, "disks", n), {"diskSizeGB": g}, sku={"name": k}, **here)
+            for n, (k, g) in disks.items()
+        ],
+    )
+    address = _item(
+        _id("g", net, "publicIPAddresses", "ip"),
+        {"publicIPAllocationMethod": "Static"},
+        sku={"name": "Standard"},
+        **here,
+    )
+    _listed(fake, "network:public_addresses", address)
+    prices = tmp_path / "prices"
+    prices.mkdir()
+    (prices / "azure_prices_westeurope.json").write_text(
+        json.dumps(
+            {
+                "schema": "cloudspartanx-azure-prices-1",
+                "region": "westeurope",
+                "price_date": "2026-12-01",
+                "vm_linux_hourly_usd": {"Standard_B2s": "0.05"},
+                "disk_monthly_usd": {"Premium_LRS|P4": "7.30", "Standard_LRS|S20": "21.90"},
+                "public_ip_hourly_usd": {"Standard|Static": "0.005"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("CSX_PRICE_DIR", str(prices))
+    out = tmp_path / "azure.json"
+    csx("scan", "--azure", "--subscription", SUB, "--snapshot-out", out)
+    status, told = csx("money", "today", "--snapshot", out)
+    assert status == 0, told
+    cost = json.loads(told[told.index("{") :])
+    # By hand, by the hour: run 0.05 + halted 0.05 (stopped, still held) + off 0
+    # + small disk 7.30/730 + big disk 21.90/730 + address 0.005 = 0.145
+    assert cost["hourly_usd"] == "0.1450" and cost["price_date"] == "2026-12-01", cost
+    assert cost["at_least"] is True and cost["monthly_label"] == "at least $105.85/month", cost
+    assert sorted(u["name"] for u in cost["unknown"]) == ["mute", "rare", "ultra", "win"]
+    # No price file for the region: unknown, not nothing.
+    (prices / "azure_prices_westeurope.json").unlink()
+    status, told = csx("money", "today", "--snapshot", out)
+    cost = json.loads(told[told.index("{") :])
+    assert cost["price_date"] == "unknown" and cost["at_least"] is True, cost
+    assert len(cost["unknown"]) >= 8 and cost["hourly_usd"] == "0.0000", cost
+    # The file that is shipped says where it is from and when; the tool made it.
+    monkeypatch.delenv("CSX_PRICE_DIR")
+    shipped = json.loads((DATA / "azure_prices_westeurope.json").read_text(encoding="utf-8"))
+    assert shipped["source"].startswith("https://prices.azure.com/") and shipped["price_date"]
+    assert float(shipped["vm_linux_hourly_usd"]["Standard_B2s"]) > 0
+    status, told = csx("money", "today", "--snapshot", out)
+    assert json.loads(told[told.index("{") :])["price_date"] == shipped["price_date"], told
+
+
+def test_C_11_the_tool_takes_only_the_plain_price_of_each_thing():
+    spec = importlib.util.spec_from_file_location("csx_prices", DATA.parents[2] / "tools/prices.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+
+    def row(product, sku, meter, price, unit="1 Hour", size="Standard_B2s", kind="Consumption"):
+        return {
+            "productName": product,
+            "skuName": sku,
+            "meterName": meter,
+            "retailPrice": price,
+            "unitOfMeasure": unit,
+            "armSkuName": size,
+            "type": kind,
+            "currencyCode": "USD",
+        }
+
+    bs = "Virtual Machines BS Series"
+    vm = tool.azure_vm_tables(
+        [
+            row(bs, "B2s", "B2s", 0.048),
+            row(bs + " Windows", "B2s", "B2s", 0.056),
+            row(bs, "B2s Spot", "B2s Spot", 0.01),
+            row(bs, "B2s", "B2s", 0.9, kind="DevTestConsumption"),
+            row(bs, "B4ms", "B4ms", 0.1, size="Standard_B4ms"),
+            row(bs, "B4ms", "B4ms", 0.2, size="Standard_B4ms"),  # two prices: none is taken
+        ]
+    )
+    assert vm == {"vm_linux_hourly_usd": {"Standard_B2s": "0.048"}}, vm
+    premium = "Premium SSD Managed Disks"
+    disks = tool.azure_disk_tables(
+        [
+            row(premium, "P10 LRS", "P10 LRS Disk", 21.68, "1/Month"),
+            row(premium, "P10 LRS", "P10 LRS Disk Mount", 1.18, "1/Month"),
+            row(premium, "Snapshots LRS", "LRS Snapshots", 0.14, "1 GB/Month"),
+        ]
+    )
+    assert disks == {"disk_monthly_usd": {"Premium_LRS|P10": "21.68"}}, disks

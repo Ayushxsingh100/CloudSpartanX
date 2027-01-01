@@ -18,8 +18,10 @@ import io
 import json
 import re
 import sys
+import urllib.parse
 import urllib.request
 from collections.abc import Iterable, Iterator
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from functools import partial
 from pathlib import Path
@@ -195,11 +197,123 @@ def region_prices(region: str) -> dict[str, object]:
     return doc
 
 
+AZURE_URL: Final = "https://prices.azure.com/api/retail/prices"
+AZURE_REGIONS: Final = ("centralindia", "eastus", "northeurope", "westeurope")
+_AZURE_SIZE: Final = re.compile(r"Standard_(B|D|E|F)\d+[a-z]*(_v\d+)?")
+_AZURE_DISKS: Final = {
+    "Premium SSD Managed Disks": ("Premium", "P"),
+    "Standard SSD Managed Disks": ("StandardSSD", "E"),
+    "Standard HDD Managed Disks": ("Standard", "S"),
+}
+
+
+def _plain(row: dict[str, object], unit: str) -> bool:
+    """A price that everybody pays by use, in US dollars."""
+    return (
+        row.get("type") == "Consumption"
+        and row.get("currencyCode") == "USD"
+        and row.get("unitOfMeasure") == unit
+    )
+
+
+def azure_vm_tables(rows: Iterable[dict[str, object]]) -> dict[str, dict[str, str]]:
+    def pick(row: dict[str, object]) -> Found | None:
+        size, product = str(row.get("armSkuName")), str(row.get("productName"))
+        sku = str(row.get("skuName"))
+        if not _plain(row, "1 Hour") or not _AZURE_SIZE.fullmatch(size):
+            return None
+        if product.endswith(("Windows", "Cloud Services")) or "Spot" in sku:
+            return None
+        if "Low Priority" in sku:
+            return None
+        return "vm_linux_hourly_usd", size, str(row.get("retailPrice"))
+
+    return collect(map(pick, rows))
+
+
+def azure_disk_tables(rows: Iterable[dict[str, object]]) -> dict[str, dict[str, str]]:
+    def pick(row: dict[str, object]) -> Found | None:
+        family = _AZURE_DISKS.get(str(row.get("productName")))
+        meter = re.fullmatch(r"([PES])(\d+) (LRS|ZRS) Disk", str(row.get("meterName")))
+        if not family or not meter or meter[1] != family[1] or not _plain(row, "1/Month"):
+            return None
+        entry = f"{family[0]}_{meter[3]}|{meter[1]}{meter[2]}"
+        return "disk_monthly_usd", entry, str(row.get("retailPrice"))
+
+    return collect(map(pick, rows))
+
+
+def azure_address_tables(rows: Iterable[dict[str, object]]) -> dict[str, dict[str, str]]:
+    def pick(row: dict[str, object]) -> Found | None:
+        meter = re.fullmatch(
+            r"(Standard|Basic) IPv4 (Static|Dynamic) Public IP", str(row.get("meterName"))
+        )
+        if not meter or not _plain(row, "1 Hour"):
+            return None
+        return "public_ip_hourly_usd", f"{meter[1]}|{meter[2]}", str(row.get("retailPrice"))
+
+    return collect(map(pick, rows))
+
+
+def azure_rows(filters: str) -> Iterator[dict[str, object]]:
+    """Every row of every page of one question to the public price list."""
+    url = f"{AZURE_URL}?{urllib.parse.urlencode({'$filter': filters})}"
+    for _page in range(200):
+        with urllib.request.urlopen(url, timeout=120) as resp:  # noqa: S310
+            data = json.load(resp)
+        yield from data["Items"]
+        url = data.get("NextPageLink") or ""
+        if not url:
+            return
+        if urllib.parse.urlsplit(url).hostname != urllib.parse.urlsplit(AZURE_URL).hostname:
+            raise ValueError("the next page of the price list is on another address")
+    raise ValueError("the price list has more pages than expected")
+
+
+def azure_prices(region: str) -> dict[str, object]:
+    doc: dict[str, object] = {
+        "schema": "cloudspartanx-azure-prices-1",
+        "region": region,
+        "source": AZURE_URL,
+        "price_date": datetime.now(UTC).date().isoformat(),  # the day the list was read
+    }
+    asked = (
+        (azure_vm_tables, "serviceName eq 'Virtual Machines' and priceType eq 'Consumption'"),
+        (azure_disk_tables, "serviceName eq 'Storage' and priceType eq 'Consumption'"),
+        (azure_address_tables, "serviceName eq 'Virtual Network' and priceType eq 'Consumption'"),
+    )
+    for tables, filters in asked:
+        doc.update(tables(azure_rows(f"{filters} and armRegionName eq '{region}'")))
+    needed = ("vm_linux_hourly_usd", "disk_monthly_usd", "public_ip_hourly_usd")
+    if missing := [table for table in needed if not doc.get(table)]:
+        raise ValueError(f"the price list of {region} has no {', '.join(missing)}")
+    return doc
+
+
+def write_azure(regions: list[str]) -> int:
+    for region in regions:
+        path = DATA_DIR / f"azure_prices_{region}.json"
+        try:
+            doc = azure_prices(region)
+        except Exception as exc:
+            print(f"Error: {region} not updated, the old file stays: {exc}", file=sys.stderr)
+            return 1
+        path.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8", newline="\n")
+        print(f"Wrote the Azure prices of {region}, {doc['price_date']}, to {path}", flush=True)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Write the price file of each region.")
-    parser.add_argument("--region", action="append", choices=REGIONS)
+    parser.add_argument("--region", action="append", choices=REGIONS + AZURE_REGIONS)
     parser.add_argument("--keep-existing", action="store_true")
+    parser.add_argument("--azure", action="store_true", help="The price files of Azure")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    wanted = AZURE_REGIONS if args.azure else REGIONS
+    if any(region not in wanted for region in args.region or []):
+        parser.error("this region does not belong to the cloud asked for")
+    if args.azure:
+        return write_azure(list(args.region or AZURE_REGIONS))
     for region in args.region or REGIONS:
         path = DATA_DIR / f"prices_{region.replace('-', '_')}.json"
         try:

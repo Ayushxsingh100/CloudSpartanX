@@ -16,8 +16,10 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any, Final
 
+from cloudspartanx import azure_money
 from cloudspartanx.connections import REGION_RE
 from cloudspartanx.cost import HOURS_PER_MONTH
+from cloudspartanx.snapshot import cloud_of
 
 DATA_DIR: Final = Path(__file__).with_name("data")
 ESTIMATE_NOTE: Final = (
@@ -143,6 +145,8 @@ def _amount(value: Any) -> str | None:
 
 def resource_lines(rec: Mapping[str, Any], prices: Mapping[str, Any] | None) -> list[Line]:
     """What one resource of a snapshot costs. Empty: not a resource that is counted here."""
+    if str(rec.get("key") or "").startswith("azure:"):
+        return _azure_lines(rec)
     service, rtype = str(rec.get("service") or ""), str(rec.get("resource_type") or "")
     kind = KINDS.get((service, rtype))
     if kind is None:
@@ -227,6 +231,27 @@ def resource_lines(rec: Mapping[str, Any], prices: Mapping[str, Any] | None) -> 
     return [priced("public_ip_hourly_usd", "", "1")]
 
 
+def _azure_lines(rec: Mapping[str, Any]) -> list[Line]:
+    """One resource of Azure, with the price file of its own region."""
+    kind = azure_money.KINDS.get((str(rec.get("service")), str(rec.get("resource_type"))))
+    if kind is None:
+        return []
+    key = str(rec.get("key"))
+    name = str(rec.get("name") or rec.get("aws_id") or key)
+    prices = azure_money.load_prices(str(rec.get("region") or ""), price_dir())
+    hourly, why = azure_money.price_of(rec, prices)
+    return [Line(key, name, kind, "", None if why else Decimal(hourly), why)]
+
+
+def _price_date_of(snapshot: Mapping[str, Any], prices: Mapping[str, Any] | None) -> str:
+    """The date of the prices used. Azure has a file per region: the oldest one counts."""
+    if cloud_of(snapshot) != "azure":
+        return price_date(prices)
+    regions = {str(r.get("region")) for r in snapshot.get("resources") or []}
+    used = (azure_money.load_prices(region, price_dir()) for region in regions)
+    return min((price_date(p) for p in used if p), default="unknown")
+
+
 def price_date(prices: Mapping[str, Any] | None) -> str:
     if not prices:
         return "unknown"
@@ -238,7 +263,8 @@ def unread_reads(snapshot: Mapping[str, Any]) -> list[str]:
     if "coverage" not in snapshot:
         return []
     coverage = snapshot.get("coverage") or {}
-    return [name for name in COST_READS if coverage.get(name) != "complete"]
+    reads = azure_money.READS if cloud_of(snapshot) == "azure" else COST_READS
+    return [name for name in reads if coverage.get(name) != "complete"]
 
 
 def cost_record(snapshot: Mapping[str, Any]) -> dict[str, Any]:
@@ -256,7 +282,7 @@ def cost_record(snapshot: Mapping[str, Any]) -> dict[str, Any]:
             ]
     return {
         "region": str(snapshot.get("region") or ""),
-        "price_date": price_date(prices),
+        "price_date": _price_date_of(snapshot, prices),
         "unread": unread_reads(snapshot),
         "lines": lines,
     }
@@ -311,12 +337,13 @@ def cost_today(
 
     items.sort(key=lambda x: (-_d(x["hourly_usd"]), x["key"]))
     unread = unread_reads(snapshot)
-    at_least = bool(unknown) or bool(unread) or prices is None
+    dated = _price_date_of(snapshot, prices)
+    at_least = bool(unknown) or bool(unread) or dated == "unknown"
     total = _amounts(total_hourly)
     prefix = "at least " if at_least else ""
     return {
         "region": region,
-        "price_date": price_date(prices),
+        "price_date": dated,
         **total,
         "monthly_label": f"{prefix}${total['monthly_usd']}/month",
         "at_least": at_least,
