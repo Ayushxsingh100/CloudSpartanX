@@ -84,7 +84,7 @@ jobs:
       - name: Install engine, product with api extra, and test tools
         run: |
           python -m pip install --no-deps -e ./engine
-          python -m pip install -e ".[fake,api,export]"
+          python -m pip install -e ".[fake,api,export,gcp]"
           python -m pip install pytest httpx playwright==1.66.1
           # A PostgreSQL of its own for the recovery drill.
           python -m pip install pixeltable-pgserver==0.7.2

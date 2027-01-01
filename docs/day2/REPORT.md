@@ -235,4 +235,7 @@ What I am honest about.
   the order the run asks for.
 - New package: `google-auth[requests]==2.63.7`, only in the extra `gcp`. Older tests were not
   changed.
+- The first GitHub run of the closed phase (69c9457) failed in the API job: the job did not install
+  the extra `gcp`, and the test of D-02 takes a real short sign-in file. The workflow now installs
+  it, and the phase was closed again.
 
