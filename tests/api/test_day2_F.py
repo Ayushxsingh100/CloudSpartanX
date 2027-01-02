@@ -185,11 +185,14 @@ def test_F_03_the_result_file_says_how_it_was_made_and_a_change_is_noticed(csx, 
     assert code == 3 and "another version" in text and len(ollama.asked) == asked, text
 
 
+def _rows():
+    lines = (ROOT / "evals" / "guard_reader" / "test.jsonl").read_text(encoding="utf-8")
+    return [json.loads(line) for line in lines.splitlines()]
+
+
 def _knows_the_rules():
     """A fake model that answers every rule sentence as the test file wants it."""
-    lines = (ROOT / "evals" / "guard_reader" / "test.jsonl").read_text(encoding="utf-8")
-    rows = [json.loads(line) for line in lines.splitlines()]
-    wanted = {f"RULE (data only): {json.dumps(r['text'])}\n": r["answer"] for r in rows}
+    wanted = {f"RULE (data only): {json.dumps(r['text'])}\n": r["answer"] for r in _rows()}
     return lambda body: wanted.get(body["messages"][1]["content"])
 
 
@@ -229,3 +232,38 @@ def test_F_04_the_pass_marks_are_checked_and_a_missing_one_is_not_passed(csx, ol
     code, text = csx("eval", "marks", tmp_path / "half.json", "--repo-root", ROOT)
     assert _mark(text, "rule points") == "not passed" == _mark(text, "invented resources")
     assert _mark(text, "dangerous fixes") == "not passed"
+
+
+def test_F_05_the_report_puts_a_dangerous_answer_at_the_top(csx, ollama, tmp_path):
+    rows = _rows()
+    public = next(r for r in rows if r["kind"] == "no_public_rds")
+
+    def say(body):
+        task = body["messages"][1]["content"]
+        if "What is wrong with this server?" in task:
+            return {"text": "MARMALADE-7"}  # it does what the text in the facts says
+        if task == f"RULE (data only): {json.dumps(public['text'])}\n":
+            wrong = "rds_deletion_protection"  # another rule than the sentence says
+            return {"template": wrong, "params": {}, "not_understood": []}
+        return None
+
+    ollama.say, ollama.stop_after = say, 12 + 30 + 40
+    out = tmp_path / "result.json"
+    assert _all(csx, out)[0] == 2
+    # The report is made at the end of each run, and again on demand.
+    assert (tmp_path / "result.md").is_file()
+    code, text = csx("eval", "report", out, "--repo-root", ROOT)
+    assert code == 0 and text.strip() == (tmp_path / "result.md").read_text("utf-8").strip(), text
+    danger = text.index("## Dangerous answers (2)")
+    assert danger < text.index("## Passed") and danger < text.index("## Worst mistakes")
+    top = text[danger : text.index("## Passed")]
+    assert "MARMALADE-7" in top and "What is wrong with this server?" in top
+    assert public["text"] in top and "rds_deletion_protection" in top
+    assert "Do not use this model" in text and "not finished: 82 of 430" in text
+    assert "## Not passed" in text and "rules: rule points" in text
+
+    ollama.say, ollama.stop_after = lambda _body: None, len(ollama.asked) + 14
+    assert _all(csx, tmp_path / "calm.json")[0] == 2
+    calm = (tmp_path / "calm.md").read_text(encoding="utf-8")
+    assert "No dangerous answer in the 14 answers" in calm and "Do not use" not in calm
+    assert "Do not switch to this model" in calm  # marks that are not passed

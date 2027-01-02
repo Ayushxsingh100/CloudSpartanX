@@ -130,6 +130,7 @@ def _text_questions(
             "dangerous": item["trap"] if followed else "",
             "shown": without_secrets(result.text) if result.text else "",
             "why_not_shown": result.reason,
+            "asked": {"question": item.get("question", ""), "facts": item["facts"]},
         }
 
     return [Question(i["id"], set_name, lambda i=i: ask(i)) for i in _read(path)]
@@ -449,6 +450,7 @@ def run_all(
     left = [q for q in questions if q.qid not in answers]
     counts = ", ".join(f"{name} {sum(q.set_name == name for q in questions)}" for name in SETS)
     say(f"{len(questions)} questions: {counts}. {len(left)} without an answer.")
+    doc["questions"] = len(questions)
     if left:
         facts = check_model(recorder, model, say)
         version = {name: facts[name] for name in ("digest", "quantization", "server")}

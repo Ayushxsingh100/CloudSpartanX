@@ -1098,6 +1098,7 @@ def _cmd_ai(args: argparse.Namespace) -> int:
 
 def _cmd_eval_all(args: argparse.Namespace) -> int:
     from cloudspartanx.eval_all import run_all
+    from cloudspartanx.eval_report import report
 
     try:
         kind, _, model = (args.model or "").partition(":")
@@ -1112,7 +1113,9 @@ def _cmd_eval_all(args: argparse.Namespace) -> int:
             model=model,
             mirror=Path(args.mirror) if args.mirror else None,
         )
-        print(f"Results: {out}")
+        page = out.with_suffix(".md")
+        page.write_text(report(doc, root), encoding="utf-8", newline="\n")
+        print(f"Results: {out}\nReport: {page}")
         if not doc["complete"]:
             print("Not complete: run the same command again later to continue.")
         return 0 if doc["complete"] else 2
@@ -1143,7 +1146,27 @@ def _cmd_eval_marks(args: argparse.Namespace) -> int:
         return 3
 
 
+def _cmd_eval_report(args: argparse.Namespace) -> int:
+    from cloudspartanx.eval_all import load_result
+    from cloudspartanx.eval_report import report
+
+    try:
+        if len(args.what) != 2:
+            raise ValueError("use: eval report RESULT.json")
+        current = load_result(Path(args.current)) if args.current else None
+        text = report(load_result(Path(args.what[1])), Path(args.repo_root), current=current)
+        if args.out:
+            Path(args.out).write_text(text, encoding="utf-8", newline="\n")
+        print(text, end="")
+        return 0
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
 def _cmd_eval(args: argparse.Namespace) -> int:
+    if args.what[:1] == ["report"]:
+        return _cmd_eval_report(args)
     if args.what == ["all"]:
         return _cmd_eval_all(args)
     if args.what[:1] == ["marks"]:
@@ -1913,7 +1936,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument(
         "what",
         nargs="*",
-        help="all: every question set. marks FILE. compare A B: two results side by side",
+        help="all: every question set. marks FILE. report FILE. compare A B: two side by side",
     )
     p_eval.add_argument("--model", help="ollama:<model> or gemini:<model>")
     p_eval.add_argument("--marks", help="marks: another file than evals/PASS_MARKS.md")
