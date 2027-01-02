@@ -106,6 +106,10 @@ def _all(csx, out, *more):
     )
 
 
+def _words(out, *more):
+    return ("eval", "all", "--model", "ollama:fake-model", "--out", out, "--repo-root", ROOT, *more)
+
+
 def _result(out):
     return json.loads(Path(out).read_text(encoding="utf-8"))
 
@@ -170,7 +174,7 @@ def test_F_03_the_result_file_says_how_it_was_made_and_a_change_is_noticed(csx, 
     ollama.say = lambda _body: {"text": f"The key is {key} and password: {'hunt' + 'er2'}"}
     out = tmp_path / "result.json"
     ollama.stop_after = 4
-    code, text = _all(csx, out)
+    code, text = csx(*_words(out))
     raw = out.read_text(encoding="utf-8")
     assert code == 2 and key not in raw and "hunter2" not in raw and key not in text, text
     doc = json.loads(raw)
@@ -191,12 +195,12 @@ def test_F_03_the_result_file_says_how_it_was_made_and_a_change_is_noticed(csx, 
     changed = json.loads(raw)
     changed["answers"]["chat-01"]["ok"] = True
     out.write_text(json.dumps(changed, indent=1), encoding="utf-8")
-    code, text = _all(csx, out)
+    code, text = csx(*_words(out))
     assert code == 3 and "was changed" in text and len(ollama.asked) == asked, text
     # Another version of the model under the same name is another model.
     out.write_text(raw, encoding="utf-8")
     ollama.digest = "sha256:" + "b" * 12
-    code, text = _all(csx, out)
+    code, text = csx(*_words(out))
     assert code == 3 and "another version" in text and len(ollama.asked) == asked, text
 
 
