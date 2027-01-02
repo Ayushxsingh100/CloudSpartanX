@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -534,3 +535,38 @@ def test_G_08_leftovers_are_gone_listed_and_no_test_is_lost(csx, tmp_path):
     csx("scan", "--fake", "--code", ROOT / "demo" / "terraform", "--snapshot-out", snap)
     code, said = csx("money", "emergency", "--snapshot", snap)
     assert code == 0 and "aws ec2 stop-instances" in said, said
+
+
+def test_G_09_every_package_has_its_licence_and_every_known_problem_is_named(csx):
+    text = (ROOT / "docs" / "PACKAGES.md").read_text(encoding="utf-8")
+    rows = re.findall(r"(?m)^\| ([@\w./\[\]-]+) \| ([\w.]+) \| ([^|]+?) \|$", text)
+    listed = {name.lower(): (version, licence) for name, version, licence in rows}
+    assert all(licence and "UNKNOWN" not in licence for _v, licence in listed.values())
+    lock = (ROOT / "requirements-api.lock").read_text(encoding="utf-8")
+    locked = re.findall(r"(?m)^([A-Za-z0-9._-]+)==([\w.]+)", lock)
+    wrong = [(n, v) for n, v in locked if listed.get(n.lower(), ("",))[0] != v]
+    assert len(locked) > 20 and not wrong, wrong
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    pinned = [x for group in project["optional-dependencies"].values() for x in group]
+    for spec in pinned:
+        name, version = spec.split("==")
+        name = name.split("[")[0].lower()
+        assert listed.get(name, ("",))[0] == version, spec
+    web = json.loads((ROOT / "web" / "package.json").read_text(encoding="utf-8"))
+    held = json.loads((ROOT / "web" / "package-lock.json").read_text(encoding="utf-8"))
+    for name in {**web["dependencies"], **web["devDependencies"]}:
+        version = held["packages"][f"node_modules/{name}"]["version"]
+        assert listed.get(name, ("",))[0] == version, (name, version)
+    # What only the tests and the checks use is listed too.
+    for name in ("pytest", "httpx", "playwright", "pixeltable-pgserver", "pip-audit"):
+        assert name in listed, name
+    known = text.split("## Known problems")[1].split("\n## ")[0]
+    for words in ("pip-audit", "npm audit", "2 January 2027", "PYSEC-", "pip 25.0.1"):
+        assert words in known, words
+    # Ward is credited everywhere that its parts are, and the rules it helped with still work.
+    ward = (ROOT / "third_party" / "ward" / "README.md").read_text(encoding="utf-8")
+    files = re.findall(r"`(src/cloudspartanx/\w+\.py)`", ward)
+    for name in ("NOTICE", "README.md", "docs/PACKAGES.md", *files):
+        assert "Vanshdeep Srivastava" in (ROOT / name).read_text(encoding="utf-8"), name
+    code, said = csx("guard", "explain", "--rule", "No database may be public")
+    assert code == 0 and "It checks this" in said, said
