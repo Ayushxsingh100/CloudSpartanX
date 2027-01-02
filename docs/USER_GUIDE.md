@@ -207,7 +207,7 @@ regions = ["us-east-1", "eu-west-1"]
 ```
 
 4. `cloudspartanx connect check` tries every read that a scan uses.
-5. `cloudspartanx scan --connections connections.toml --out myscan` scans all of them.
+5. `cloudspartanx scan --aws --connections connections.toml --out myscan` scans all of them.
 
 `ready` means that the reads worked. A note such as `2 reads were not tested` means that there
 was no resource to try them on.
@@ -253,7 +253,7 @@ cloudspartanx watch status --data watch-data
 cloudspartanx guard score --data watch-data --rules rules.json
 ```
 
-- `--region` can be repeated. `--connections connections.toml` watches all accounts in the file.
+- `--region` can be repeated. `--aws --connections connections.toml` watches all accounts in the file.
 - An hour rule warns once at 75% of the limit (`--warn-at 50` changes it) and alerts once at the limit.
 - A problem is "solved" only after a complete read. After 3 rounds without one you get "guard cannot see", and "guard sees again" afterwards.
 - Run one watcher for one data folder. A second one is refused.
@@ -378,8 +378,9 @@ request text. A run makes at most 3 fixes; `--limit` takes 1 to 10.
 It repairs: a public database, database backups (7 days), database delete protection, KMS key
 rotation, default encryption of a bucket, a switched-off trail, and an open port
 (`--allowed-range 10.1.0.0/16` says who may still use it). SSH and public buckets work as before:
-they also need the pinned Terraform program on your computer, and without it the run shows
-`Failed: RunnerError`.
+they also need the pinned Terraform program on your computer and the AWS provider in a local
+folder (`--mirror <folder>` with hashicorp/aws 6.53.0), and without them the run shows
+`Failed: RunnerError`, or only the count for a public or unknown repository.
 
 It writes a plan for a person, and no pull request, for: encryption of an existing database or
 disk, IAM and Lambda access rules, flow logs, values from variables, modules, `count` or
@@ -698,10 +699,13 @@ project = "<project id>"
 ```
 
 ```
-cloudspartanx scan --connections connections.toml --out myscan
-cloudspartanx watch --connections connections.toml --rules rules.json --data WATCH --once
+cloudspartanx scan --aws --connections connections.toml --out myscan
+cloudspartanx watch --aws --connections connections.toml --rules rules.json --data WATCH --once
 cloudspartanx guardian --checks
 ```
+
+`--aws` reads the real accounts of the file, also those of Azure and Google Cloud. `--fake` in its
+place tries it without any account.
 
 * One scan gives one set. A cloud that cannot be read does not stop the others.
 * The same problem has the same words and the same risk score in every cloud.

@@ -4,6 +4,8 @@ All notable changes are recorded here. No `1.0` tag or release has been publishe
 
 ## Unreleased
 
+- **Second day, after the last phase:** the guide names `--aws` or `--fake` for a connections file and says what the repairs need; `connect check` asks for a role only when something was refused.
+
 - **Second day, Phase G:** `cloudspartanx start`, a tour in the website, a front page that says what was not tried, a new README whose commands are run by a test, `docs/openapi.json` and the list of routes made from the code (CI fails when they differ), a release check that also walks the service, a release list with the owner's steps, leftovers removed. Repaired: with one of two Administrators switched off, the other one could still leave, and the project had nobody to manage it. Migration `0022`. No new package.
 
 - **Second day, Phase F:** one command for the later model runs: `eval all` (stops and goes on, checks the model first, seals its result file), `eval report`, `eval marks`, `eval sheet`, `eval count`, `eval training`, and a trial and a comparison in the training script. Repaired: five of the eight retry cases never matched the demo code. No model was run. No new package, no migration.

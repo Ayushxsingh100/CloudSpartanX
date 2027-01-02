@@ -155,6 +155,9 @@ def run_gcp(args: argparse.Namespace) -> int:
     if all(result == "ok" for result in told.values()):
         print("Every read works.")
         return 0
+    if all(result == "ok" or result.startswith("not tried") for result in told.values()):
+        print("Nothing was refused. What was not tried has nothing to be asked about yet.")
+        return 2
     print("Next: switch on what is off, give the role of `gcp connect template`, then check again.")
     return 2
 

@@ -18,6 +18,9 @@ from pathlib import Path
 
 from cloudspartanx.code_bundle import bundle_hash
 
+sys.path.append(str(Path(__file__).resolve().parents[2] / "tools"))
+import example_clouds  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -952,3 +955,19 @@ def test_G_10_sixty_tries_to_break_the_product_all_fail(api, monkeypatch):
     assert [x for x in rows] == [(name, str(got)) for name, got, *_ in tries], [
         f"| {n} | {name} | {got} | held |" for n, (name, got, *_) in enumerate(tries, 1)
     ]
+
+
+# Found while following the guide word by word after the last phase.
+def test_the_guide_and_the_advice_of_connect_check_fit_the_commands(csx, monkeypatch):
+    guide = (ROOT / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+    # A connections file is read only with --aws or --fake, so every command of the guide says one.
+    lines = re.findall(r"cloudspartanx (?:scan|watch) [^\n`]*--connections[^\n`]*", guide)
+    assert len(lines) >= 3 and all(" --aws " in x or " --fake " in x for x in lines), lines
+    assert "--mirror" in guide.split("## Repair findings")[1].split("\n## ")[0]
+    # Nothing was refused, and two reads had nothing to ask about. Do not ask for a role then.
+    monkeypatch.setenv("CSX_ACCOUNT_HASH_KEY", "guide")
+    with example_clouds._answering(example_clouds._azure()) as url:
+        monkeypatch.setenv("CSX_AZURE_SIMULATE", url)
+        code, said = csx("azure", "connect", "check", "--subscription", example_clouds.SUBSCRIPTION)
+    assert code == 2 and "not tried" in said, said  # unknown is still not a pass
+    assert "Nothing was refused" in said and "give the role" not in said, said

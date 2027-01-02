@@ -361,3 +361,34 @@ also at the same moment. Migration `0022_owner_stays`.
 - `pip` 25.0.1 in the local folder has 6 known problems. It is not part of the product.
 - Every push makes a preview of the website on Vercel by itself.
 - No new package. No older test was changed in this phase.
+
+## After the last phase
+
+**The guides followed word by word**, in a fresh clone with a new `.venv`, simulated clouds, the
+local PostgreSQL and a fake model. The README and the story up to `trusted` worked. Repaired:
+
+- `scan --connections` and `watch --connections` were written without `--aws` or `--fake`, so the
+  guide's commands stopped with an error. They have needed one of the two since before this run.
+- The guide did not say that the repair of SSH and public buckets also needs the AWS provider in a
+  local folder.
+- `azure connect check` and `gcp connect check` asked for a role when nothing was refused and some
+  reads only had nothing to ask about. They still answer 2: not tried is not a pass.
+
+Found and left as it is: `approval merged` can be said for a change that nobody approved, and a
+later complete scan then makes it `trusted`. This is how the product has worked since Phase 12, and
+`docs/SCOPE.md` ties *trusted* to the second scan only. Please decide if approval should be needed.
+
+**The lists "What is wrong now"**, line by line:
+
+| It was said | Today | Shown by |
+| --- | --- | --- |
+| No website pages for organisations, teams, invitations, approval rules | There are pages | `test_A_01` to `test_A_04` |
+| The tests came after the code | Mostly written first today; the lapses are named above. Mistakes put in on purpose are noticed | `test_A_07_a_program_finds_every_mistake` |
+| A keyboard test fails now and then | 10 runs in a row passed in Phase A | `test_A_11` |
+| A crash could make a second Jira ticket | No second ticket, also with a slow search (up to 10 minutes) | `test_A_09` |
+| Two made-up keys needed an exception in the secret scan | **Still there**: the two lines name old commits, and history is not rewritten. No new line | `.gitleaksignore` |
+| Only Docker Compose on one computer | Kubernetes files for two stages, Terraform code, signed release workflow; **never run on a real server** | `cloudspartanx stages diff test production` |
+| Only AWS | Azure and Google Cloud are read; **simulated only** | `cloudspartanx scan --azure`, `scan --gcp` |
+| Guard, guardian, money, website know only AWS | All three clouds | `cloudspartanx guardian --checks` |
+| Each model run has its own steps | One command | `cloudspartanx eval all` |
+| README and guides are old, no long story, no start | New README run by a test, one walk from check to restore, a start command | `python tools/release_check.py`, `cloudspartanx start` |
