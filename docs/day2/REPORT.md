@@ -292,3 +292,6 @@ What I am honest about.
   and then made an emergency approval of a production fix. It failed on Saturday 2 January
   2027, and the product was right to refuse. The fix in the test now names the account that the test marks as "test".
   No assertion changed.
+- GitHub found what this computer did not: on a phone, the Resources and Map pages were 17 px
+  too wide with the fonts of Linux, because the choice of a scan could not become narrower
+  than its longest line, which now names the cloud. The older test of 25-18 caught it.

@@ -497,6 +497,9 @@ pre.code-block {
 }
 
 .choice {
+  /* A long option must not make a narrow screen wider than itself. */
+  min-width: 0;
+  max-width: 100%;
   display: inline-flex;
   flex-direction: column;
   gap: 0.2rem;
