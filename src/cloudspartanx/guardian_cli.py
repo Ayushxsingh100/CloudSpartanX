@@ -15,6 +15,9 @@ _WHY_NOT_JUDGED = "there is no saved data; run watch first"
 def add_parser(sub: Any) -> None:
     guardian = sub.add_parser("guardian", help="Checks, habits and the weekly three points")
     guardian.add_argument("what", nargs="?", choices=("habits", "weekly"))
+    guardian.add_argument(
+        "--checks", action="store_true", help="Show which checks exist for which cloud"
+    )
     guardian.add_argument("--snapshot", help="Snapshot JSON file")
     guardian.add_argument("--scan-set", help="Scan set folder or scan-set.json")
     guardian.add_argument("--data", help="Data folder of watch, for habits and weekly")
@@ -36,6 +39,11 @@ def add_parser(sub: Any) -> None:
 
 
 def run_guardian(args: argparse.Namespace) -> int:
+    if args.checks:
+        from cloudspartanx.guardian_checks import table_as_text
+
+        print(table_as_text())
+        return 0
     try:
         out = _guardian(args)
     except Exception as exc:

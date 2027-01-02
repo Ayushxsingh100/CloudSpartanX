@@ -44,7 +44,6 @@ from cloudspartanx.snapshot import (
 
 SCAN_SET_SCHEMA: Final = "cloudspartanx-scan-set-1"
 MAX_REGION_WORKERS: Final = 4
-SCAN_SET_STATES: Final[frozenset[str]] = frozenset({"complete", "partial", "failed", "off"})
 
 
 def _sha256_file(path: Path) -> str:
@@ -214,7 +213,9 @@ def format_scan_set(index: dict[str, Any], path: Path) -> str:
     lines = [f"Wrote scan set index to {path} ({len(entries)} entries)."]
     for e in entries:
         name = f" {e['connection']}" if e.get("connection") else ""
-        line = f"  account ...{e['account_last4']}{name}, {e['region']}: {e['state']}"
+        what = {"azure": "Azure subscription", "gcp": "Google Cloud project"}
+        kind = what.get(e.get("cloud", ""), "account")
+        line = f"  {kind} ...{e['account_last4']}{name}, {e['region']}: {e['state']}"
         lines.append(f"{line} ({e['error']})" if e.get("error") else line)
     found = index.get("findings") or []
     count = f"at least {len(found)}" if missing_parts(index) else str(len(found))
@@ -457,8 +458,9 @@ def load_scan_set(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
             raise ValueError(f"scan set snapshot has no SHA-256: {rel}")
         if _sha256_file(resolved) != expected_sha:
             raise ValueError(f"scan set snapshot hash mismatch: {rel}")
-        _require_region(region)
         snapshot = load_snapshot(resolved)
+        if not (region == "all" and snapshot.get("cloud") in ("azure", "gcp")):  # all in one
+            _require_region(region)
         if snapshot.get("region") != region:
             raise ValueError(f"scan set snapshot is of another region than its entry: {rel}")
         snapshots.append(snapshot)
@@ -538,8 +540,9 @@ def scan_connections(
     """
     opened: list[tuple[Connection, boto3.Session, str]] = []
     broken: list[tuple[Connection, str]] = []
+    others = [conn for conn in conns if conn.enabled and conn.cloud != "aws"]
     for conn in conns:
-        if not conn.enabled:
+        if not conn.enabled or conn.cloud != "aws":
             continue
         probe = (list(conn.regions) or regions or ["us-east-1"])[0]
         try:
@@ -550,7 +553,7 @@ def scan_connections(
             broken.append((conn, connection_reason(exc)))
             continue
         opened.append((conn, session, account_id))
-    if not opened and not broken:
+    if not opened and not broken and not others:
         raise ConnectionError("the connections file has no enabled connection")
     ensure_unique_accounts([(conn, account_id) for conn, _, account_id in opened])
 
@@ -581,6 +584,11 @@ def scan_connections(
         for entry in index["entries"]:
             entry["connection"] = conn.name
         indices.append(index)
+
+    if others:  # one after the other; one that fails is a part all the same
+        from cloudspartanx.cloud_sets import scan_set_of
+
+        indices += [scan_set_of(conn, out_dir, fake=not allow_real_aws) for conn in others]
 
     merged = merge_scan_sets(indices)
     for conn, reason in broken:

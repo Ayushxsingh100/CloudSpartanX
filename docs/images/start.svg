@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="364" role="img" aria-label="cloudspartanx start and what it prints">
+<rect width="860" height="364" rx="8" fill="#101418"/>
+<g font-family="Consolas, Menlo, monospace" font-size="14" fill="#e6e6e6">
+<text x="16" y="28" xml:space="preserve" fill="#7fd1ff">$ cloudspartanx start</text>
+<text x="16" y="48" xml:space="preserve">Question 1: Which cloud do you use: aws, azure, gcp, or none yet?</text>
+<text x="16" y="68" xml:space="preserve">&gt; aws</text>
+<text x="16" y="88" xml:space="preserve">Question 2: Do you want to read your real account now: yes or no?</text>
+<text x="16" y="108" xml:space="preserve">&gt; no</text>
+<text x="16" y="128" xml:space="preserve">Question 3: Where is your Terraform code? Type the folder, or nothing to use the example.</text>
+<text x="16" y="148" xml:space="preserve">&gt;</text>
+<text x="16" y="168" xml:space="preserve">Question 4: Do you want the website, or only the terminal?</text>
+<text x="16" y="188" xml:space="preserve">&gt; terminal</text>
+<text x="16" y="208" xml:space="preserve"></text>
+<text x="16" y="228" xml:space="preserve">Your next three commands:</text>
+<text x="16" y="248" xml:space="preserve">  1. cloudspartanx scan --fake --code demo/terraform --snapshot-out snapshot.json</text>
+<text x="16" y="268" xml:space="preserve">  2. cloudspartanx findings --snapshot snapshot.json --data findings</text>
+<text x="16" y="288" xml:space="preserve">  3. cloudspartanx guardian --snapshot snapshot.json</text>
+<text x="16" y="308" xml:space="preserve"></text>
+<text x="16" y="328" xml:space="preserve">Nothing was changed. Run them in the folder of the repository.</text>
+<text x="16" y="348" xml:space="preserve">They use a simulated AWS account, so you need no account and no key.</text>
+</g>
+</svg>

@@ -17,13 +17,35 @@ import {
 // --- Shapes ---
 
 export const SEVERITIES = ["Critical", "High", "Medium", "Low"] as const;
-export const FINDING_STATES = ["open", "reopened", "suppressed", "fixed", "closed"] as const;
+export const FINDING_STATES = [
+  "open",
+  "reopened",
+  "acknowledged",
+  "in_repair",
+  "suppressed",
+  "fixed",
+  "closed",
+] as const;
 export const FIX_STATES = ["waiting", "approved", "rejected", "expired", "replaced"] as const;
-export const ROLES = ["owner", "approver", "viewer"] as const;
+/** The roles that a person can be given. `automation` is only for tokens of programs. */
+export const ROLES = ["owner", "approver", "engineer", "analyst", "auditor", "viewer"] as const;
+const ANY_ROLE = [...ROLES, "automation"] as const;
 
 export const readMe = shape({ id: text, display_name: text });
-export const readProject = shape({ id: text, name: text, role: oneOf(...ROLES), created_at: time });
-export const readMember = shape({ user_id: text, display_name: text, role: oneOf(...ROLES) });
+// A part that the saved example, made before it existed, does not have.
+const laterField: Read<string | null> = (v, at) =>
+  v === undefined || v === null ? null : text(v, at);
+
+// The saved example is older and does not say the organisation.
+const organisation: Read<string> = (v, at) => (v === undefined ? "" : text(v, at));
+export const readProject = shape({
+  id: text,
+  name: text,
+  role: oneOf(...ANY_ROLE),
+  organisation_id: organisation,
+  created_at: time,
+});
+export const readMember = shape({ user_id: text, display_name: text, role: oneOf(...ANY_ROLE) });
 export const readToken = shape({
   id: text,
   label: text,
@@ -36,17 +58,19 @@ export const readNewToken = shape({ token: text, label: text, expires_at: time }
 
 export const readScan = shape({
   id: text,
+  cloud: oneOf("aws", "azure", "gcp"),
   account_last4: text,
   account_hash: text,
   region: text,
   captured_at: time,
   freshness: oneOf("fresh", "stale", "partial", "unknown"),
-  coverage: record(oneOf("complete", "partial", "failed", "not_asked")),
+  coverage: record(oneOf("complete", "partial", "failed", "not_asked", "off")),
   not_checked: list(text),
 });
 
 export const readResource = shape({
   id: text,
+  snapshot_id: text,
   resource_key: maybe(text), // null: AWS gave no ID, so nothing can be matched with it
   service: text,
   resource_type: text,
@@ -98,6 +122,7 @@ const ruleFields = {
   policy_hash: text,
   severity: oneOf(...SEVERITIES),
   state: text,
+  clouds: list(text),
   last_result: maybe(
     shape({
       status: oneOf(...RESULT_WORDS),
@@ -115,6 +140,15 @@ export const readReading = shape({
   status: oneOf("rule", "question", "refused"),
   message: text,
   rule: maybe(shape({ plain: text, examples: readExamples })),
+  // What the rule finds in the newest scan, before it is saved. null: there is no scan.
+  now: ((v, at) =>
+    v === undefined || v === null
+      ? null
+      : shape({ status: text, breaches: count, not_checked: count })(v, at)) as Read<{
+    status: string;
+    breaches: number;
+    not_checked: number;
+  } | null>,
 });
 export const readNotes = shape({
   notes: list(shape({ kind: text, rules: list(text), shared: count })),
@@ -142,6 +176,8 @@ export const readFix = shape({
   decided_at: maybe(time),
   expires_at: maybe(time),
   merged_at: maybe(time),
+  emergency_review: laterField,
+  emergency_by: laterField,
 });
 
 const readCost = shape({ label: text, price_date: text, excluded: list(text) });
@@ -212,8 +248,65 @@ export function plain(word: string): string {
   return (low.charAt(0).toUpperCase() + low.slice(1)).replace(KEEP_BIG, (w) => w.toUpperCase());
 }
 
+// Problems that only Azure or Google Cloud have: the same words as the command line says.
+const OTHER_TITLES: Record<string, string> = {
+  STORAGE_PUBLIC_ACCESS_ALLOWED: "Storage is not closed to the public",
+  BUCKET_OPEN_TO_EVERYBODY: "Storage is not closed to the public",
+  DATABASE_OPEN_TO_INTERNET: "Database open to the internet",
+  DATABASE_OPEN_TO_ALL_OF_AZURE: "Database open to every Azure customer",
+  DATABASE_WITHOUT_TLS: "Database takes connections without TLS",
+  STORAGE_WITHOUT_HTTPS: "Storage takes requests without HTTPS",
+  DISK_WITHOUT_OWN_KEY: "Disk without a key of your own",
+  OWNER_FOR_OUTSIDERS: "Outside people hold full control",
+  DEFAULT_ACCOUNT_WIDE_RIGHTS: "A default account holds wide rights",
+};
+
+// --- The three clouds (second day, E-03). A key of a resource begins with its cloud. ---
+
+export type Cloud = "aws" | "azure" | "gcp";
+export const CLOUDS: Record<Cloud, string> = { aws: "AWS", azure: "Azure", gcp: "Google Cloud" };
+
+export function cloudOf(key: string | null): Cloud {
+  const word = (key ?? "").split(":", 1)[0];
+  return word === "azure" || word === "gcp" ? word : "aws";
+}
+
+const KINDS: Record<string, string> = {
+  "azure network/virtual_network": "Virtual network",
+  "azure network/subnet": "Subnet",
+  "azure network/security_group": "Network security group",
+  "azure network/security_rule": "Security rule",
+  "azure network/interface": "Network interface",
+  "azure network/public_address": "Public IP address",
+  "azure compute/virtual_machine": "Virtual machine",
+  "azure compute/disk": "Managed disk",
+  "azure storage/account": "Storage account",
+  "azure sql/server": "SQL server",
+  "azure sql/firewall_rule": "SQL firewall rule",
+  "azure postgresql/server": "PostgreSQL server",
+  "azure postgresql/firewall_rule": "PostgreSQL firewall rule",
+  "azure authorization/role_assignment": "Role assignment",
+  "gcp compute/network": "VPC network",
+  "gcp compute/subnetwork": "Subnet",
+  "gcp compute/firewall": "Firewall rule",
+  "gcp compute/policy_rule": "Firewall policy rule",
+  "gcp compute/instance": "VM instance",
+  "gcp compute/disk": "Persistent disk",
+  "gcp compute/address": "IP address",
+  "gcp storage/bucket": "Cloud Storage bucket",
+  "gcp sql/instance": "Cloud SQL instance",
+  "gcp iam/service_account": "Service account",
+  "gcp project/binding": "Project role",
+};
+
+/** What the cloud itself calls this kind of thing. */
+export function kindName(cloud: Cloud, service: string, type: string): string {
+  return KINDS[`${cloud} ${service}/${type}`] ?? plain(type);
+}
+
 export function ruleTitle(rule: string): string {
   if (rule.startsWith("GUARD_RULE:")) return "Guard rule broken";
+  if (rule in OTHER_TITLES) return OTHER_TITLES[rule];
   return plain(rule);
 }
 
@@ -225,6 +318,8 @@ export function severityTone(severity: string): Tone {
 export function findingLabel(state: string): Label {
   if (state === "open") return { word: "Open", tone: "warn" };
   if (state === "reopened") return { word: "Open again", tone: "warn" };
+  if (state === "acknowledged") return { word: "Seen, still open", tone: "warn" };
+  if (state === "in_repair") return { word: "Being repaired", tone: "warn" };
   if (state === "fixed") return { word: "Fixed", tone: "pass" };
   if (state === "suppressed") return { word: "Accepted for now", tone: "unknown" };
   if (state === "closed") return { word: "Rule switched off", tone: "unknown" };
@@ -268,7 +363,8 @@ export function fixLabel(fix: Pick<Fix, "state" | "trusted" | "merged_at">): Lab
 }
 
 export function isOpen(finding: Pick<Finding, "state">): boolean {
-  return finding.state === "open" || finding.state === "reopened";
+  // Seen or being repaired is still a problem until a scan no longer finds it.
+  return ["open", "reopened", "acknowledged", "in_repair"].includes(finding.state);
 }
 
 export function scoreText(finding: Pick<Finding, "risk_score" | "risk_at_least">): string {
@@ -287,6 +383,13 @@ export function latestScans(scans: Scan[]): Scan[] {
 /** The key without the long account code, for people. */
 export function shortKey(key: string): string {
   const parts = key.split(":");
+  if ((parts[0] === "azure" || parts[0] === "gcp") && parts.length > 5) {
+    const path = parts.slice(5).join(":").split("/");
+    // A rule or a subnet is named with the thing that holds it: its own name says too little.
+    const inner = /rule|subnet$/.test(parts[4]) && path.length > 2;
+    const name = inner ? `${path[path.length - 3]}/${path[path.length - 1]}` : path[path.length - 1];
+    return `${kindName(parts[0], parts[3], parts[4])} ${name}`;
+  }
   return parts[0] === "aws" && parts.length > 5
     ? `${parts[3]} ${plain(parts[4]).toLowerCase()} ${parts.slice(5).join(":")}`
     : key;
@@ -319,8 +422,23 @@ export function overall(openCount: number, more: boolean, scans: Scan[]): Label 
 
 // --- Who may do what. The server decides in any case. ---
 
+export function roleName(role: string): string {
+  return role === "owner" ? "Administrator" : plain(role);
+}
+
+/** Decide about a fix and switch guard rules. */
 export function canWrite(role: string): boolean {
   return role === "owner" || role === "approver";
+}
+
+/** Suppress findings, and write and try guard rules. */
+export function canTriage(role: string): boolean {
+  return canWrite(role) || role === "analyst";
+}
+
+/** Upload, register a fix and say that it is merged. */
+export function canUpload(role: string): boolean {
+  return canWrite(role) || role === "engineer";
 }
 
 /** Why this person cannot approve this fix, or an empty text. */
@@ -329,7 +447,7 @@ export function approveBlock(
   who: { id: string; role: string; members: number }
 ): string {
   if (fix.state !== "waiting") return "A decision is only possible while it waits.";
-  if (!canWrite(who.role)) return "Your role is viewer. An owner or approver must decide.";
+  if (!canWrite(who.role)) return `Your role is ${who.role}. An owner or approver must decide.`;
   if (fix.check_status !== "pass") return "Only a change with a Pass from the server can be approved.";
   if (fix.created_by === null) return "Its author has left. It must be registered again.";
   if (fix.created_by === who.id && who.members > 1) {

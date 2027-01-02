@@ -265,6 +265,13 @@ def build_from_template(template_id: str, params: dict[str, Any]) -> GuardTempla
         policy["name"] += "-named"
         spec["only_ids"] = sorted(set(only_ids))
 
+    if "clouds" in params:
+        clouds = params["clouds"]
+        if not isinstance(clouds, list) or not clouds:
+            raise ValueError("clouds is a list of aws, azure and gcp")
+        policy["clouds"] = sorted({str(c) for c in clouds})
+        spec["clouds"] = policy["clouds"]
+
     validate_policy(policy)
     return GuardTemplateResult(status="ok", policy=policy, spec=spec, message="ok")
 

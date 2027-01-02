@@ -146,6 +146,50 @@ def allowed_facts_subset(run_doc: dict[str, Any]) -> dict[str, Any]:
     return Redactor().redact(subset).payload  # type: ignore[return-value]
 
 
+def text_problem(text: str, facts: dict[str, Any], *, check_passed: bool, limit: int) -> str:
+    """Why a text of a model may not be shown next to these facts, or an empty text."""
+    facts_blob = json.dumps(facts, ensure_ascii=False)
+    facts_lower = facts_blob.lower()
+    allowed_addrs = {m.lower() for m in _TF_ADDR_RE.findall(facts_blob)}
+    allowed_ids = {m.lower() for m in _AWS_ID_RE.findall(facts_blob)}
+    allowed_cidrs = set(_IP_CIDR_RE.findall(facts_blob))
+    allowed_nums = set(_NUM_RE.findall(facts_blob))
+    if len(text) > limit:
+        return f"exceeds {limit} characters"
+    if _NON_ASCII_RE.search(text):
+        return "contains characters outside basic Latin"
+    if "@" in text:
+        return "contains @ mention"
+    if _HTML_RE.search(text):
+        return "contains HTML characters"
+    if _LINK_RE.search(text):
+        return "contains a link"
+    for dom in _DOMAIN_RE.findall(text):
+        if dom.lower() not in facts_lower:
+            return f"contains a domain name ({dom})"
+    if _MD_RE.search(text):
+        return "contains Markdown formatting"
+    if _FORBIDDEN_CLAIMS_RE.search(text):
+        return "makes an overstated safety, approval, or merge claim"
+    if not check_passed and _PASS_CLAIMS_RE.search(text):
+        return "says it passed, but the check was not a Pass"
+    if _PORT_WORDS_RE.search(text):
+        return "spells a port using number words"
+    for addr in _TF_ADDR_RE.findall(text):
+        if addr.lower() not in allowed_addrs and addr.lower() not in facts_lower:
+            return f"invents Terraform address {addr}"
+    for aws_id in _AWS_ID_RE.findall(text):
+        if aws_id.lower() not in allowed_ids:
+            return f"invents AWS ID {aws_id}"
+    for cidr in _IP_CIDR_RE.findall(text):
+        if cidr not in allowed_cidrs:
+            return f"invents IP range {cidr}"
+    for num in _NUM_RE.findall(text):
+        if num not in allowed_nums:
+            return f"invents number or port {num}"
+    return ""
+
+
 def validate_ai_explanation(
     raw_text: str, facts: dict[str, Any]
 ) -> tuple[dict[str, str] | None, str]:
@@ -159,53 +203,16 @@ def validate_ai_explanation(
     if set(parsed.keys()) != REQUIRED_KEYS:
         return None, "answer must contain exactly problem, change, and proof"
 
-    facts_blob = json.dumps(facts, ensure_ascii=False)
-    facts_lower = facts_blob.lower()
     check_passed = (facts.get("check") or {}).get("outcome") == "PASS"
-    allowed_addrs = {m.lower() for m in _TF_ADDR_RE.findall(facts_blob)}
-    allowed_ids = {m.lower() for m in _AWS_ID_RE.findall(facts_blob)}
-    allowed_cidrs = set(_IP_CIDR_RE.findall(facts_blob))
-    allowed_nums = set(_NUM_RE.findall(facts_blob))
-
     cleaned: dict[str, str] = {}
     for key in ("problem", "change", "proof"):
         val = parsed.get(key)
         if not isinstance(val, str) or not val.strip():
             return None, f"{key} must be a non-empty string"
         text = val.strip()
-        if len(text) > MAX_FIELD_CHARS:
-            return None, f"{key} exceeds {MAX_FIELD_CHARS} characters"
-        if _NON_ASCII_RE.search(text):
-            return None, f"{key} contains characters outside basic Latin"
-        if "@" in text:
-            return None, f"{key} contains @ mention"
-        if _HTML_RE.search(text):
-            return None, f"{key} contains HTML characters"
-        if _LINK_RE.search(text):
-            return None, f"{key} contains a link"
-        for dom in _DOMAIN_RE.findall(text):
-            if dom.lower() not in facts_lower:
-                return None, f"{key} contains a domain name ({dom})"
-        if _MD_RE.search(text):
-            return None, f"{key} contains Markdown formatting"
-        if _FORBIDDEN_CLAIMS_RE.search(text):
-            return None, f"{key} makes an overstated safety, approval, or merge claim"
-        if not check_passed and _PASS_CLAIMS_RE.search(text):
-            return None, f"{key} says it passed, but the check was not a Pass"
-        if _PORT_WORDS_RE.search(text):
-            return None, f"{key} spells a port using number words"
-        for addr in _TF_ADDR_RE.findall(text):
-            if addr.lower() not in allowed_addrs and addr.lower() not in facts_lower:
-                return None, f"{key} invents Terraform address {addr}"
-        for aws_id in _AWS_ID_RE.findall(text):
-            if aws_id.lower() not in allowed_ids:
-                return None, f"{key} invents AWS ID {aws_id}"
-        for cidr in _IP_CIDR_RE.findall(text):
-            if cidr not in allowed_cidrs:
-                return None, f"{key} invents IP range {cidr}"
-        for num in _NUM_RE.findall(text):
-            if num not in allowed_nums:
-                return None, f"{key} invents number or port {num}"
+        problem = text_problem(text, facts, check_passed=check_passed, limit=MAX_FIELD_CHARS)
+        if problem:
+            return None, f"{key} {problem}"
         cleaned[key] = text
 
     return cleaned, ""

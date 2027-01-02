@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 import * as p from "./platform.ts";
 import { list, maybe, shape, ShapeError, text, type Read } from "./shape.ts";
+import * as w from "./web.ts";
 
 const page = <T>(read: Read<T>) => shape({ items: list(read), next_cursor: maybe(text) });
 const items = <T>(read: Read<T>) => shape({ items: list(read) });
@@ -25,6 +26,25 @@ const SHAPES: [RegExp, Read<unknown>][] = [
   [/\/findings\/[^/]+$/, p.readFindingDetail],
   [/\/fixes\?/, page(p.readFix)],
   [/\/runs\/[^/]+$/, p.readServerCheck],
+  // The pages of Phase 25.
+  [/\/money$/, w.readMoney],
+  [/\/money\/whatif$/, w.readWhatIf],
+  [/\/guardian$/, w.readGuardian],
+  [/\/dashboard$/, w.readTiles],
+  [/\/accounts$/, items(w.readAccount)],
+  [/\/reports$/, w.readReports],
+  [/\/status$/, w.readStatus],
+  [/\/reports\/month\?/, w.readMonth],
+  [/^\/v1\/messages$/, w.readMessages],
+  [/\/jobs\?/, page(w.readJob)],
+  [/\/connections$/, items(w.readConnection)],
+  [/\/deliveries$/, items(w.readDelivery)],
+  [/\/chat$/, items(w.readTalks)],
+  [/\/chat\/[^/]+$/, w.readTalk],
+  [/\/resource\?/, w.readResourcePage],
+  [/\/notes\?/, w.readNoteList],
+  [/\/findings\/[^/]+\/page$/, w.readFindingPage],
+  [/\/fixes\/[^/]+\/page$/, w.readFixPage],
 ];
 const example = JSON.parse(readFileSync(new URL("../data/example-api.json", import.meta.url), "utf8"));
 

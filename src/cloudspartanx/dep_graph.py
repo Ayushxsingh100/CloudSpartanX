@@ -14,8 +14,9 @@ from collections import deque
 from datetime import datetime
 from typing import Any, Final
 
+from cloudspartanx import azure_graph, gcp_graph
 from cloudspartanx.identity import GLOBAL_SERVICES
-from cloudspartanx.snapshot import snapshot_freshness
+from cloudspartanx.snapshot import cloud_of, snapshot_freshness
 
 GRAPH_SCHEMA: Final = "cloudspartanx-graph-1"
 MAX_IMPACT_DEPTH: Final = 6
@@ -85,6 +86,9 @@ _STILL_NOT_READ: Final[dict[tuple[str, str], str]] = {
     ("ec2", "instance"): "programs that use this server",
     ("iam", "role"): "other services and accounts that use this role",
 }
+
+
+_OTHER_CLOUDS: Final = {"azure": azure_graph, "gcp": gcp_graph}
 
 
 def _ensure_node(
@@ -188,7 +192,7 @@ def build_graph(
         if found:
             return found
         reg = "global" if svc in ("s3", "iam") else region
-        missing_key = f"aws:{acct_hash}:{reg}:{svc}:{rtype}:{aws_id}"
+        missing_key = f"{cloud_of(snapshot)}:{acct_hash}:{reg}:{svc}:{rtype}:{aws_id}"
         _ensure_node(
             nodes,
             missing_key,
@@ -200,8 +204,23 @@ def build_graph(
         )
         return missing_key
 
+    other = _OTHER_CLOUDS.get(cloud_of(snapshot))
+    if other:  # its own links, with the reason of each
+        read = [r for r in snapshot.get("resources") or [] if isinstance(r, dict)]
+        for from_key, to_key, edge_type, why in other.links(read):
+            _add_edge(
+                edges,
+                edge_keys,
+                from_key=from_key,
+                to_key=to_key,
+                edge_type=edge_type,
+                source=cloud_of(snapshot),
+                confidence="confirmed",
+                reason=why,
+            )
+
     # Build AWS-confirmed edges from snapshot attributes.
-    for rec in snapshot.get("resources") or []:
+    for rec in [] if other else snapshot.get("resources") or []:
         if not isinstance(rec, dict):
             continue
         src_key = rec.get("key")
@@ -709,14 +728,18 @@ def compute_impact(
         incomplete_reasons.append(f"resource not found in graph: {resource_key}")
     elif target.get("kind") != "code_only":
         shape = (str(target.get("service")), str(target.get("resource_type")))
-        not_covered = _NEVER_READ.get(shape, _NEVER_READ_DEFAULT)
+        # Two clouds name some things alike, so only the words of this cloud are looked up.
+        other = _OTHER_CLOUDS.get(cloud_of(snapshot or {}))
+        never, wanted = (other.NEVER_READ, other.READS_NEEDED) if other else ({}, {})
+        not_covered = (_NEVER_READ | never).get(shape, _NEVER_READ_DEFAULT)
         given = (snapshot or {}).get("coverage")
         read_states = given if isinstance(given, dict) else {}
         newer = _NEWER_READS.get(shape, ())
         newer_unread = [r for r in newer if read_states.get(r) != "complete"]
         if newer and not newer_unread:
             not_covered = _STILL_NOT_READ[shape]
-        missing = [r for r in _READS_NEEDED.get(shape, ()) if r not in read_states]
+        needed = (_READS_NEEDED | wanted).get(shape, ())
+        missing = [r for r in needed if r not in read_states]
         if missing:
             incomplete_reasons.append(f"not read: {', '.join(missing)}")
     if snapshot is not None:
@@ -726,7 +749,7 @@ def compute_impact(
         bad_reads = sorted(
             k
             for k, v in cov.items()
-            if v in ("partial", "failed")
+            if v in ("partial", "failed", "off")
             or (v == "not_asked" and not (regional and k.split(":")[0] in GLOBAL_SERVICES))
         )
         if bad_reads:
@@ -773,6 +796,8 @@ def compute_impact(
                 "confidence": edge.get("confidence", "unknown"),
                 "path": next_path,
             }
+            if edge.get("reason") and edge.get("source") in _OTHER_CLOUDS:
+                item["reason"] = edge["reason"]
             if node.get("kind") == "unknown":
                 unknown.append(item)
             elif len(next_path) == 2:
@@ -788,7 +813,12 @@ def compute_impact(
     total_found = len(direct) + len(indirect)
     has_uncertainty = bool(incomplete_reasons or unknown or truncated)
 
-    if total_found == 0:
+    other_cloud = snapshot is not None and cloud_of(snapshot) in _OTHER_CLOUDS
+    if (
+        other_cloud and incomplete_reasons
+    ):  # old, or read only in part: what was found is still listed
+        level = "unknown"
+    elif total_found == 0:
         level = "unknown" if has_uncertainty or newer_unread else "none found"
         if level == "none found" and not_covered:
             level = "none found in what was read"
@@ -850,7 +880,8 @@ def format_what_this_touches(impact: dict[str, Any]) -> str:
     for item in [*(impact.get("direct") or []), *(impact.get("indirect") or [])]:
         if item.get("service"):
             kind = str(item.get("resource_type", "")).replace("_", " ")
-            lines.append(f"  - {item['service']} {kind} {item.get('name')}")
+            why = f": {item['reason']}" if item.get("reason") else ""
+            lines.append(f"  - {item['service']} {kind} {item.get('name')}{why}")
     if impact.get("unknown"):
         lines.append(f"- Unknown references: {len(impact['unknown'])}")
     if impact.get("incomplete_reasons"):

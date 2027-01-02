@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 
+import { CloudTag } from "@/components/Cloud";
 import { Impact } from "@/components/Impact";
 import {
   Choice,
@@ -15,6 +16,8 @@ import Link from "next/link";
 
 import { call, isExample } from "@/lib/api";
 import {
+  cloudOf,
+  kindName,
   placeNodes,
   plain,
   readGraph,
@@ -98,7 +101,7 @@ function Drawing({ graph, open }: { graph: Graph; open: (key: string) => string 
                 {cut(title)}
               </text>
               <text x="10" y="35">
-                {cut(n ? plain(n.resource_type) : "Unknown")}
+                {cut(n ? kindName(cloudOf(n.key), n.service, n.resource_type) : "Unknown")}
                 {kind === " unknown" ? " (not read)" : ""}
               </text>
             </g>
@@ -181,7 +184,7 @@ function DependencyMap({ c }: { c: PlatformContext }) {
     <ScanChoice c={c}>
       {(scan, resources, more) => {
         const known = resources.filter((r) => r.resource_key !== null);
-        const servers = ["instance", "db_instance", "function"];
+        const servers = ["instance", "db_instance", "function", "virtual_machine"];
         const center =
           known.find((r) => r.id === c.param("resource")) ??
           known.find((r) => servers.includes(r.resource_type)) ??
@@ -197,7 +200,10 @@ function DependencyMap({ c }: { c: PlatformContext }) {
                 label={more ? "Start with (first 1000)" : "Start with"}
                 value={center.id}
                 options={sorted.map(
-                  (r) => [r.id, `${plain(r.resource_type)}: ${r.name || r.aws_id}`] as const
+                  (r) => {
+                    const kind = kindName(cloudOf(r.resource_key), r.service, r.resource_type);
+                    return [r.id, `${kind}: ${r.name || r.aws_id}`] as const;
+                  }
                 )}
                 onChange={(id) => c.setParams({ scan: scan.id, resource: id })}
               />
@@ -210,6 +216,9 @@ function DependencyMap({ c }: { c: PlatformContext }) {
                 />
               )}
             </div>
+            <p>
+              <CloudTag of={scan.cloud} /> account …{scan.account_last4}
+            </p>
             <Around {...{ c, scan, center, resources }} />
           </>
         );

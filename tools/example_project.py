@@ -23,6 +23,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
+from example_clouds import snapshots as other_clouds
 from moto import mock_aws
 
 from cloudspartanx.api_client import ApiClient
@@ -105,6 +106,9 @@ def fill(api: ApiClient) -> None:
         if on:
             body = {"policy_hash": rule["policy_hash"]}
             api.call("POST", f"/guard/rules/{rule['id']}/on", body)
+    # Azure and Google Cloud first, so the newest scan stays the one of AWS.
+    for snap in other_clouds():
+        api.call("POST", "/snapshots", snap)
     with mock_aws():
         session = simulated_deploy(FIXTURES / "baseline").session
         s3, ec2 = session.client("s3"), session.client("ec2")
@@ -148,6 +152,12 @@ def fill(api: ApiClient) -> None:
     accepted = _finding(api, "VPC_FLOW_LOGS_MISSING")
     body = {"reason": "A test network, it is removed next month.", "expires_at": ends.isoformat()}
     api.call("POST", f"/findings/{accepted}/suppress", body)
+
+    note = {"kind": "finding", "subject": found, "text": "We close this in the next change."}
+    api.call("POST", "/notes", note)
+    api.call("POST", "/report-plans", {"every": "weekly", "timezone": "UTC"})
+    api.call("POST", "/connections", {"kind": "findings_import", "name": "Scanner import"})
+    api.call("POST", "/chat", {"question": "how many high findings are there"})
 
 
 class _Recorder:
@@ -199,7 +209,8 @@ def record(url: str, token: str, pid: str) -> str:
     snaps = rec.get(f"{base}/snapshots?{page}")["items"]
     for snap in snaps:
         resources = rec.get(f"{base}/resources?snapshot_id={snap['id']}&{page}")["items"]
-        for res in resources if snap is snaps[0] else []:
+        newest = next(s for s in snaps if s["cloud"] == snap["cloud"])
+        for res in resources if snap is newest else []:
             where = f"snapshot_id={snap['id']}&resource={urllib.parse.quote(res['resource_key'])}"
             rec.get(f"{base}/graph?{where}&depth=1")
             rec.get(f"{base}/impact?{where}")
@@ -209,7 +220,48 @@ def record(url: str, token: str, pid: str) -> str:
         rec.get(f"{base}/runs/{fix['check_run_id']}")
     for rule in rec.answers[f"{base}/guard/rules"]["items"]:
         rec.get(f"{base}/guard/rules/{rule['id']}")
+    _record_pages(rec, base, page, snaps)
     return rec.text()
+
+
+def _quote(text: str) -> str:
+    """Like encodeURIComponent of the website."""
+    return urllib.parse.quote(text, safe="-_.!~*'()")
+
+
+def _record_pages(rec: _Recorder, base: str, page: str, snaps: list[dict[str, Any]]) -> None:
+    month = datetime.now(UTC).strftime("%Y-%m")
+    for name in ("money", "money/whatif", "guardian", "dashboard", "accounts", "reports", "status"):
+        rec.get(f"{base}/{name}")
+    rec.get(f"{base}/reports/month?month={month}")
+    rec.get("/v1/messages")
+    rec.get(f"{base}/jobs?{page}")
+    for conn in rec.get(f"{base}/connections")["items"]:
+        rec.get(f"{base}/connections/{conn['id']}/deliveries")
+    for talk in rec.get(f"{base}/chat")["items"]:
+        rec.get(f"{base}/chat/{talk['id']}")
+    keys: list[str] = []
+    for snap in snaps:
+        listed = rec.answers[f"{base}/resources?snapshot_id={snap['id']}&{page}"]["items"]
+        keys += [r["resource_key"] for r in listed if r["resource_key"]]
+    findings = rec.answers[f"{base}/findings?{page}"]["items"]
+    keys += [f["resource_key"] for f in findings]
+    for key in sorted(set(keys)):
+        try:
+            found = rec.get(f"{base}/resource?key={_quote(key)}")
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:  # a finding can be about something that is no resource
+                raise
+            continue
+        rec.get(f"{base}/notes?kind=resource&subject={_quote(key)}")
+        for used in [u for side in ("direct", "indirect") for u in found["impact"][side]]:
+            keys.append(used["key"])
+    for found in findings:
+        rec.get(f"{base}/findings/{found['id']}/page")
+        rec.get(f"{base}/notes?kind=finding&subject={found['id']}")
+    for fix in rec.answers[f"{base}/fixes?{page}"]["items"]:
+        rec.get(f"{base}/fixes/{fix['id']}/page")
+        rec.get(f"{base}/notes?kind=fix&subject={fix['id']}")
 
 
 def main() -> int:

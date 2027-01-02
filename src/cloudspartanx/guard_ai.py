@@ -19,6 +19,7 @@ from cloudspartanx.guard_words import (
     RuleReading,
     _has,
     _normal,
+    clouds_named,
     read_rule,
 )
 
@@ -105,7 +106,9 @@ def read_rule_with_ai(
     """Read a rule. Returns the reading and who read it: "program" or "ai"."""
     first = read_rule(text, snapshot=snapshot)
     # A clear answer, a refusal and a choice between options need no model.
-    if first.status != "question" or first.options or not 8 <= len(text) <= MAX_RULE_CHARS:
+    # A model knows nothing of clouds: it would drop the one that was named.
+    named = first.about_cloud or (len(text) <= MAX_RULE_CHARS and clouds_named(text)[0])
+    if first.status != "question" or first.options or not 8 <= len(text) <= MAX_RULE_CHARS or named:
         return first, "program"
     reading = ask_model(
         provider,

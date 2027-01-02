@@ -51,6 +51,24 @@ export async function currentTime(): Promise<number> {
   return isExample ? Date.parse((await example()).made_at) : Date.now();
 }
 
+/** What the server said, and then what the person can do now. */
+function withNext(said: string, status: number): string {
+  const next =
+    status === 403 || status === 404
+      ? "Choose another project, or ask an Administrator of the project."
+      : status === 409
+        ? "Reload the page and try again."
+        : status === 413
+          ? "Send something smaller."
+          : status === 400 || status === 422
+            ? "Correct what you entered and try again."
+            : status >= 500
+              ? "Try again. If it happens again, tell the person who runs the server."
+              : "Reload the page and try again.";
+  const text = said.trim();
+  return `${/[.!?]$/.test(text) ? text : `${text}.`} ${next}`;
+}
+
 export async function call<T>(
   path: string,
   read: Read<T>,
@@ -59,12 +77,15 @@ export async function call<T>(
   const method = options.method ?? "GET";
   if (isExample) {
     const answers = (await example()).answers;
-    if (method !== "GET") throw new ApiError("other", "The example cannot be changed.");
-    if (!(path in answers)) throw new ApiError("other", "The example does not have this part.");
+    if (method !== "GET") throw new ApiError("other", "The example cannot be changed. To change things, start the product and sign in.");
+    if (!(path in answers)) throw new ApiError("other", "The example does not have this part. Choose another page.");
     return read(answers[path], "answer");
   }
   if (API_URL === null) {
-    throw new ApiError("other", "NEXT_PUBLIC_API_URL must be an https address, or http on this computer.");
+    throw new ApiError("other", 
+      "NEXT_PUBLIC_API_URL must be an https address, or http on this computer. Correct it and " +
+        "build the website again."
+    );
   }
   const token = await bearer();
   if (!token) throw new ApiError("sign_in", "Sign in to see your project.");
@@ -85,7 +106,10 @@ export async function call<T>(
     });
   } catch (error) {
     if (options.signal?.aborted) throw error;
-    throw new ApiError("other", "The API does not answer. Is it running, and does it allow this website?");
+    throw new ApiError("other", 
+      "The API does not answer. Check that it runs and that CSX_CORS_ORIGINS holds the address " +
+        "of this website."
+    );
   }
   if (answer.status === 204) return read(null, "answer");
   const data: unknown = await answer.json().catch(() => null);
@@ -98,13 +122,19 @@ export async function call<T>(
   if (answer.status === 403 || answer.status === 404) {
     throw new ApiError(
       "no_access",
-      typeof said === "string" && !["Forbidden", "Not found"].includes(said)
-        ? said
-        : "This does not exist, or your role may not see or do it."
+      withNext(
+        typeof said === "string" && !["Forbidden", "Not found"].includes(said)
+          ? said
+          : "This does not exist, or your role may not see or do it.",
+        answer.status
+      )
     );
   }
-  if (answer.status === 429) throw new ApiError("other", "Too many requests. Wait a minute.");
-  throw new ApiError("other", typeof said === "string" ? said : `The API said ${answer.status}.`);
+  if (answer.status === 429) throw new ApiError("other", "Too many requests. Wait a minute, then try again.");
+  throw new ApiError(
+    "other",
+    withNext(typeof said === "string" ? said : `The API said ${answer.status}.`, answer.status)
+  );
 }
 
 export interface Items<T> {

@@ -46,8 +46,22 @@ _FORBIDDEN_KEYS: Final[frozenset[str]] = frozenset(
         "external_id",
         "token",
         "password",
+        "key_file",
+        "keyfile",
+        "credentials",
+        "credentials_file",
+        "client_secret",
+        "client_certificate",
+        "private_key",
+        "refresh_token",
     }
 )
+# What names the account of a cloud other than AWS.
+_ACCOUNT_OF: Final = {"azure": "subscription", "gcp": "project"}
+_ACCOUNT_FORM: Final = {
+    "azure": re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"),
+    "gcp": re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]"),
+}
 _LOOKS_LIKE_KEY_RE: Final = re.compile(r"(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}")
 
 DEFAULT_BOTO_CONFIG: Final = Config(retries={"max_attempts": 5, "mode": "standard"})
@@ -66,6 +80,8 @@ class Connection:
     external_id_env: str | None = None
     regions: tuple[str, ...] = ()
     enabled: bool = True
+    cloud: str = "aws"
+    account: str | None = None  # the subscription of Azure or the project of Google
 
     @property
     def expected_account_id(self) -> str | None:
@@ -120,6 +136,13 @@ def load_connections(path: Path) -> list[Connection]:
         if not isinstance(enabled, bool):
             raise ConnectionError(f"{name}: enabled must be a boolean")
 
+        cloud = entry.get("cloud", "aws")
+        if cloud not in ("aws", *_ACCOUNT_OF):
+            raise ConnectionError(f"{name}: cloud must be aws, azure or gcp")
+        if cloud != "aws":
+            out.append(_other_cloud(entry, name, cloud, enabled))
+            continue
+
         profile = entry.get("profile")
         role_arn = entry.get("role_arn")
         ext_env = entry.get("external_id_env")
@@ -172,7 +195,24 @@ def load_connections(path: Path) -> list[Connection]:
                 enabled=enabled,
             )
         )
+    accounts = [(c.cloud, c.account) for c in out if c.account and c.enabled]
+    if len(set(accounts)) != len(accounts):
+        raise ConnectionError("two enabled connections name the same account")
     return out
+
+
+def _other_cloud(entry: dict[str, Any], name: str, cloud: str, enabled: bool) -> Connection:
+    """An account of Azure or Google. It is signed in to as the computer is: nothing of a sign-in
+    stands in the file."""
+    field = _ACCOUNT_OF[cloud]
+    extra = sorted(set(entry) - {"name", "cloud", "enabled", field})
+    if extra:
+        raise ConnectionError(f"{name}: {extra[0][:40]!r} is not a setting of a {cloud} account")
+    account = entry.get(field)
+    account = account.strip().lower() if isinstance(account, str) else ""
+    if not _ACCOUNT_FORM[cloud].fullmatch(account):
+        raise ConnectionError(f"{name}: a {cloud} account needs its {field} id")
+    return Connection(name=name, enabled=enabled, cloud=cloud, account=account)
 
 
 def generate_external_id() -> str:

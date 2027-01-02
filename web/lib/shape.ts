@@ -5,7 +5,10 @@ export type Read<T> = (value: unknown, at: string) => T;
 export class ShapeError extends Error {}
 
 function wrong(at: string, wanted: string): never {
-  throw new ShapeError(`The API gave an answer that this page does not know: ${at} is not ${wanted}.`);
+  throw new ShapeError(
+    `The API gave an answer that this page does not know: ${at} is not ${wanted}. ` +
+      "Reload the page. If it happens again, update the website and the API to the same version."
+  );
 }
 
 export const text: Read<string> = (v, at) => (typeof v === "string" ? v : wrong(at, "a text"));

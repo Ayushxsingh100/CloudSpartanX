@@ -24,7 +24,9 @@ from cloudspartanx.phase15_checks import filter_allowed_tags, serves_http
 SNAPSHOT_SCHEMA: Final = "cloudspartanx-snapshot-1"
 # The tags that a snapshot keeps when the user names no other list. ``Name`` has its own field.
 SNAPSHOT_TAGS: Final[tuple[str, ...]] = ("Environment", "ExpiresOn", "Owner", "Project")
-COVERAGE_STATES: Final[frozenset[str]] = frozenset({"complete", "partial", "failed", "not_asked"})
+COVERAGE_STATES: Final[frozenset[str]] = frozenset(
+    {"complete", "partial", "failed", "not_asked", "off"}
+)
 DEFAULT_FRESHNESS_HOURS: Final = 24
 
 
@@ -212,12 +214,152 @@ SNAPSHOT_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
         frozenset({"inline_policies", "policy_arns", "public_trust"}),
     ),
 }
+# The same for Azure. What a read of Azure may put into a snapshot.
+AZURE_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
+    (service, kind): (read, frozenset(names.split()))
+    for service, kind, read, names in (
+        ("network", "virtual_network", "network:virtual_networks", "address_prefixes"),
+        (
+            "network",
+            "subnet",
+            "network:virtual_networks",
+            "network_id address_prefixes security_group_id",
+        ),
+        (
+            "network",
+            "security_group",
+            "network:security_groups",
+            "subnet_ids interface_ids rules_told",
+        ),
+        (
+            "network",
+            "security_rule",
+            "network:security_groups",
+            "group_id direction access priority protocol source_prefixes source_ports "
+            "source_groups destination_prefixes destination_ports destination_groups is_default",
+        ),
+        (
+            "network",
+            "interface",
+            "network:interfaces",
+            "security_group_id subnet_ids public_address_ids private_addresses "
+            "application_group_ids machine_id",
+        ),
+        (
+            "network",
+            "public_address",
+            "network:public_addresses",
+            "ip_address allocation sku attached_to",
+        ),
+        (
+            "compute",
+            "virtual_machine",
+            "compute:virtual_machines",
+            "vm_size os_type interface_ids disk_ids power_state purchase",
+        ),
+        ("compute", "disk", "compute:disks", "size_gb sku encryption_type state machine_id"),
+        (
+            "storage",
+            "account",
+            "storage:accounts",
+            "public_blob_access https_only public_network_access network_default_action sku",
+        ),
+        ("sql", "server", "sql:servers", "public_network_access rules_told"),
+        ("sql", "firewall_rule", "sql:firewall_rules", "server_id start_address end_address"),
+        (
+            "postgresql",
+            "server",
+            "postgresql:servers",
+            "public_network_access rules_told",
+        ),
+        (
+            "postgresql",
+            "firewall_rule",
+            "postgresql:firewall_rules",
+            "server_id start_address end_address",
+        ),
+        (
+            "authorization",
+            "role_assignment",
+            "authorization:role_assignments",
+            "role_id principal principal_type scope_level scope",
+        ),
+    )
+}
+GCP_SHAPE: Final[dict[tuple[str, str], tuple[str, frozenset[str]]]] = {
+    (service, kind): (read, frozenset(names.split()))
+    for service, kind, read, names in (
+        ("compute", "network", "compute:networks", "auto_subnets"),
+        ("compute", "subnetwork", "compute:subnetworks", "network_id range"),
+        (
+            "compute",
+            "firewall",
+            "compute:firewalls",
+            "network_id direction priority disabled allowed denied source_ranges "
+            "destination_ranges source_tags target_tags source_accounts target_accounts",
+        ),
+        (
+            "compute",
+            "instance",
+            "compute:instances",
+            "machine_type status purchase network_ids subnetwork_ids private_addresses "
+            "public_addresses tags accounts disk_ids interfaces policy_told started_at "
+            "accelerators",
+        ),
+        (
+            "compute",
+            "policy_rule",
+            "compute:effective_firewalls",
+            "instance_id policy_type direction action disabled source_ranges protocols",
+        ),
+        ("compute", "disk", "compute:disks", "size_gb type own_key status instance_ids"),
+        ("compute", "address", "compute:addresses", "ip_address address_type status user_ids"),
+        (
+            "storage",
+            "bucket",
+            "storage:buckets",
+            "public_access_prevention uniform_access public_acl rights_told public_roles "
+            "public_with_condition",
+        ),
+        (
+            "sql",
+            "instance",
+            "sql:instances",
+            "engine tier disk_gb disk_type availability state public_ip networks ssl_mode "
+            "require_ssl",
+        ),
+        ("iam", "service_account", "iam:service_accounts", "kind disabled"),
+        (
+            "project",
+            "binding",
+            "project:rights",
+            "role member_kind member default_account consumer_address in_organization conditional",
+        ),
+    )
+}
+SHAPES: Final = {"aws": SNAPSHOT_SHAPE, "azure": AZURE_SHAPE, "gcp": GCP_SHAPE}
+
+
+def canonical_tags(tags: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Azure reads a tag name in any spelling, and a label of Google is in small letters. The names
+    that rules ask for are written the one way the rules write them."""
+    known = {name.casefold(): name for name in SNAPSHOT_TAGS}
+    return [{**t, "Key": known.get(str(t["Key"]).casefold(), t["Key"])} for t in tags]
+
+
+def cloud_of(snapshot: dict[str, Any]) -> str:
+    """Which cloud a snapshot is from. One that names none is from before Azure: AWS."""
+    return str(snapshot.get("cloud") or "aws")
+
+
 _RECORD_FIELDS: Final[frozenset[str]] = frozenset(
     {"key", "service", "resource_type", "aws_id", "region", "name", "read", "attributes"}
 )
 
 
-def check_resource_record(rec: Any, *, account_hash: str, region: str) -> str | None:
+def check_resource_record(
+    rec: Any, *, account_hash: str, region: str, cloud: str = "aws"
+) -> str | None:
     """Return why an uploaded resource record is refused, or None when it is fine.
 
     Values are never repeated in the message, because a refused value may be a secret.
@@ -225,13 +367,15 @@ def check_resource_record(rec: Any, *, account_hash: str, region: str) -> str | 
     # ``tags`` is newer than the other fields, so a record without it is still accepted.
     if not isinstance(rec, dict) or set(rec) - {"tags"} != _RECORD_FIELDS:
         return "a resource record has missing or unknown fields"
-    shape = SNAPSHOT_SHAPE.get((str(rec["service"]), str(rec["resource_type"])))
+    shape = SHAPES.get(cloud, {}).get((str(rec["service"]), str(rec["resource_type"])))
     if shape is None:
         return "a resource record has an unknown service or type"
     read_name, allowed = shape
     if rec["read"] != read_name:
         return "a resource record names the wrong read"
-    for name, limit in (("aws_id", 300), ("region", 64), ("name", 300)):
+    # An id of Azure is a whole path of names, so it is longer than one of AWS.
+    longest = 300 if cloud == "aws" else 700
+    for name, limit in (("aws_id", longest), ("region", 64), ("name", 300)):
         if not isinstance(rec[name], str) or len(rec[name]) > limit:
             return f"a resource record has an invalid {name}"
     tags = rec.get("tags")
@@ -251,9 +395,10 @@ def check_resource_record(rec: Any, *, account_hash: str, region: str) -> str | 
         for part in parts:
             if part is not None and not isinstance(part, str | int | float | bool):
                 return "a resource record has a nested value"
-            if isinstance(part, str) and len(part) > 300:
+            if isinstance(part, str) and len(part) > longest:
                 return "a resource record has a value that is too long"
     expected = build_resource_key(
+        provider=cloud,
         account_hash=account_hash,
         region=region,
         service=rec["service"],
@@ -1029,6 +1174,7 @@ def build_snapshot(
 
     return {
         "schema": SNAPSHOT_SCHEMA,
+        "cloud": "aws",
         "captured_at": ts,
         "account_hash": account_ref.account_hash,
         "account_last4": account_ref.account_last4,
@@ -1171,7 +1317,7 @@ def snapshot_freshness(
     if not isinstance(coverage, dict) or not coverage:
         return "unknown"
     states = states_that_count(coverage)
-    if states & {"partial", "failed"}:
+    if states & {"partial", "failed", "off"}:
         return "partial"
     if states - {"complete", "not_asked"} or "complete" not in states:
         return "unknown"

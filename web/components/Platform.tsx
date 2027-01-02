@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import {
   ApiError,
@@ -15,13 +15,18 @@ import {
 } from "@/lib/api";
 import {
   buildCsv,
+  canTriage,
+  canUpload,
   canWrite,
   readMe,
   readProject,
+  ruleTitle,
+  shortKey,
   type Label,
   type Me,
   type Project,
 } from "@/lib/platform";
+import { readSearch } from "@/lib/web";
 
 export type Load<T> =
   | { state: "loading" }
@@ -143,22 +148,134 @@ export interface PlatformContext {
   base: string;
   /** May this person change something here? The server decides in any case. */
   writes: boolean;
+  /** May this person suppress findings and write guard rules? */
+  triage: boolean;
+  /** May this person say that a fix is merged? */
+  uploads: boolean;
   param: (name: string) => string;
   setParams: (changes: Record<string, string>) => void;
   /** An address in this project. Only IDs and filters go into an address. */
   to: (page: string, params?: Record<string, string>) => string;
+  /** Read the person and the projects again, for example after leaving a project. */
+  reload: () => void;
 }
 
-const PAGES = [
-  ["/dashboard", "Dashboard"],
-  ["/resources", "Resources"],
-  ["/findings", "Findings"],
-  ["/map", "Map"],
-  ["/guard", "Guard rules"],
-  ["/approvals", "Fixes"],
-  ["/history", "History"],
-  ["/settings", "Settings"],
-] as const;
+/** The menu: areas and their pages. */
+export const MENU: readonly (readonly [string, readonly (readonly [string, string])[]])[] = [
+  ["Overview", [["/dashboard", "Dashboard"], ["/messages", "Messages"]]],
+  ["Cloud", [["/accounts", "Accounts"]]],
+  ["Inventory", [["/resources", "Resources"], ["/map", "Map"]]],
+  ["Security", [["/findings", "Findings"], ["/guard", "Guard rules"], ["/guardian", "Guardian"]]],
+  ["Changes", [["/approvals", "Fixes"], ["/architect", "Architect"]]],
+  ["Money", [["/money", "Spending"]]],
+  ["Assistant", [["/chat", "Chat"]]],
+  ["Evidence", [["/history", "History"], ["/reports", "Reports"]]],
+  ["Operations", [["/jobs", "Jobs"], ["/connections", "Connections"], ["/status", "Status"]]],
+  ["Settings", [["/settings", "Settings"], ["/organisations", "Organisations"], ["/invitations", "Invitations"], ["/rules", "Approval rules"], ["/ai", "AI settings"]]],
+];
+
+/** Search in this project. The key "/" opens it from everywhere on the page. */
+function Search({ base, to }: { base: string; to: PlatformContext["to"] }) {
+  const box = useRef<HTMLDialogElement>(null);
+  const [word, setWord] = useState("");
+  const q = word.trim().slice(0, 100);
+  const { value } = useLoad(q, async (signal) =>
+    q && !isExample
+      ? call(`${base}/search?q=${encodeURIComponent(q)}`, readSearch, { signal })
+      : null
+  );
+  useEffect(() => {
+    function open(e: KeyboardEvent) {
+      const typing = (e.target as HTMLElement).closest("input, textarea, select, dialog");
+      if (e.key !== "/" || typing || e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      box.current?.showModal();
+    }
+    window.addEventListener("keydown", open);
+    return () => window.removeEventListener("keydown", open);
+  }, []);
+  const close = () => box.current?.close();
+  const pages = MENU.flatMap(([, p]) => p).filter(
+    ([, name]) => q && name.toLowerCase().includes(q.toLowerCase())
+  );
+  const group = (title: string, items: [string, string, string][]) =>
+    items.length === 0 ? null : (
+      <section>
+        <h3>{title}</h3>
+        <ul className="plain-list">
+          {items.map(([key, href, name]) => (
+            <li key={key}>
+              <Link href={href} onClick={close} className="break">
+                {name}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
+    );
+  return (
+    <>
+      <div className="no-print">
+        <button type="button" className="btn" onClick={() => box.current?.showModal()}>
+          Search (/)
+        </button>
+      </div>
+      <dialog ref={box} className="search card" aria-label="Search">
+        <label className="field-label" htmlFor="search">
+          Search resources, findings, rules, fixes and pages
+        </label>
+        <input
+          id="search"
+          type="search"
+          className="wide-input"
+          autoFocus
+          value={word}
+          onChange={(e) => setWord(e.target.value)}
+        />
+        {isExample ? <p className="muted">In the example, only pages are found.</p> : null}
+        {group("Pages", pages.map(([href, name]) => [href, to(href), name]))}
+        {q ? (
+          <Loaded value={value}>
+            {(found) =>
+              found === null ? null : (
+                <>
+                  {group(
+                    "Resources",
+                    found.resources.map((r) => [
+                      r.resource_key,
+                      to("/resource", { key: r.resource_key }),
+                      r.name || r.aws_id,
+                    ])
+                  )}
+                  {group(
+                    "Findings",
+                    found.findings.map((f) => [
+                      f.id,
+                      to("/finding", { id: f.id }),
+                      `${ruleTitle(f.rule)}: ${shortKey(f.resource_key)}`,
+                    ])
+                  )}
+                  {group("Guard rules", found.rules.map((r) => [r.id, to("/guard"), r.words]))}
+                  {group("Fixes", found.fixes.map((f) => [f.id, to("/fix", { id: f.id }), f.resource]))}
+                  {found.resources.length + found.findings.length + found.rules.length +
+                    found.fixes.length + pages.length ===
+                  0 ? (
+                    <p>Nothing is found. This says nothing about parts that no scan has read.</p>
+                  ) : null}
+                </>
+              )
+            }
+          </Loaded>
+        ) : null}
+        <div className="button-row">
+          <button type="button" className="btn" onClick={close}>
+            Close
+          </button>
+        </div>
+      </dialog>
+    </>
+  );
+}
 
 function SignIn({ error, done }: { error: Error; done: () => void }) {
   return (
@@ -192,7 +309,14 @@ function SignIn({ error, done }: { error: Error; done: () => void }) {
   );
 }
 
-function Inside({ title, children }: { title: string; children: (c: PlatformContext) => ReactNode }) {
+interface PageProps {
+  title: string;
+  children: (c: PlatformContext) => ReactNode;
+  /** What a person without any project sees instead of "make a project". */
+  account?: (me: Me) => ReactNode;
+}
+
+function Inside({ title, children, account }: PageProps) {
   const params = useSearchParams();
   const router = useRouter();
   const path = usePathname();
@@ -227,7 +351,7 @@ function Inside({ title, children }: { title: string; children: (c: PlatformCont
     const signIn = value.error instanceof ApiError && value.error.kind === "sign_in";
     body = signIn ? <SignIn error={value.error} done={again} /> : <Problem error={value.error} />;
   } else if (value.data.projects.items.length === 0) {
-    body = <NewProject done={again} />;
+    body = account ? account(value.data.me) : <NewProject done={again} />;
   } else if (project === undefined) {
     body = (
       <p className="notice">
@@ -241,25 +365,40 @@ function Inside({ title, children }: { title: string; children: (c: PlatformCont
       now: value.data.now,
       base: `/v1/projects/${project.id}`,
       writes: canWrite(project.role) && !isExample,
+      triage: canTriage(project.role) && !isExample,
+      uploads: canUpload(project.role) && !isExample,
       param: (name) => params.get(name) ?? "",
       setParams,
       to,
+      reload: again,
     });
   }
 
   return (
     <div className="stack">
-      <nav aria-label="Project pages" className="tabs no-print">
-        {PAGES.map(([href, word]) => (
-          <Link key={href} href={to(href)} aria-current={href === path ? "page" : undefined}>
-            {word}
-          </Link>
+      <nav aria-label="Project pages" className="menu no-print">
+        {MENU.map(([area, pages]) => (
+          <div key={area} role="group" aria-label={area} className="menu-area">
+            <span className="menu-name">{area}</span>
+            {pages.map(([href, word]) => (
+              <Link
+                key={href}
+                href={to(href)}
+                prefetch={false}
+                aria-current={href === path ? "page" : undefined}
+              >
+                {word}
+              </Link>
+            ))}
+          </div>
         ))}
       </nav>
+      {project ? <Search key={project.id} base={`/v1/projects/${project.id}`} to={to} /> : null}
       {isExample ? (
         <div role="status" className="notice notice-warn">
-          <strong>Example data.</strong> This is not your AWS account. These are saved answers of
-          the program for a simulated account, and nothing can be changed here.
+          <strong>Example data.</strong> This is not your cloud. These are saved answers of the
+          program for simulated AWS, Azure and Google Cloud accounts, and nothing can be changed
+          here.
         </div>
       ) : null}
       <div className="row-between">
@@ -331,10 +470,7 @@ function NewProject({ done }: { done: () => void }) {
 }
 
 /** The frame of all project pages: menu, example note, sign-in, project choice and errors. */
-export function PlatformPage(props: {
-  title: string;
-  children: (c: PlatformContext) => ReactNode;
-}) {
+export function PlatformPage(props: PageProps) {
   return (
     <Suspense fallback={<p role="status">Loading…</p>}>
       <Inside {...props} />

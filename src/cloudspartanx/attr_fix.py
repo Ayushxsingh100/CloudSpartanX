@@ -24,7 +24,6 @@ from cloudspartanx.safe_directions import SAFE_DIRECTIONS
 
 NEEDS_PERSON: Final = "NEEDS_PERSON"
 NOTHING: Final = "NOTHING_TO_DO"
-RULE_NOTICE: Final = "made by a rule, not by AI"
 ENCRYPTION_FILE: Final = "s3_default_encryption.tf"
 
 _SETTINGS: Final = {
@@ -347,11 +346,15 @@ def repair(
         plan = steps or (f"Change {address} by hand, then run the check command on your change.",)
         return RepairResult(NEEDS_PERSON, address, finding_type, (reason,), plan)
 
+    from cloudspartanx import cloud_fix
+
+    other = cloud_fix.is_other_cloud(address)
+    ports = finding_type in (cloud_fix.TYPES - cloud_fix.STORAGE_TYPES if other else _PORT_FINDINGS)
     if finding_type in PLAN_ONLY:
         return person(*PLAN_ONLY[finding_type])
-    if finding_type not in REPAIR_TYPES:
+    if finding_type not in (cloud_fix.TYPES if other else REPAIR_TYPES):
         return person("there is no rule that repairs this finding")
-    if finding_type in _PORT_FINDINGS and not allowed_range:
+    if ports and not allowed_range:
         return person(
             "the addresses that still need access are not known; give --allowed-range",
             ("Find out which addresses use this port.", "Run again with --allowed-range."),
@@ -361,7 +364,13 @@ def repair(
     before = {f.name: f.data for f in files}
     risk, doc_url = _RISKS.get(finding_type, ""), ""
     try:
-        if finding_type in _SETTINGS:
+        if other and ports:
+            risk = f"Everyone outside {allowed_range} loses access on these ports."
+            changed = cloud_fix.narrow_ports(files, address, finding_type, str(allowed_range))
+        elif other:
+            risk = "Programs that read these files without signing in lose access."
+            changed = cloud_fix.close_storage(files, address, finding_type)
+        elif finding_type in _SETTINGS:
             kind, name = _SETTINGS[finding_type]
             spec = SAFE_DIRECTIONS[(kind, name)]
             doc_url = spec.doc_url

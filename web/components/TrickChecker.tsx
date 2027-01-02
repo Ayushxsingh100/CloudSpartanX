@@ -120,14 +120,14 @@ function OpenTrickChecker() {
       workerRef.current?.terminate();
       workerRef.current = null;
       setWorkerState("error");
-      setWorkerError("The checker download took longer than 60 seconds. Please try again.");
+      setWorkerError("The checker download took longer than 60 seconds. Reload the page to try again.");
     }, 60_000);
     timeoutRef.current = timer;
 
     fetch("/checker.json")
       .then((res) => {
         if (!res.ok) {
-          throw new Error("Could not load demo code.");
+          throw new Error("Could not load demo code. Reload the page.");
         }
         return res.json();
       })
@@ -159,7 +159,7 @@ function OpenTrickChecker() {
             }
             if (!cancelled) {
               setWorkerState("error");
-              setWorkerError(String(data.failed));
+              setWorkerError(`${String(data.failed)}. Reload the page to try again.`);
             }
             return;
           }
@@ -179,7 +179,7 @@ function OpenTrickChecker() {
           }
           if (!cancelled) {
             setWorkerState("error");
-            setWorkerError("The browser checker stopped working.");
+            setWorkerError("The browser checker stopped working. Reload the page.");
           }
           pendingRef.current.forEach((resolve) => resolve({ error: "the checker stopped" }));
           pendingRef.current.clear();
@@ -192,7 +192,7 @@ function OpenTrickChecker() {
         }
         if (!cancelled) {
           setWorkerState("error");
-          setWorkerError(err instanceof Error ? err.message : "Could not load the checker.");
+          setWorkerError(err instanceof Error ? err.message : "Could not load the checker. Reload the page.");
         }
       });
 
@@ -231,7 +231,7 @@ function OpenTrickChecker() {
 
     setChecking(false);
     if (result.error) {
-      setCheckError(result.error);
+      setCheckError(`${result.error}. Change the code, or reload the page.`);
       return;
     }
     if (result.report) {

@@ -243,9 +243,13 @@ def select_fixable_findings(
     doc: dict[str, Any], *, limit: int = MAX_FIXES_PER_RUN
 ) -> list[dict[str, Any]]:
     """Select up to ``limit`` matched SSH or S3 findings from a validated findings document."""
+    from cloudspartanx import cloud_fix
+
     selected: list[dict[str, Any]] = []
     for item in doc.get("findings", []):
-        if item.get("type") in FIXABLE_TYPES and item.get("address"):
+        address = str(item.get("address") or "")
+        kinds = cloud_fix.TYPES if cloud_fix.is_other_cloud(address) else FIXABLE_TYPES
+        if item.get("type") in kinds and address:
             selected.append(item)
         if len(selected) >= limit:
             break
@@ -357,7 +361,7 @@ def run_fix_findings(
     data_dir: Path | None = None,
 ) -> FixFindingsOutcome:
     """Fix up to ``limit`` findings independently; only PASS opens a pull request."""
-    from cloudspartanx import attr_fix
+    from cloudspartanx import attr_fix, cloud_fix
     from cloudspartanx.checker import PASS
     from cloudspartanx.fixer import FixResult, run_fix_loop, save_fix_artifact
     from cloudspartanx.propose import propose_fix
@@ -384,7 +388,10 @@ def run_fix_findings(
 
     # What has no automatic fix at all gets its plan, and does not use up the limit.
     for item in doc.get("findings", []):
-        if item.get("type") in attr_fix.PLAN_ONLY:
+        address = str(item.get("address") or "")
+        # Of Azure and Google, what has no repair by a rule goes to a person.
+        unrepaired = cloud_fix.is_other_cloud(address) and item.get("type") not in (cloud_fix.TYPES)
+        if item.get("type") in attr_fix.PLAN_ONLY or unrepaired:
             res = attr_fix.repair(code_path, str(item["address"]), str(item["type"]))
             out.plans.append(_plan_text(res))
 
@@ -405,7 +412,7 @@ def run_fix_findings(
 
         try:
             change_text = None
-            if ftype in attr_fix.REPAIR_TYPES:
+            if ftype in attr_fix.REPAIR_TYPES or cloud_fix.is_other_cloud(addr):
                 repaired = attr_fix.repair(code_path, addr, ftype, allowed_range=allowed_range)
                 if repaired.outcome == attr_fix.NEEDS_PERSON:
                     out.plans.append(_plan_text(repaired))

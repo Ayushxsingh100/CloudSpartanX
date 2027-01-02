@@ -13,6 +13,8 @@ import {
 } from "@/components/Platform";
 import { call, callItems } from "@/lib/api";
 import {
+  CLOUDS,
+  type Cloud,
   guardLabel,
   plain,
   readGuardRule,
@@ -69,6 +71,7 @@ function Rule({ c, rule, notes, changed }: {
       <p>
         <strong>What is really checked:</strong> {rule.plain}
       </p>
+      <p>Counts for: {rule.clouds.map((c) => CLOUDS[c as Cloud] ?? c).join(", ")}.</p>
       {on && last ? (
         <p className="muted">
           Last scan{last.captured_at ? ` (${formatDate(last.captured_at)})` : ""}: {last.breaches}{" "}
@@ -106,7 +109,7 @@ function Rule({ c, rule, notes, changed }: {
           <button
             type="button"
             className="btn"
-            disabled={!c.writes || action.busy}
+            disabled={!c.triage || action.busy}
             onClick={() => void action.run(() => call(url, nothing, { method: "DELETE" }))}
           >
             Delete
@@ -168,7 +171,7 @@ function NewRule({ c, changed }: { c: PlatformContext; changed: () => void }) {
           }}
         />
         <div className="button-row">
-          <button type="submit" className="btn" disabled={!c.writes || read.busy}>
+          <button type="submit" className="btn" disabled={!c.triage || read.busy}>
             Show what it checks
           </button>
         </div>
@@ -186,6 +189,13 @@ function NewRule({ c, changed }: { c: PlatformContext; changed: () => void }) {
             <strong>What is really checked:</strong> {reading.rule.plain}
           </p>
           <Cases examples={reading.rule.examples} />
+          <p>
+            {reading.now === null
+              ? "In your saved scans: not known, there is no scan."
+              : reading.now.status === "not_checked" && reading.now.breaches === 0
+                ? "In your newest scan: not checked. The scan did not read all that the rule needs."
+                : `In your newest scan it would find ${reading.now.breaches} and could not check ${reading.now.not_checked}.`}
+          </p>
           <div className="filters">
             <Choice label="Severity" value={severity} options={SEVERITIES} onChange={setSeverity} />
             <button

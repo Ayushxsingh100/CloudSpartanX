@@ -297,6 +297,8 @@ def _elsewhere(attrs: dict[str, Any], snapshot: dict[str, Any]) -> bool:
 
 
 def find_drift(snapshot: dict[str, Any], state_path: Path) -> DriftReport:
+    if snapshot.get("cloud", "aws") != "aws":
+        raise ValueError("drift reads AWS only; an Azure snapshot is not compared")
     entries = _load(state_path)
     snap = _with_rules(snapshot)
     report = DriftReport()

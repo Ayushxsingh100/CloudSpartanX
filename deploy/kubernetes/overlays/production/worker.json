@@ -1,0 +1,11 @@
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {
+    "name": "cloudspartanx-worker",
+    "namespace": "cloudspartanx"
+  },
+  "spec": {
+    "replicas": 2
+  }
+}

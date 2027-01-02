@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 from typing import Any, Final
 from zoneinfo import ZoneInfo
 
+from cloudspartanx.guard_clouds import CLOUDS, NAMES, region_clouds
 from cloudspartanx.guard_inputs import READS_FOR_RESOURCE, check_policy_on_snapshot, guard_resources
 from cloudspartanx.guard_policy import ID_FIELDS
 from cloudspartanx.guard_templates import build_from_template
@@ -32,6 +33,7 @@ class RuleReading:
     template: str = ""
     params: dict[str, Any] = field(default_factory=dict)
     options: tuple[dict[str, Any], ...] = ()
+    about_cloud: bool = False  # the question is about which cloud: no model may answer it
 
 
 _NUMBER_WORDS: Final[dict[str, int]] = {
@@ -622,8 +624,8 @@ def _time_tag_region(text: str) -> RuleReading | None:
     return None
 
 
-def read_rule(text: str, *, snapshot: dict[str, Any] | None = None) -> RuleReading:
-    """Turn one sentence into a template with its values, a question or a refusal."""
+def _read_plain(text: str, snapshot: dict[str, Any] | None) -> RuleReading:
+    """A sentence that names no cloud."""
     if not isinstance(text, str) or len(text.strip()) < 8:
         return _question("Write the kind of resource and what must be true for it.")
     if len(text) > MAX_RULE_CHARS:
@@ -709,3 +711,167 @@ def read_rule(text: str, *, snapshot: dict[str, Any] | None = None) -> RuleReadi
             return _question(f"This rule does not fit a {_SUBJECT[kind]}.")
         params["only_ids"] = ids
     return RuleReading("rule", template=rule.template, params=params)
+
+
+# --- Which clouds a sentence is about (second day, E-05) -------------------------------------
+
+_ONE_CLOUD: Final = (
+    r"(?:microsoft azure|azure|google cloud platform|google cloud|google|gcp|"
+    r"amazon web services|amazon|aws)"
+)
+_EVERY_CLOUD: Final = re.compile(
+    r"(?<![\w-])(?:(?:in|on|for|of) )?(?:all(?: three| the)?|every|any|each) clouds?(?![\w-])",
+    re.IGNORECASE,
+)
+_CLOUDS_SAID: Final = re.compile(
+    rf"(?<![\w-])(?:(?:in|on|at|for|of|to|from) )?(?:the )?"
+    rf"(?P<names>{_ONE_CLOUD}(?:(?: ?, ?| and | or ){_ONE_CLOUD})*)(?![\w-])(?: cloud\b)?",
+    re.IGNORECASE,
+)
+_LEFT_OUT: Final = re.compile(
+    r"\b(?:not|except|but|outside|than|besides|excluding|unless|apart from)(?: for)?\s*$",
+    re.IGNORECASE,
+)
+# Words that Azure and Google Cloud use for the same things, read only when a cloud is named.
+_THEIR_WORDS: Final = (
+    (r"(?:cloud )?storage accounts?|cloud storage buckets?|blob storage", "buckets"),
+    (r"virtual machines?|vm instances?", "servers"),
+    (r"cloud sql instances?|sql servers?", "databases"),
+    (r"managed disks?|persistent disks?", "disks"),
+)
+_BARE: Final = re.compile(
+    r"(?:(?:flag|report|find|list|show) )?(?P<what>(?:non-?production )?(?:servers|instances))"
+    r" (?P<when>at night|(?:on|at) (?:the )?weekends?)(?P<zone> in \S+)?",
+    re.IGNORECASE,
+)
+# Region rules for the regions of Azure and Google Cloud.
+_THEIR_REGION: Final = (
+    r"(?:[a-z]+-[a-z]+\d+|(?:southeast|east)asia|(?:north|south|west)centralus|westcentralus|"
+    r"(?:west|east|north|south|central)(?:us|europe|asia|india)\d?|"
+    r"(?:uk|japan|korea|france|germany|sweden|norway|switzerland|australia|brazil|canada|uae|"
+    r"poland|italy|spain|qatar|israel|mexico|austria|belgium|chile|indonesia|malaysia|denmark)"
+    r"(?:south|north|east|west|central|southeast|westcentral|northeast)\d?)"
+)
+_ANY_REGION: Final = rf"(?:[a-z]{{2}}(?:-[a-z]+)+-\d|{_THEIR_REGION})"
+_AWAY_ANY: Final = (
+    rf"{_ASK} {_WHAT}(?: running)? outside(?: of)? "
+    rf"(?P<regions>{_ANY_REGION}(?:(?:, | and | or ){_ANY_REGION})*)"
+)
+# Kinds of rule that can be judged for Azure and Google Cloud too.
+_JUDGED_ELSEWHERE: Final = frozenset(
+    [
+        "no_open_port",
+        "s3_block_public",
+        "no_public_rds",
+        "max_hours",
+        "gpu_max_hours",
+        "runs_at_night",
+        "runs_on_weekends",
+        "missing_tag",
+        "expired_tag",
+        "outside_regions",
+        "name_matches_pattern",
+    ]
+)
+
+
+def _cloud_question(message: str) -> RuleReading:
+    return RuleReading("question", message, about_cloud=True)
+
+
+def _cloud_of_name(name: str) -> str:
+    low = name.lower()
+    return "azure" if "azure" in low else "gcp" if low.startswith(("google", "gcp")) else "aws"
+
+
+def clouds_named(text: str) -> tuple[list[str] | None, str, str]:
+    """(the clouds a sentence names or None, the sentence without them, a question or "")."""
+    rest = _EVERY_CLOUD.sub(" ", text)
+    every = rest != text
+    named: set[str] = set()
+    for match in list(_CLOUDS_SAID.finditer(rest))[::-1]:
+        before = rest[: match.start()]
+        if before.rstrip().lower().endswith((" with", '"', "'")):
+            continue  # the part of a name that servers must start with
+        if _LEFT_OUT.search(before):
+            return None, text, "Write which clouds the rule counts for, not which it leaves out."
+        for name in re.findall(_ONE_CLOUD, match["names"], re.IGNORECASE):
+            named.add(_cloud_of_name(name))
+        rest = f"{before} {rest[match.end():]}"
+    if every:
+        named = set(CLOUDS)
+    return (sorted(named) if named else None), " ".join(rest.split()), ""
+
+
+def _region_rule(text: str) -> RuleReading | None:
+    """A region rule whose regions are written like those of Azure or Google Cloud."""
+    said = " ".join(text.split()).rstrip(".!")
+    match = re.fullmatch(_AWAY_ANY, said, re.IGNORECASE)
+    if not match or match["live"]:
+        return None
+    regions = sorted(set(re.split(r", | and | or ", match["regions"].lower())))
+    params = {"resource": _KIND_OF[match["kind"].lower()], "regions": regions}
+    return RuleReading("rule", template="outside_regions", params=params)
+
+
+def read_rule(text: str, *, snapshot: dict[str, Any] | None = None) -> RuleReading:
+    """Turn one sentence into a template with its values, a question or a refusal."""
+    if not isinstance(text, str) or len(text) > MAX_RULE_CHARS:
+        return _read_plain(text, snapshot)
+    clouds, rest, problem = clouds_named(text)
+    if problem:
+        return _cloud_question(problem)
+    if clouds is None:
+        away = _region_rule(text)
+        reading = away or _read_plain(text, snapshot)
+        if reading.status == "rule" and reading.template == "outside_regions":
+            return _unnamed_regions(reading)
+        return reading
+    for words, ours in _THEIR_WORDS:
+        rest = re.sub(rf"\b(?:{words})\b", ours, rest, flags=re.IGNORECASE)
+    rest = rest.rstrip(".! ")
+    if bare := _BARE.fullmatch(rest):
+        rest = f"flag {bare['what']} running {bare['when']}{bare['zone'] or ''}"
+    reading = _region_rule(rest) or _read_plain(rest, snapshot)
+    return _for_clouds(reading, clouds)
+
+
+def _unnamed_regions(reading: RuleReading) -> RuleReading:
+    """Regions of AWS are read as before. Others: which cloud is meant decides, so it is asked."""
+    regions = reading.params["regions"]
+    theirs = {r: region_clouds(r) for r in regions if "aws" not in region_clouds(r)}
+    if not theirs:
+        return reading
+    region, clouds = sorted(theirs.items())[0]
+    names = " or ".join(NAMES[c] for c in clouds)
+    return _cloud_question(
+        f"{region} is written like a region of {names}. Which cloud do you mean? "
+        f"Write for example 'flag servers in {NAMES[clouds[0]]} outside {region}'."
+    )
+
+
+def _for_clouds(reading: RuleReading, clouds: list[str]) -> RuleReading:
+    said = " and ".join(NAMES[c] for c in clouds)
+    if reading.status == "refused":
+        return reading
+    params = {} if set(clouds) == set(CLOUDS) else {"clouds": clouds}
+    if reading.status == "question":
+        options = tuple(
+            {**o, "params": {**o["params"], **params}} if "params" in o else o
+            for o in reading.options
+        )
+        return RuleReading(
+            "question", f"{reading.message} (for {said})", options=options, about_cloud=True
+        )
+    others = [c for c in clouds if c != "aws"]
+    if others and reading.template not in _JUDGED_ELSEWHERE:
+        names = " and ".join(NAMES[c] for c in others)
+        return _cloud_question(f"This cannot be checked for {names} yet. Write it for AWS only.")
+    if reading.template == "outside_regions":
+        regions = reading.params["regions"]
+        unknown = [c for c in clouds if not any(c in region_clouds(r) for r in regions)]
+        strange = [r for r in regions if not set(region_clouds(r)) & set(clouds)]
+        if unknown or strange:
+            what = ", ".join(strange) or "none of these"
+            return _cloud_question(f"{what} is not written like a region of {said}.")
+    return RuleReading("rule", template=reading.template, params={**reading.params, **params})

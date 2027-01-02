@@ -18,6 +18,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from cloudspartanx.cost import HOURS_PER_MONTH
 from cloudspartanx.money import ESTIMATE_NOTE, load_region_prices, price_date, table_price
+from cloudspartanx.problems import cloud_of_key
+from cloudspartanx.snapshot import cloud_of
 
 _Q2: Final = Decimal("0.01")
 _ZERO: Final = Decimal(0)
@@ -223,6 +225,34 @@ class Day:
     cost: Decimal
     complete: bool  # all 24 hours have data and every read worked
     at_least: bool
+    clouds: dict[str, dict[str, Any]] = field(default_factory=dict)  # the part of each cloud
+
+
+def _cloud(points: list[Point]) -> str:
+    return cloud_of(points[0].snapshot)
+
+
+def _of_cloud(used: dict[str, Use], cloud: str) -> Decimal:
+    """What the things of one cloud cost. A key begins with its cloud."""
+    return sum((u.cost for k, u in used.items() if cloud_of_key(k) == cloud), _ZERO)
+
+
+def month_parts(history: History, now: datetime) -> dict[str, dict[str, Any]]:
+    """The measured cost of this month of each cloud, and whether it is only a lower bound."""
+    start, end = month_of(now)
+    stop = min(now, end)
+    used, _ = usage(history, start, stop)
+    unsure = {cloud_of_key(k) for k, u in used.items() if u.unknown}
+    unsure |= {
+        _cloud(history.parts[s.part])
+        for s in history.spans
+        if not s.complete and s.end > start and s.start < stop
+    }
+    unsure |= {_cloud(history.parts[p]) for p, a, b in history.gaps if b > start and a < stop}
+    return {
+        cloud: {"measured_usd": str(q2(_of_cloud(used, cloud))), "at_least": cloud in unsure}
+        for cloud in sorted({_cloud(points) for points in history.parts.values()})
+    }
 
 
 def days_of(history: History, only: date | None = None) -> list[Day]:
@@ -245,9 +275,14 @@ def days_of(history: History, only: date | None = None) -> list[Day]:
         spans = by_day.get(day.date(), [])
         used, _ = usage(History(spans=spans), day, day + _DAY)
         complete, any_data = True, False
+        short: set[str] = set()  # clouds of which something of this day is not known
+        clouds = {_cloud(points) for points in history.parts.values()}
+        seen: set[str] = set()
         for part, points in history.parts.items():
             if not points[0].at.date() <= day.date() <= points[-1].at.date():
                 continue
+            cloud, whole = _cloud(points), True
+            seen.add(cloud)
             covered = _ZERO
             for span in spans:
                 if span.part != part:
@@ -258,11 +293,27 @@ def days_of(history: History, only: date | None = None) -> list[Day]:
                 any_data = True
                 covered += _hours(stop - begin)
                 complete = complete and span.complete
+                whole = whole and span.complete
             complete = complete and covered >= Decimal("23.999")
+            if not whole or covered < Decimal("23.999"):
+                short.add(cloud)
         if any_data:
             cost = sum((u.cost for u in used.values()), _ZERO)
+            # A cloud that was read before and has nothing on this day is missing, not free.
+            if len(clouds) > 1:
+                gone = {
+                    _cloud(p) for p in history.parts.values() if p[0].at.date() <= day.date()
+                } - seen
+                short |= gone
+                complete = complete and not gone
+                seen |= gone
+            short |= {cloud_of_key(k) for k, u in used.items() if u.unknown}
             at_least = not complete or any(u.unknown for u in used.values())
-            out.append(Day(day, cost, complete, at_least))
+            parts = {
+                cloud: {"cost": _of_cloud(used, cloud), "at_least": cloud in short}
+                for cloud in sorted(seen)
+            }
+            out.append(Day(day, cost, complete, at_least, parts))
         day += _DAY
     return out
 
@@ -285,6 +336,10 @@ def history_view(history: History) -> dict[str, Any]:
                 "cost_usd": str(q2(d.cost)),
                 "complete": d.complete,
                 "at_least": d.at_least,
+                "clouds": {
+                    cloud: {"cost_usd": str(q2(p["cost"])), "at_least": p["at_least"]}
+                    for cloud, p in d.clouds.items()
+                },
             }
             for d in days
         ],
@@ -336,6 +391,8 @@ def forecast(history: History, now: datetime, budget: Decimal | None) -> dict[st
         "budget_usd": None if budget is None else str(q2(budget)),
         "note": ESTIMATE_NOTE,
     }
+    out["clouds"] = month_parts(history, now)
+    out["measured_at_least"] = any(p["at_least"] for p in out["clouds"].values())
     if len(sample) < 3:
         out["status"] = "not enough data"
         out["over_budget"] = True if budget is not None and spent > budget else None

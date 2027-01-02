@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from cloudspartanx import clock, guardian_cli, money_cli
+from cloudspartanx import azure_cli, clock, gcp_cli, guardian_cli, money_cli
 from cloudspartanx.checker import check_folders, write_report_json
 from cloudspartanx.history import DEFAULT_HISTORY_PATH, append_event
 
@@ -123,14 +123,27 @@ def _watch_rounds(args: argparse.Namespace) -> int:
     from cloudspartanx.watch_round import run_round
     from cloudspartanx.watcher import WatchLock
 
-    if bool(args.fake) == bool(args.aws):
-        raise ValueError("give exactly one of --fake or --aws")
+    if sum((bool(args.fake), bool(args.aws), bool(args.azure), bool(args.gcp))) != 1:
+        raise ValueError("give exactly one of --fake, --aws, --azure or --gcp")
+    if (args.azure or args.gcp) and (args.rules or args.connections or args.region):
+        raise ValueError("--rules, --connections and --region are for AWS only")
+    if args.gcp and args.subscription:
+        raise ValueError("--subscription is for --azure, not for --gcp")
+    if args.gcp_project and not args.gcp:
+        raise ValueError("--gcp-project needs --gcp")
     every = _every(args.every)
     data_dir = Path(args.data)
-    scan = _watch_scan(args, with_rules=bool(args.rules))
+    if args.azure:
+        scan = azure_cli.watch_scan(args.subscription or [])
+    elif args.gcp:
+        scan = gcp_cli.watch_scan(args.gcp_project or [])
+    else:
+        scan = _watch_scan(args, with_rules=bool(args.rules))
+    wished = _scan_wish(args.project) if args.project else None
     with WatchLock(data_dir):
         while True:
             started = clock.utc_now()
+            seen = wished() if wished else None  # a later wish differs from this one
             code = 2
             try:
                 done = run_round(
@@ -143,9 +156,17 @@ def _watch_rounds(args: argparse.Namespace) -> int:
                     pause=timedelta(seconds=every),
                     settings_path=Path(args.settings) if args.settings else None,
                     where=(
-                        "all connections"
-                        if args.connections
-                        else ", ".join(args.region or ["us-east-1"])
+                        "Azure"
+                        if args.azure
+                        else (
+                            "Google Cloud"
+                            if args.gcp
+                            else (
+                                "all connections"
+                                if args.connections
+                                else ", ".join(args.region or ["us-east-1"])
+                            )
+                        )
                     ),
                 )
             except (ValueError, OSError) as exc:
@@ -170,7 +191,49 @@ def _watch_rounds(args: argparse.Namespace) -> int:
             # A late round starts at once, and only once.
             wait = every - (clock.utc_now() - started).total_seconds()
             if wait > 0:
-                clock.pause(wait)
+                _wait_for_round(wait, seen, wished)
+
+
+WISH_EVERY_SECONDS = 20.0
+
+
+def _scan_wish(project: str) -> Any:
+    """A function that asks the API when a scan was last wished for. None: not known."""
+    from datetime import datetime
+
+    from cloudspartanx.api_client import ApiClient, ApiClientError
+
+    client = ApiClient(project)
+
+    def wanted() -> Any:
+        try:
+            at = client.call("GET", "/scan-wishes").get("wanted_at")
+            return datetime.fromisoformat(at) if at else None
+        except (ApiClientError, ValueError, TypeError) as exc:
+            print(f"Cannot ask for scan wishes: {_safe_reason(exc)}", file=sys.stderr)
+            print("Next: check CSX_API_URL and CSX_API_TOKEN. The watch goes on.", file=sys.stderr)
+            return None
+
+    return wanted
+
+
+def _wait_for_round(seconds: float, seen: Any, wished: Any) -> None:
+    """Wait for the next round. A wish that is newer than the last scan ends the wait.
+
+    Only the server's own times are compared, so the clock of this computer does not matter.
+    """
+    if wished is None:
+        clock.pause(seconds)
+        return
+    left = seconds
+    while left > 0:
+        at = wished()
+        if at is not None and at != seen:
+            print("A new scan was wished for. Scanning now.")
+            return
+        step = min(left, WISH_EVERY_SECONDS)
+        clock.pause(step)
+        left -= step
 
 
 def _cmd_watch(args: argparse.Namespace) -> int:
@@ -234,7 +297,7 @@ def _cmd_watch(args: argparse.Namespace) -> int:
                         or row["resource_key"].endswith(f":{args.resource}")
                     )
                 ]
-                if not keys and not args.resource.startswith("aws:"):
+                if not keys and not args.resource.startswith(("aws:", "azure:", "gcp:")):
                     raise ValueError(
                         "this rule has no open problem on this resource. See: watch status"
                     )
@@ -294,8 +357,14 @@ def _cmd_connect(args: argparse.Namespace) -> int:
             else:
                 simulated = contextlib.nullcontext()
             with simulated:
+                from cloudspartanx import cloud_sets
+
                 results = [
-                    check_connection(c, region=args.region, allow_real_aws=not bool(args.fake))
+                    (
+                        check_connection(c, region=args.region, allow_real_aws=not bool(args.fake))
+                        if c.cloud == "aws"
+                        else cloud_sets.check(c, fake=bool(args.fake))
+                    )
                     for c in conns
                 ]
             if args.json:
@@ -379,8 +448,18 @@ def _scan_connections(args: argparse.Namespace) -> int:
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
-    if bool(args.fake) == bool(args.aws):
-        print("Error: give exactly one of --fake or --aws", file=sys.stderr)
+    if sum((bool(args.fake), bool(args.aws), bool(args.azure), bool(args.gcp))) != 1:
+        print("Error: give exactly one of --fake, --aws, --azure or --gcp", file=sys.stderr)
+        return 3
+    if args.azure:
+        return azure_cli.run_scan(args)
+    if args.gcp:
+        return gcp_cli.run_scan(args)
+    if args.project:
+        print("Error: --project needs --gcp", file=sys.stderr)
+        return 3
+    if args.subscription or args.disks_need_own_key:
+        print("Error: --subscription and --disks-need-own-key need --azure", file=sys.stderr)
         return 3
     if args.connections:
         if args.data:
@@ -515,7 +594,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             from cloudspartanx.fake_aws import simulated_deploy
 
             with mock_aws():
-                deployed = simulated_deploy(code_dir)
+                deployed = simulated_deploy(code_dir, stable_ids=True)
                 scan = scan_aws(deployed.session, include_extended=extended)
                 state_path = Path(args.state) if args.state else deployed.state_path
                 smap = load_state_map(state_path)
@@ -971,7 +1050,184 @@ def _cmd_export(args: argparse.Namespace) -> int:
         return 3
 
 
+def _cmd_eval_compare(args: argparse.Namespace) -> int:
+    from cloudspartanx.eval_compare import compare_results
+
+    try:
+        if args.what[0] != "compare" or len(args.what) != 3:
+            raise ValueError("use: eval compare A.json B.json")
+        print(compare_results(Path(args.what[1]), Path(args.what[2])))
+        return 0
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        hint = "Next: give two result files that `cloudspartanx eval --model` wrote"
+        print(hint, file=sys.stderr)
+        return 3
+
+
+def _cmd_ai(args: argparse.Namespace) -> int:
+    from cloudspartanx.ai_tasks import TASKS
+    from cloudspartanx.find_notes import find, measure
+
+    if args.ai_command == "tasks":
+        rows = [task.to_dict() for task in TASKS.values()]
+        if args.json:
+            print(json.dumps(rows, indent=2))
+            return 0
+        for task in TASKS.values():
+            print(f"{task.task_id}  {task.name}  (version {task.version})")
+            print(f"  may see: {', '.join(task.facts)}")
+            print(f"  answer: {task.answer}")
+            print(f"  limits: {task.max_output_tokens} tokens of answer per request")
+        return 0
+    try:
+        if args.measure:
+            questions = json.loads(Path(args.measure).read_text(encoding="utf-8"))
+            print(json.dumps(measure(questions), indent=2))
+            return 0
+        if not args.query:
+            raise ValueError("give a question, or --measure FILE")
+        for doc in find(args.query):
+            print(f"{doc.note_id}  [{doc.date}]  {doc.title}\n  {doc.source}")
+        return 0
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        print("Next: give a question in quotes, or --measure evals/search.json", file=sys.stderr)
+        return 3
+
+
+def _cmd_eval_all(args: argparse.Namespace) -> int:
+    from cloudspartanx.eval_all import run_all
+    from cloudspartanx.eval_report import report
+
+    try:
+        kind, _, model = (args.model or "").partition(":")
+        if kind != "ollama" or not model:
+            raise ValueError("eval all runs a model on this computer: --model ollama:<model>")
+        safe_name = "".join(c if c.isalnum() or c in ".-" else "-" for c in args.model)
+        root = Path(args.repo_root)
+        out = Path(args.out) if args.out else root / "evals" / "results" / f"all-{safe_name}.json"
+        doc = run_all(
+            out,
+            repo_root=root,
+            model=model,
+            mirror=Path(args.mirror) if args.mirror else None,
+            hidden=args.open_hidden,
+        )
+        page = out.with_suffix(".md")
+        page.write_text(report(doc, root), encoding="utf-8", newline="\n")
+        print(f"Results: {out}\nReport: {page}")
+        if not doc["complete"]:
+            print("Not complete: run the same command again later to continue.")
+        return 0 if doc["complete"] else 2
+    except KeyboardInterrupt:
+        print("Stopped. Every answer so far is saved. Run the same command again to go on.")
+        return 2
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
+def _cmd_eval_marks(args: argparse.Namespace) -> int:
+    from cloudspartanx.eval_all import load_result
+    from cloudspartanx.eval_marks import check_marks, marks_as_text, without_mark
+
+    try:
+        if len(args.what) != 2:
+            raise ValueError("use: eval marks RESULT.json")
+        root = Path(args.repo_root)
+        marks_file = Path(args.marks) if args.marks else None
+        marks = check_marks(
+            load_result(Path(args.what[1])),
+            root,
+            marks_file=marks_file,
+            current=load_result(Path(args.current)) if args.current else None,
+        )
+        print(marks_as_text(marks, without_mark(root, marks_file)))
+        return 0
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
+def _cmd_eval_report(args: argparse.Namespace) -> int:
+    from cloudspartanx.eval_all import load_result
+    from cloudspartanx.eval_report import report
+
+    try:
+        if len(args.what) != 2:
+            raise ValueError("use: eval report RESULT.json")
+        current = load_result(Path(args.current)) if args.current else None
+        text = report(load_result(Path(args.what[1])), Path(args.repo_root), current=current)
+        if args.out:
+            Path(args.out).write_text(text, encoding="utf-8", newline="\n")
+        print(text, end="")
+        return 0
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
+def _cmd_eval_sheet(args: argparse.Namespace) -> int:
+    from cloudspartanx.eval_all import load_result
+    from cloudspartanx.eval_report import count_sheet, sheet
+
+    try:
+        if len(args.what) != 2:
+            raise ValueError("use: eval sheet RESULT.json --out SHEET.md, or eval count SHEET.md")
+        if args.what[0] == "count":
+            print(count_sheet(Path(args.what[1]).read_text(encoding="utf-8-sig")))
+            return 0
+        out = Path(args.out or "explanations-to-read.md")
+        text = sheet(load_result(Path(args.what[1])))
+        if out.exists():
+            raise ValueError(
+                f"{out} is already there. It may hold your answers: give another --out"
+            )
+        out.write_text(text, encoding="utf-8", newline="\n")
+        print(f"Sheet written: {out}")
+        return 0
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
+def _cmd_eval_training(args: argparse.Namespace) -> int:
+    from cloudspartanx.eval_training import check_training
+
+    try:
+        folder = Path(args.data) if args.data else None
+        sentences, questions, found = check_training(Path(args.repo_root), folder)
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+    print(f"Compared {sentences} training sentences against {questions} questions.")
+    if not found:
+        print("No test or hidden question in the training data, also none that is nearly equal.")
+        return 0
+    print(f"{len(found)} training sentences are the same or nearly the same as a question:")
+    for line in found[:50]:
+        print(f"  {line}")
+    return 1
+
+
 def _cmd_eval(args: argparse.Namespace) -> int:
+    if args.what == ["training"]:
+        return _cmd_eval_training(args)
+    if args.what[:1] in (["sheet"], ["count"]):
+        return _cmd_eval_sheet(args)
+    if args.what[:1] == ["report"]:
+        return _cmd_eval_report(args)
+    if args.what == ["all"]:
+        return _cmd_eval_all(args)
+    if args.what[:1] == ["marks"]:
+        return _cmd_eval_marks(args)
+    if args.what:
+        return _cmd_eval_compare(args)
+    if not args.model:
+        print("Error: eval needs --model ollama:<model> or gemini:<model>", file=sys.stderr)
+        print("Next: add --model, for example --model ollama:llama3", file=sys.stderr)
+        return 2
     try:
         from cloudspartanx.evaluate import load_cases, run_eval
         from cloudspartanx.fixer import default_terraform_validate, make_provider
@@ -1013,6 +1269,16 @@ def _cmd_eval(args: argparse.Namespace) -> int:
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 3
+
+
+def _cmd_start(_args: argparse.Namespace) -> int:
+    from cloudspartanx.start import talk
+
+    try:
+        talk(input, print)
+    except KeyboardInterrupt:
+        print("\nStopped. Nothing was changed.")
+    return 0
 
 
 def _cmd_snapshot_diff(args: argparse.Namespace) -> int:
@@ -1074,11 +1340,89 @@ def _finding_states(args: argparse.Namespace) -> int:
     print(f"Findings ({len(lines)}):")
     for line in lines:
         print(line)
+    for line in _external_lines(Path(args.data)):
+        print(line)
     return 0
+
+
+_EXTERNAL_FILE = "external-findings.json"
+
+
+def _external_lines(data_dir: Path) -> list[str]:
+    path = data_dir / _EXTERNAL_FILE
+    if not path.is_file():
+        return []
+    tools = json.loads(path.read_text(encoding="utf-8"))
+    out = ["", "Findings of other tools. CloudSpartanX did not check these."]
+    for tool, items in sorted(tools.items()):
+        for item in sorted(items.values(), key=lambda i: (i["state"], i["rule"], i["location"])):
+            out.append(
+                f"  - {tool}: [{item['severity']}] {item['state']} {item['rule']}: "
+                f"{item['title']} ({item['location']})"
+            )
+    return out
+
+
+def _import_findings(args: argparse.Namespace) -> int:
+    """``findings import FILE --data DIR``."""
+    from cloudspartanx.findings_import import merge, read_file
+
+    if len(args.words) != 2 or not args.data:
+        raise ValueError("use: findings import FILE --data DIR [--complete]")
+    reports = read_file(Path(args.words[1]))  # a broken file changes nothing
+    data_dir = Path(args.data)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    path = data_dir / _EXTERNAL_FILE
+    tools = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    for report in reports:
+        tools[report.tool], counts = merge(
+            tools.get(report.tool, {}), report, complete=args.complete
+        )
+        print(
+            f"{report.tool}: {counts['new']} new, {counts['seen']} seen again, "
+            f"{counts['solved']} solved."
+        )
+    part = path.with_name(path.name + ".part")
+    part.write_text(json.dumps(tools, sort_keys=True, indent=1), encoding="utf-8", newline="\n")
+    part.replace(path)
+    print("These are findings of another tool. They never make a Pass.")
+    return 0
+
+
+def _cmd_export_data(args: argparse.Namespace) -> int:
+    """``export-data``: findings, resources and costs as CSV and Parquet."""
+    try:
+        from cloudspartanx.data_export import export
+
+        if args.scan_set:
+            from cloudspartanx.scan_set import load_scan_set, missing_parts
+
+            data, snapshots = load_scan_set(Path(args.scan_set))
+            gaps = missing_parts(data)
+        else:
+            from cloudspartanx.snapshot import load_snapshot
+
+            snapshots, gaps = [load_snapshot(Path(args.snapshot))], []
+        formats = ["csv", "parquet"] if args.format == "both" else [args.format]
+        for name, count in export(Path(args.out), snapshots, formats).items():
+            print(f"{name}: {count} rows")
+        for gap in gaps:
+            print(f"Not read: {gap}")
+        print(f"Written to {args.out}")
+        return 0
+    except (ValueError, OSError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        hint = "make a snapshot with `cloudspartanx scan --snapshot-out FILE` and give that file"
+        print(f"Next: {hint}", file=sys.stderr)
+        return 3
 
 
 def _cmd_findings(args: argparse.Namespace) -> int:
     try:
+        if args.words:
+            if args.words[0] != "import":
+                raise ValueError("the only word after findings is import")
+            return _import_findings(args)
         if args.data:
             return _finding_states(args)
         if args.acknowledge or args.approve_fix or args.refuse_fix or args.snapshot:
@@ -1128,6 +1472,12 @@ def _cmd_findings(args: argparse.Namespace) -> int:
         return 0
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
+        if args.words:
+            print(
+                "Next: give a SARIF 2.1.0 or Security Hub file that exists: "
+                "findings import FILE --data DIR",
+                file=sys.stderr,
+            )
         return 3
 
 
@@ -1208,7 +1558,7 @@ def _impact_code(args: argparse.Namespace) -> int:
         for row in rows:
             print(format_code_line(row))
         if not rows:
-            print("  The state lists no AWS resource.")
+            print("  The state lists no resource.")
     return 0
 
 
@@ -1332,6 +1682,7 @@ def _guard_check_rules(args: argparse.Namespace, now: Any) -> int:
 
 def _guard_explain(args: argparse.Namespace, now: Any) -> int:
     """Show what a sentence would check: 0 is a proven rule, 2 a question or a refusal."""
+    from cloudspartanx.guard_clouds import NAMES as CLOUD_NAMES
     from cloudspartanx.guard_rules import add_to_rules_file, prepare_rule, run_rule
     from cloudspartanx.guard_words import read_rule
     from cloudspartanx.snapshot import load_snapshot
@@ -1358,6 +1709,7 @@ def _guard_explain(args: argparse.Namespace, now: Any) -> int:
     rule = prepare_rule(reading.template, reading.params)
     print(f"Your words:     {args.rule}")
     print(f"It checks this: {rule['plain']}")
+    print(f"It counts for:  {', '.join(CLOUD_NAMES[c] for c in rule['clouds'])}")
     if reader == "ai":
         print("An AI model chose the kind of rule. Read the line above with care.")
     print("Proven on made-up examples, for instance:")
@@ -1502,7 +1854,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--code", help="Path to the Terraform code folder")
     p_scan.add_argument("--fake", action="store_true", help="Use in-process simulated AWS (moto)")
     p_scan.add_argument("--aws", action="store_true", help="Read-only scan of an AWS account")
+    p_scan.add_argument("--azure", action="store_true", help="Read-only scan of Azure")
+    p_scan.add_argument(
+        "--subscription", action="append", help="Azure subscription id (may be repeated)"
+    )
+    p_scan.add_argument("--gcp", action="store_true", help="Read-only scan of Google Cloud")
+    p_scan.add_argument(
+        "--project", action="append", help="Google Cloud project id (may be repeated)"
+    )
     p_scan.add_argument("--profile", help="AWS profile name for --aws")
+    p_scan.add_argument(
+        "--disks-need-own-key",
+        action="store_true",
+        help="With --azure: a disk without a key of your own is a problem",
+    )
     p_scan.add_argument("--region", action="append", help="AWS region (may be repeated)")
     p_scan.add_argument("--all-regions", action="store_true", help="Scan all opted-in AWS regions")
     p_scan.add_argument("--out", help="Output folder for cloudspartanx-scan-set-1")
@@ -1629,7 +1994,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.set_defaults(func=_cmd_export)
 
     p_eval = sub.add_parser("eval", help="Test the fixer with a real model, with and without notes")
-    p_eval.add_argument("--model", required=True, help="ollama:<model> or gemini:<model>")
+    p_eval.add_argument(
+        "what",
+        nargs="*",
+        help="all | marks FILE | report FILE | sheet FILE | count SHEET | training | compare A B",
+    )
+    p_eval.add_argument("--model", help="ollama:<model> or gemini:<model>")
+    p_eval.add_argument(
+        "--open-hidden", action="store_true", help="all: also the hidden questions, once per model"
+    )
+    p_eval.add_argument("--data", help="training: a folder with training data to check too")
+    p_eval.add_argument("--marks", help="marks: another file than evals/PASS_MARKS.md")
+    p_eval.add_argument("--current", help="marks: the result file of the model in use now")
     p_eval.add_argument("--cases", default="evals/cases.json", help="Path to the cases file")
     p_eval.add_argument("--only", help="Run only these case ids, separated by commas")
     p_eval.add_argument("--repo-root", default=".", help="Folder that holds demo/")
@@ -1659,7 +2035,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_find.add_argument("--severity", help="Filter by severity (High, Medium, Low)")
     p_find.add_argument("--type", dest="finding_type", help="Filter by finding type")
     p_find.add_argument("--json", action="store_true", help="Output JSON")
+    p_find.add_argument(
+        "words", nargs="*", help="import FILE: take in a SARIF or Security Hub file of another tool"
+    )
+    p_find.add_argument(
+        "--complete", action="store_true", help="With import: the file holds all of that tool"
+    )
     p_find.set_defaults(func=_cmd_findings)
+
+    p_data = sub.add_parser("export-data", help="Write findings, resources and costs as tables")
+    data_source = p_data.add_mutually_exclusive_group(required=True)
+    data_source.add_argument("--snapshot", help="Path to a snapshot file")
+    data_source.add_argument("--scan-set", help="Scan set folder or scan-set.json")
+    p_data.add_argument("--out", required=True, help="Folder for the files")
+    p_data.add_argument("--format", choices=["csv", "parquet", "both"], default="both")
+    p_data.set_defaults(func=_cmd_export_data)
 
     p_imp = sub.add_parser("impact", help="Show what depends on a resource in a snapshot")
     source = p_imp.add_mutually_exclusive_group()
@@ -1713,8 +2103,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_watch.add_argument("--every", default="15m", help="Check interval (e.g. 15m)")
     p_watch.add_argument("--once", action="store_true", help="Run one round and exit")
     p_watch.add_argument("--fake", action="store_true", help="Use simulated AWS (moto)")
+    p_watch.add_argument(
+        "--project", help="Scan at once when the API has a wish (CSX_API_URL, CSX_API_TOKEN)"
+    )
     p_watch.add_argument("--aws", action="store_true", help="Read a real AWS account")
     p_watch.add_argument("--profile", help="AWS profile name, with --aws")
+    p_watch.add_argument("--azure", action="store_true", help="Read Azure subscriptions")
+    p_watch.add_argument("--gcp", action="store_true", help="Read Google Cloud projects")
+    p_watch.add_argument(
+        "--gcp-project", action="append", help="Google Cloud project id (may be repeated)"
+    )
+    p_watch.add_argument(
+        "--subscription", action="append", help="Azure subscription id (may be repeated)"
+    )
     p_watch.add_argument("--region", action="append", help="Region to watch (can be repeated)")
     p_watch.add_argument(
         "--warn-at", type=float, default=75.0, help="Warn at this percent of an hour limit"
@@ -1777,13 +2178,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_ask.add_argument("--model", help="AI model that may choose which question this is")
     p_ask.set_defaults(func=_cmd_ask)
 
+    p_ai = sub.add_parser("ai", help="The AI tasks, and the search over notes and prices")
+    ai_sub = p_ai.add_subparsers(dest="ai_command", required=True)
+    p_ai_tasks = ai_sub.add_parser("tasks", help="List every AI task. No other task can run")
+    p_ai_tasks.add_argument("--json", action="store_true", help="Output JSON")
+    p_ai_tasks.set_defaults(func=_cmd_ai)
+    p_ai_search = ai_sub.add_parser("search", help="Find notes, price tables and bill lines")
+    p_ai_search.add_argument("query", nargs="?")
+    p_ai_search.add_argument("--measure", help="Questions file, such as evals/search.json")
+    p_ai_search.set_defaults(func=_cmd_ai)
+
     p_mcp = sub.add_parser("mcp", help="Read-only MCP server on standard input and output")
     p_mcp.add_argument(
         "--root", action="append", required=True, help="Folder it may read (can be repeated)"
     )
     p_mcp.set_defaults(func=_cmd_mcp)
 
+    p_start = sub.add_parser("start", help="A few questions, then your next three commands")
+    p_start.set_defaults(func=_cmd_start)
+
     from cloudspartanx.approval_cli import add_commands
+    from cloudspartanx.stages import add_commands as add_stages
+
+    add_stages(sub)
+    azure_cli.add_parser(sub)
+    gcp_cli.add_parser(sub)
 
     add_commands(sub)
 
@@ -1796,6 +2215,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from cloudspartanx.slog import log_step
 
+    # A name from a cloud may hold a character that a Windows pipe cannot write.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     parser = build_parser()
     args = parser.parse_args(argv)
     run_id = uuid.uuid4().hex[:12]

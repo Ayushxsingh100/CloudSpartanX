@@ -1,0 +1,1551 @@
+[
+ {
+  "route": "GET /healthz",
+  "as": null,
+  "status": 200
+ },
+ {
+  "route": "GET /readyz",
+  "as": null,
+  "status": 200
+ },
+ {
+  "route": "GET /v1/me",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "POST /v1/projects",
+  "as": "owner",
+  "status": 201,
+  "body": {
+   "name": "shop"
+  },
+  "save": {
+   "project_id": "id"
+  }
+ },
+ {
+  "route": "GET /v1/projects",
+  "as": "owner",
+  "status": 200,
+  "save": {
+   "organisation_id": "items.0.organisation_id"
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "PATCH /v1/projects/{project_id}",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "name": "web shop"
+  }
+ },
+ {
+  "route": "PUT /v1/projects/{project_id}/members/{member_user_id}",
+  "as": "owner",
+  "status": 200,
+  "with": {
+   "member_user_id": "$approver_id"
+  },
+  "body": {
+   "user_id": "$approver_id",
+   "role": "approver"
+  }
+ },
+ {
+  "route": "PUT /v1/projects/{project_id}/members/{member_user_id}",
+  "as": "owner",
+  "status": 200,
+  "with": {
+   "member_user_id": "$second_id"
+  },
+  "body": {
+   "user_id": "$second_id",
+   "role": "approver"
+  }
+ },
+ {
+  "route": "PUT /v1/projects/{project_id}/members/{member_user_id}",
+  "as": "owner",
+  "status": 200,
+  "with": {
+   "member_user_id": "$viewer_id"
+  },
+  "body": {
+   "user_id": "$viewer_id",
+   "role": "viewer"
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/members",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "POST /v1/organisations",
+  "as": "owner",
+  "status": 201,
+  "body": {
+   "name": "Acme Two"
+  },
+  "save": {
+   "other_organisation_id": "id"
+  }
+ },
+ {
+  "route": "GET /v1/organisations",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "PATCH /v1/organisations/{organisation_id}",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "name": "Acme"
+  }
+ },
+ {
+  "route": "POST /v1/organisations/{organisation_id}/teams",
+  "as": "owner",
+  "status": 201,
+  "body": {
+   "name": "Operations"
+  },
+  "save": {
+   "team_id": "id"
+  }
+ },
+ {
+  "route": "GET /v1/organisations/{organisation_id}/teams",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "PATCH /v1/organisations/{organisation_id}/teams/{team_id}",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "name": "Platform"
+  }
+ },
+ {
+  "route": "PUT /v1/organisations/{organisation_id}/teams/{team_id}/members/{user_id}",
+  "as": "owner",
+  "status": 200,
+  "with": {
+   "user_id": "$viewer_id"
+  }
+ },
+ {
+  "route": "DELETE /v1/organisations/{organisation_id}/teams/{team_id}/members/{user_id}",
+  "as": "owner",
+  "status": 204,
+  "with": {
+   "user_id": "$viewer_id"
+  }
+ },
+ {
+  "route": "PUT /v1/organisations/{organisation_id}/teams/{team_id}/groups",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "provider": "company-login",
+   "groups": [
+    "ops"
+   ]
+  }
+ },
+ {
+  "route": "PUT /v1/projects/{project_id}/teams/{team_id}",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "role": "viewer"
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/teams",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "DELETE /v1/projects/{project_id}/teams/{team_id}",
+  "as": "owner",
+  "status": 204
+ },
+ {
+  "route": "DELETE /v1/organisations/{organisation_id}/teams/{team_id}",
+  "as": "owner",
+  "status": 204
+ },
+ {
+  "route": "GET /v1/organisations/{organisation_id}/people",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "PUT /v1/organisations/{organisation_id}/administrators/{user_id}",
+  "as": "owner",
+  "status": 200,
+  "with": {
+   "user_id": "$second_id"
+  }
+ },
+ {
+  "route": "DELETE /v1/organisations/{organisation_id}/administrators/{user_id}",
+  "as": "owner",
+  "status": 204,
+  "with": {
+   "user_id": "$second_id"
+  }
+ },
+ {
+  "route": "POST /v1/organisations/{organisation_id}/blocked",
+  "as": "owner",
+  "status": 201,
+  "body": {
+   "user_id": "$stranger_id"
+  }
+ },
+ {
+  "route": "DELETE /v1/organisations/{organisation_id}/blocked/{user_id}",
+  "as": "owner",
+  "status": 204,
+  "with": {
+   "user_id": "$stranger_id"
+  }
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/invitations",
+  "as": "owner",
+  "status": 201,
+  "body": {
+   "role": "viewer"
+  },
+  "save": {
+   "invitation_code": "code"
+  }
+ },
+ {
+  "route": "POST /v1/invitations/accept",
+  "as": "newcomer",
+  "status": 200,
+  "body": {
+   "code": "$invitation_code"
+  }
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/invitations",
+  "as": "owner",
+  "status": 201,
+  "body": {
+   "role": "analyst"
+  },
+  "save": {
+   "invitation_id": "id"
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/invitations",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "DELETE /v1/projects/{project_id}/invitations/{invitation_id}",
+  "as": "owner",
+  "status": 204
+ },
+ {
+  "route": "POST /v1/tokens",
+  "as": "owner",
+  "status": 201,
+  "body": {
+   "label": "laptop",
+   "days": 30
+  },
+  "save": {
+   "token_id": "id"
+  }
+ },
+ {
+  "route": "GET /v1/tokens",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "DELETE /v1/tokens/{token_id}",
+  "as": "owner",
+  "status": 204
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/automation-tokens",
+  "as": "owner",
+  "status": 201,
+  "body": {
+   "name": "ci",
+   "days": 30
+  },
+  "save": {
+   "automation_id": "id"
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/automation-tokens",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "DELETE /v1/projects/{project_id}/automation-tokens/{token_id}",
+  "as": "owner",
+  "status": 204,
+  "with": {
+   "token_id": "$automation_id"
+  }
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/snapshots",
+  "as": "owner",
+  "status": 201,
+  "body": {
+   "schema": "cloudspartanx-snapshot-1",
+   "captured_at": "2026-12-01T08:00:00Z",
+   "account_hash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "account_last4": "0000",
+   "region": "us-east-1",
+   "coverage": {
+    "ec2:vpcs": "complete",
+    "ec2:security_group_rules": "complete"
+   },
+   "resources": [
+    {
+     "key": "aws:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1:us-east-1:ec2:vpc:vpc-1",
+     "service": "ec2",
+     "resource_type": "vpc",
+     "aws_id": "vpc-1",
+     "region": "us-east-1",
+     "name": "vpc-1",
+     "read": "ec2:vpcs",
+     "attributes": {
+      "cidr_block": "10.0.0.0/16"
+     }
+    },
+    {
+     "key": "aws:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1:us-east-1:ec2:security_group_rule:sgr-1",
+     "service": "ec2",
+     "resource_type": "security_group_rule",
+     "aws_id": "sgr-1",
+     "region": "us-east-1",
+     "name": "sgr-1",
+     "read": "ec2:security_group_rules",
+     "attributes": {
+      "is_egress": false,
+      "from_port": 22,
+      "to_port": 22,
+      "ip_protocol": "tcp",
+      "cidr_ipv4": "0.0.0.0/0",
+      "group_id": "sg-1"
+     }
+    }
+   ],
+   "findings": [
+    {
+     "resource_key": "aws:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1:us-east-1:ec2:security_group_rule:sgr-1",
+     "rule": "SSH_OPEN_TO_INTERNET",
+     "cause": "0.0.0.0/0",
+     "severity": "High",
+     "required_reads": [
+      "ec2:security_group_rules"
+     ]
+    }
+   ]
+  },
+  "save": {
+   "first_snapshot_id": "id"
+  }
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/snapshots",
+  "as": "owner",
+  "status": 201,
+  "body": {
+   "schema": "cloudspartanx-snapshot-1",
+   "captured_at": "2026-12-02T08:00:00Z",
+   "account_hash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "account_last4": "0000",
+   "region": "us-east-1",
+   "coverage": {
+    "ec2:vpcs": "complete",
+    "ec2:security_group_rules": "complete"
+   },
+   "resources": [
+    {
+     "key": "aws:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1:us-east-1:ec2:vpc:vpc-1",
+     "service": "ec2",
+     "resource_type": "vpc",
+     "aws_id": "vpc-1",
+     "region": "us-east-1",
+     "name": "vpc-1",
+     "read": "ec2:vpcs",
+     "attributes": {
+      "cidr_block": "10.0.0.0/16"
+     }
+    },
+    {
+     "key": "aws:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1:us-east-1:ec2:security_group_rule:sgr-1",
+     "service": "ec2",
+     "resource_type": "security_group_rule",
+     "aws_id": "sgr-1",
+     "region": "us-east-1",
+     "name": "sgr-1",
+     "read": "ec2:security_group_rules",
+     "attributes": {
+      "is_egress": false,
+      "from_port": 22,
+      "to_port": 22,
+      "ip_protocol": "tcp",
+      "cidr_ipv4": "0.0.0.0/0",
+      "group_id": "sg-1"
+     }
+    }
+   ],
+   "findings": [
+    {
+     "resource_key": "aws:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1:us-east-1:ec2:security_group_rule:sgr-1",
+     "rule": "SSH_OPEN_TO_INTERNET",
+     "cause": "0.0.0.0/0",
+     "severity": "High",
+     "required_reads": [
+      "ec2:security_group_rules"
+     ]
+    }
+   ]
+  },
+  "save": {
+   "snapshot_id": "id"
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/snapshots",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/snapshots/compare",
+  "as": "owner",
+  "status": 200,
+  "query": "old=$first_snapshot_id&new=$snapshot_id"
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/snapshots/{snapshot_id}",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/accounts",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/resources",
+  "as": "owner",
+  "status": 200,
+  "query": "service=ec2"
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/resource",
+  "as": "owner",
+  "status": 200,
+  "query": "key=aws:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1:us-east-1:ec2:vpc:vpc-1"
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/graph",
+  "as": "owner",
+  "status": 200,
+  "query": "snapshot_id=$snapshot_id&resource=aws:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1:us-east-1:ec2:vpc:vpc-1"
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/impact",
+  "as": "owner",
+  "status": 200,
+  "query": "snapshot_id=$snapshot_id&resource=aws:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1:us-east-1:ec2:vpc:vpc-1"
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/search",
+  "as": "owner",
+  "status": 200,
+  "query": "q=vpc"
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/findings",
+  "as": "owner",
+  "status": 200,
+  "query": "state=open",
+  "save": {
+   "finding_id": "items.0.id"
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/findings/{finding_id}",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/findings/{finding_id}/page",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/findings/{finding_id}/acknowledge",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/findings/{finding_id}/suppress",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "reason": "test server",
+   "expires_at": "2027-03-01T00:00:00Z"
+  }
+ },
+ {
+  "route": "DELETE /v1/projects/{project_id}/findings/{finding_id}/suppress",
+  "as": "owner",
+  "status": 204
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/external-findings",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/guard/read",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "words": "No security group open to the internet"
+  }
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/guard/rules",
+  "as": "owner",
+  "status": 201,
+  "body": {
+   "words": "Databases must not be public"
+  },
+  "save": {
+   "rule_id": "id",
+   "policy_hash": "policy_hash"
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/guard/rules",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/guard/rules/{rule_id}",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "PUT /v1/projects/{project_id}/guard/rules/{rule_id}",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "words": "Databases must not be public",
+   "severity": "Critical"
+  },
+  "save": {
+   "policy_hash": "policy_hash"
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/guard/rules/{rule_id}/try",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/guard/rules/{rule_id}/replay",
+  "as": "owner",
+  "status": 200,
+  "query": "limit=5"
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/guard/rules/{rule_id}/on",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "policy_hash": "$policy_hash"
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/guard/conflicts",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/guard/rules/{rule_id}/off",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "DELETE /v1/projects/{project_id}/guard/rules/{rule_id}",
+  "as": "owner",
+  "status": 204
+ },
+ {
+  "route": "PUT /v1/projects/{project_id}/environments/{account_hash}",
+  "as": "owner",
+  "status": 200,
+  "with": {
+   "account_hash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+  },
+  "body": {
+   "environment": "test"
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/environments",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "PUT /v1/projects/{project_id}/approval-rules/{environment}",
+  "as": "owner",
+  "status": 200,
+  "with": {
+   "environment": "test"
+  },
+  "body": {
+   "approvals": 1,
+   "roles": [
+    "owner",
+    "approver"
+   ],
+   "fresh_scan": false
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/approval-rules",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "PUT /v1/projects/{project_id}/auto-approval/{environment}",
+  "as": "owner",
+  "status": 200,
+  "with": {
+   "environment": "test"
+  },
+  "body": {
+   "enabled": false,
+   "kinds": [
+    "tags"
+   ],
+   "daily_limit": 1
+  }
+ },
+ {
+  "route": "PUT /v1/projects/{project_id}/emergency",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "enabled": true
+  }
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/checks",
+  "as": "owner",
+  "status": 202,
+  "body": {
+   "old_files": {
+    "main.tf": "resource \"aws_vpc\" \"a\" {\n  cidr_block = \"10.0.0.0/16\"\n}\n"
+   },
+   "new_files": {
+    "main.tf": "resource \"aws_vpc\" \"a\" {\n  cidr_block = \"10.0.0.0/16\"\n}\n# note 0\n"
+   }
+  },
+  "save": {
+   "job_id": "id"
+  }
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/jobs/{job_id}/cancel",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/jobs/{job_id}/retry",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "old_files": {
+    "main.tf": "resource \"aws_vpc\" \"a\" {\n  cidr_block = \"10.0.0.0/16\"\n}\n"
+   },
+   "new_files": {
+    "main.tf": "resource \"aws_vpc\" \"a\" {\n  cidr_block = \"10.0.0.0/16\"\n}\n# note 0\n"
+   }
+  },
+  "save": {
+   "job_id": "id"
+  },
+  "before": [
+   "fail_job"
+  ]
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/jobs",
+  "as": "owner",
+  "status": 200,
+  "before": [
+   "work"
+  ]
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/jobs/{job_id}",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/checks",
+  "as": "owner",
+  "status": 202,
+  "body": {
+   "old_files": {
+    "main.tf": "resource \"aws_vpc\" \"a\" {\n  cidr_block = \"10.0.0.0/16\"\n}\n"
+   },
+   "new_files": {
+    "main.tf": "resource \"aws_vpc\" \"a\" {\n  cidr_block = \"10.0.0.0/16\"\n}\n# note 1\n"
+   }
+  },
+  "save": {
+   "fix_job": "id"
+  }
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/fixes",
+  "as": "owner",
+  "status": 201,
+  "body": {
+   "job_id": "$fix_job",
+   "before_hash": "05b498a515ebc963ead431d153bbf74656b47b855c044206db2c81e0696d7d1a",
+   "after_hash": "3673138d462de726c4a278e0dce63f4495169f845941f21ac97d4f87b5437146",
+   "resource": "aws_vpc.fix",
+   "change_kind": "note",
+   "account_hash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+  },
+  "save": {
+   "fix_id": "id",
+   "fix_version": "version_hash"
+  },
+  "before": [
+   "work"
+  ]
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/checks",
+  "as": "owner",
+  "status": 202,
+  "body": {
+   "old_files": {
+    "main.tf": "resource \"aws_vpc\" \"a\" {\n  cidr_block = \"10.0.0.0/16\"\n}\n"
+   },
+   "new_files": {
+    "main.tf": "resource \"aws_vpc\" \"a\" {\n  cidr_block = \"10.0.0.0/16\"\n}\n# note 2\n"
+   }
+  },
+  "save": {
+   "second_fix_job": "id"
+  }
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/fixes",
+  "as": "owner",
+  "status": 201,
+  "body": {
+   "job_id": "$second_fix_job",
+   "before_hash": "05b498a515ebc963ead431d153bbf74656b47b855c044206db2c81e0696d7d1a",
+   "after_hash": "84e18dc31efe8d5f348948cd185f2896014f885b8250f837a0478f8673a0fe6d",
+   "resource": "aws_vpc.second_fix",
+   "change_kind": "note",
+   "account_hash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+  },
+  "save": {
+   "second_fix_id": "id",
+   "second_fix_version": "version_hash"
+  },
+  "before": [
+   "work"
+  ]
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/checks",
+  "as": "owner",
+  "status": 202,
+  "body": {
+   "old_files": {
+    "main.tf": "resource \"aws_vpc\" \"a\" {\n  cidr_block = \"10.0.0.0/16\"\n}\n"
+   },
+   "new_files": {
+    "main.tf": "resource \"aws_vpc\" \"a\" {\n  cidr_block = \"10.0.0.0/16\"\n}\n# note 3\n"
+   }
+  },
+  "save": {
+   "urgent_fix_job": "id"
+  }
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/fixes",
+  "as": "owner",
+  "status": 201,
+  "body": {
+   "job_id": "$urgent_fix_job",
+   "before_hash": "05b498a515ebc963ead431d153bbf74656b47b855c044206db2c81e0696d7d1a",
+   "after_hash": "33ef3b0236f4b7f40ff3b841b133337a3dfb7e6aac5210bd4d2b6487d6bc67b5",
+   "resource": "aws_vpc.urgent_fix",
+   "change_kind": "note",
+   "account_hash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+  },
+  "save": {
+   "urgent_fix_id": "id",
+   "urgent_fix_version": "version_hash"
+  },
+  "before": [
+   "work"
+  ]
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/fixes",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/fixes/{fix_id}",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/fixes/{fix_id}/page",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/fixes/{fix_id}/decision",
+  "as": "approver",
+  "status": 200,
+  "body": {
+   "version_hash": "$fix_version",
+   "decision": "approved",
+   "reason": "Looks right."
+  }
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/fixes/{fix_id}/verify",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "before_hash": "05b498a515ebc963ead431d153bbf74656b47b855c044206db2c81e0696d7d1a",
+   "after_hash": "3673138d462de726c4a278e0dce63f4495169f845941f21ac97d4f87b5437146"
+  }
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/fixes/{fix_id}/merged",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/fixes/{fix_id}/pass",
+  "as": "approver",
+  "status": 200,
+  "with": {
+   "fix_id": "$second_fix_id"
+  },
+  "body": {
+   "version_hash": "$second_fix_version",
+   "comment": "Please look.",
+   "user_id": "$second_id"
+  }
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/fixes/{fix_id}/changes",
+  "as": "second",
+  "status": 200,
+  "with": {
+   "fix_id": "$second_fix_id"
+  },
+  "body": {
+   "version_hash": "$second_fix_version",
+   "comment": "Add a tag."
+  }
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/fixes/{fix_id}/emergency",
+  "as": "approver",
+  "status": 200,
+  "with": {
+   "fix_id": "$urgent_fix_id"
+  },
+  "body": {
+   "version_hash": "$urgent_fix_version",
+   "reason": "The login service is down for every customer."
+  }
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/fixes/{fix_id}/review",
+  "as": "owner",
+  "status": 200,
+  "with": {
+   "fix_id": "$urgent_fix_id"
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/audit",
+  "as": "owner",
+  "status": 200,
+  "query": "limit=20"
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/runs",
+  "as": "owner",
+  "status": 201,
+  "body": {
+   "schema": "cloudspartanx-run-1",
+   "created_at": "2026-12-01T09:00:00Z",
+   "simulated_aws": true,
+   "status": "needs_person",
+   "model": "scripted",
+   "model_notice": "scripted model, not a real AI",
+   "finding": {
+    "address": "aws_security_group_rule.ssh",
+    "group": "aws_security_group.app",
+    "type": "SSH_OPEN_TO_INTERNET",
+    "severity": "High",
+    "file": "main.tf",
+    "line": 20,
+    "description": "SSH open to the internet"
+   },
+   "tries": [],
+   "check": {
+    "outcome": "NOT_CHECKED",
+    "rules": [],
+    "not_checked": [
+     "no fix was tried"
+    ],
+    "existing_problems": []
+   },
+   "diff": "",
+   "second_scan": null
+  },
+  "save": {
+   "run_id": "id"
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/runs",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/runs/{run_id}",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "DELETE /v1/projects/{project_id}/runs/{run_id}",
+  "as": "owner",
+  "status": 204
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/dashboard",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "PUT /v1/projects/{project_id}/dashboard",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "tiles": [
+    "severity",
+    "scans"
+   ]
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/money",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "PUT /v1/projects/{project_id}/money/settings",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "budget_usd": "100.00",
+   "timezone": "Europe/Berlin"
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/money/why",
+  "as": "owner",
+  "status": 200,
+  "query": "from=2026-12-02&to=2026-12-02&against=2026-12-01&until=2026-12-01"
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/money/whatif",
+  "as": "owner",
+  "status": 200,
+  "query": "hours=12"
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/guardian",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/architect",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "request": "a small web shop with a database",
+   "budget_usd": "50"
+  }
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/notes",
+  "as": "owner",
+  "status": 201,
+  "body": {
+   "kind": "finding",
+   "subject": "$finding_id",
+   "text": "Ask the web team."
+  },
+  "save": {
+   "note_id": "items.0.id"
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/notes",
+  "as": "owner",
+  "status": 200,
+  "query": "kind=finding&subject=$finding_id"
+ },
+ {
+  "route": "PATCH /v1/projects/{project_id}/notes/{note_id}",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "text": "The web team knows."
+  }
+ },
+ {
+  "route": "DELETE /v1/projects/{project_id}/notes/{note_id}",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "GET /v1/messages",
+  "as": "approver",
+  "status": 200,
+  "save": {
+   "message_id": "items.0.id"
+  }
+ },
+ {
+  "route": "POST /v1/messages/read",
+  "as": "approver",
+  "status": 200,
+  "body": {
+   "ids": [
+    "$message_id"
+   ]
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/reports/month",
+  "as": "owner",
+  "status": 200,
+  "query": "month=2026-12&timezone=UTC"
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/report-plans",
+  "as": "owner",
+  "status": 201,
+  "body": {
+   "every": "weekly",
+   "timezone": "UTC"
+  },
+  "save": {
+   "plan_id": "id"
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/reports",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "DELETE /v1/projects/{project_id}/report-plans/{plan_id}",
+  "as": "owner",
+  "status": 204
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/ai",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "PUT /v1/projects/{project_id}/ai/switch",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "task": "*",
+   "on": true
+  }
+ },
+ {
+  "route": "PUT /v1/projects/{project_id}/ai/limits",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "task": "*",
+   "requests_per_day": 100
+  }
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/ai/tasks/{task_name}",
+  "as": "owner",
+  "status": 200,
+  "with": {
+   "task_name": "finding-explained"
+  },
+  "body": {
+   "finding_id": "$finding_id"
+  },
+  "save": {
+   "ai_run_id": "ai.run_id"
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/ai/runs/{run_id}",
+  "as": "owner",
+  "status": 200,
+  "with": {
+   "run_id": "$ai_run_id"
+  }
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/chat",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "question": "how many high findings are there"
+  },
+  "save": {
+   "talk_id": "talk_id"
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/chat",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/chat/{talk_id}",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "DELETE /v1/projects/{project_id}/chat/{talk_id}",
+  "as": "owner",
+  "status": 204
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/connections",
+  "as": "owner",
+  "status": 201,
+  "body": {
+   "kind": "slack",
+   "name": "team channel"
+  },
+  "save": {
+   "connection_id": "id"
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/connections",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "PATCH /v1/projects/{project_id}/connections/{connection_id}",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "name": "ops channel"
+  }
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/connections/{connection_id}/pause",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/connections/{connection_id}/resume",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/connections/{connection_id}/test",
+  "as": "owner",
+  "status": 202
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/snapshots",
+  "as": "owner",
+  "status": 201,
+  "body": {
+   "schema": "cloudspartanx-snapshot-1",
+   "captured_at": "2026-12-03T08:00:00Z",
+   "account_hash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "account_last4": "0000",
+   "region": "us-east-1",
+   "coverage": {
+    "ec2:vpcs": "complete",
+    "ec2:security_group_rules": "complete"
+   },
+   "resources": [
+    {
+     "key": "aws:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1:us-east-1:ec2:vpc:vpc-1",
+     "service": "ec2",
+     "resource_type": "vpc",
+     "aws_id": "vpc-1",
+     "region": "us-east-1",
+     "name": "vpc-1",
+     "read": "ec2:vpcs",
+     "attributes": {
+      "cidr_block": "10.0.0.0/16"
+     }
+    },
+    {
+     "key": "aws:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1:us-east-1:ec2:security_group_rule:sgr-1",
+     "service": "ec2",
+     "resource_type": "security_group_rule",
+     "aws_id": "sgr-1",
+     "region": "us-east-1",
+     "name": "sgr-1",
+     "read": "ec2:security_group_rules",
+     "attributes": {
+      "is_egress": false,
+      "from_port": 22,
+      "to_port": 22,
+      "ip_protocol": "tcp",
+      "cidr_ipv4": "0.0.0.0/0",
+      "group_id": "sg-1"
+     }
+    }
+   ],
+   "findings": [
+    {
+     "resource_key": "aws:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1:us-east-1:ec2:security_group_rule:sgr-1",
+     "rule": "SSH_OPEN_TO_INTERNET",
+     "cause": "0.0.0.0/0",
+     "severity": "High",
+     "required_reads": [
+      "ec2:security_group_rules"
+     ]
+    },
+    {
+     "resource_key": "aws:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1:us-east-1:ec2:security_group_rule:sgr-1",
+     "rule": "RDP_OPEN_TO_INTERNET",
+     "cause": "0.0.0.0/0",
+     "severity": "High",
+     "required_reads": [
+      "ec2:security_group_rules"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/connections/{connection_id}/deliveries",
+  "as": "owner",
+  "status": 200,
+  "save": {
+   "delivery_id": "items.0.id"
+  },
+  "before": [
+   "send"
+  ]
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/connections/{connection_id}/deliveries/{delivery_id}/resend",
+  "as": "owner",
+  "status": 200,
+  "before": [
+   "fail_delivery"
+  ]
+ },
+ {
+  "route": "DELETE /v1/projects/{project_id}/connections/{connection_id}",
+  "as": "owner",
+  "status": 204
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/connections",
+  "as": "owner",
+  "status": 201,
+  "body": {
+   "kind": "github_events",
+   "name": "repository",
+   "settings": {
+    "repository": "acme/infra"
+   }
+  },
+  "save": {
+   "github_id": "id"
+  }
+ },
+ {
+  "route": "POST /v1/hooks/github/{connection_id}",
+  "as": null,
+  "status": 202,
+  "with": {
+   "connection_id": "$github_id"
+  },
+  "body": {
+   "action": "closed"
+  },
+  "headers": {
+   "X-Hub-Signature-256": "sha256=0000000000000000000000000000000000000000000000000000000000000000",
+   "X-GitHub-Event": "push",
+   "X-GitHub-Delivery": "example-delivery-1"
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/scan-wishes",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/connections",
+  "as": "owner",
+  "status": 201,
+  "body": {
+   "kind": "findings_import",
+   "name": "scanner"
+  },
+  "save": {
+   "import_id": "id"
+  }
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/connections/{connection_id}/findings",
+  "as": "owner",
+  "status": 200,
+  "with": {
+   "connection_id": "$import_id"
+  },
+  "body": {
+   "document": {
+    "version": "2.1.0",
+    "runs": [
+     {
+      "tool": {
+       "driver": {
+        "name": "other-scanner",
+        "rules": []
+       }
+      },
+      "results": [
+       {
+        "ruleId": "R1",
+        "level": "error",
+        "message": {
+         "text": "Open port"
+        },
+        "locations": [
+         {
+          "physicalLocation": {
+           "artifactLocation": {
+            "uri": "main.tf"
+           }
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/status",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/incidents",
+  "as": "owner",
+  "status": 200,
+  "save": {
+   "incident_id": "items.0.id"
+  },
+  "before": [
+   "detect"
+  ]
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/incidents/{incident_id}",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/incidents/{incident_id}/state",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "state": "contained",
+   "note": "We look at it."
+  }
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/incidents/{incident_id}/actions",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "action": "ai_off",
+   "confirm": "ai_off"
+  }
+ },
+ {
+  "route": "GET /v1/projects/{project_id}/retention",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "PUT /v1/projects/{project_id}/retention",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "days": {}
+  }
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/retention/run",
+  "as": "owner",
+  "status": 200,
+  "body": {
+   "trial": true
+  }
+ },
+ {
+  "route": "GET /v1/organisations/{organisation_id}/export",
+  "as": "owner",
+  "status": 200
+ },
+ {
+  "route": "POST /v1/projects/{project_id}/leave",
+  "as": "second",
+  "status": 204
+ },
+ {
+  "route": "POST /v1/organisations/{organisation_id}/teams",
+  "as": "owner",
+  "status": 201,
+  "body": {
+   "name": "Support"
+  },
+  "save": {
+   "support_id": "id"
+  }
+ },
+ {
+  "route": "PUT /v1/organisations/{organisation_id}/teams/{team_id}/members/{user_id}",
+  "as": "owner",
+  "status": 200,
+  "with": {
+   "team_id": "$support_id",
+   "user_id": "$viewer_id"
+  }
+ },
+ {
+  "route": "PUT /v1/organisations/{organisation_id}/teams/{team_id}/members/{user_id}",
+  "as": "owner",
+  "status": 200,
+  "with": {
+   "team_id": "$support_id",
+   "user_id": "$newcomer_id"
+  }
+ },
+ {
+  "route": "DELETE /v1/organisations/{organisation_id}/people/{user_id}",
+  "as": "owner",
+  "status": 204,
+  "with": {
+   "user_id": "$viewer_id"
+  }
+ },
+ {
+  "route": "POST /v1/organisations/{organisation_id}/leave",
+  "as": "newcomer",
+  "status": 204
+ },
+ {
+  "route": "DELETE /v1/projects/{project_id}/members/{member_user_id}",
+  "as": "owner",
+  "status": 204,
+  "with": {
+   "member_user_id": "$approver_id"
+  }
+ },
+ {
+  "route": "POST /v1/projects",
+  "as": "owner",
+  "status": 201,
+  "body": {
+   "name": "to remove"
+  },
+  "save": {
+   "old_project_id": "id"
+  }
+ },
+ {
+  "route": "DELETE /v1/projects/{project_id}",
+  "as": "owner",
+  "status": 204,
+  "with": {
+   "project_id": "$old_project_id"
+  }
+ },
+ {
+  "route": "DELETE /v1/organisations/{organisation_id}",
+  "as": "owner",
+  "status": 204,
+  "with": {
+   "organisation_id": "$other_organisation_id"
+  },
+  "body": {
+   "name": "Acme Two"
+  }
+ },
+ {
+  "route": "POST /v1/me/sign-out-everywhere",
+  "as": "leaving",
+  "status": 200
+ },
+ {
+  "route": "DELETE /v1/me",
+  "as": "gone",
+  "status": 204
+ }
+]

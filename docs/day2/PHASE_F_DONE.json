@@ -1,0 +1,14 @@
+{
+  "phase": "F",
+  "commit": "2b8c51a0b41e0adc52263db182d090eb74dfb89f",
+  "day_tests": 182,
+  "all": {
+    "tests": 677,
+    "skipped": 1
+  },
+  "older_tests_changed": [
+    "tests/api/conftest.py",
+    "tests/api/test_day_22.py",
+    "tests/api/test_day_25.py"
+  ]
+}

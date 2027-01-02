@@ -137,6 +137,22 @@ def _upload_parts(path: Path) -> list[tuple[str, dict[str, Any] | None]]:
     return parts
 
 
+def _print_open_problems(client: ApiClient) -> None:
+    """The open problems with their IDs, for ``approval request --finding``."""
+    try:
+        answer = client.call("GET", "/findings?limit=100")
+        for found in answer["items"]:
+            if found["state"] in ("open", "reopened", "acknowledged", "in_repair"):
+                name = str(found["resource_key"]).split(":", 3)[-1]
+                name = "".join(c if c.isprintable() else "?" for c in name)  # data from a cloud
+                print(f"Open problem {found['id']}  {found['severity']}  {found['rule']}  {name}")
+        if answer.get("next_cursor"):
+            print("There are more problems. See all of them in the website.")
+    except (ApiClientError, KeyError, TypeError) as exc:
+        print(f"The upload worked, but the open problems could not be listed: {exc}")
+        print("See them in the website, on the page Findings.")
+
+
 def _upload(args: argparse.Namespace) -> int:
     from cloudspartanx.snapshot import load_snapshot
 
@@ -150,9 +166,12 @@ def _upload(args: argparse.Namespace) -> int:
                 continue
             saved = client.call("POST", "/snapshots", body)
             print(f"Uploaded: {label}: {saved['resource_count']} resources, state {saved['state']}")
+        _print_open_problems(client)
         return 2 if unsent else 0
-    saved = ApiClient(args.project).call("POST", "/snapshots", load_snapshot(Path(args.snapshot)))
+    client = ApiClient(args.project)
+    saved = client.call("POST", "/snapshots", load_snapshot(Path(args.snapshot)))
     print(f"Uploaded: {saved['resource_count']} resources, state {saved['state']}")
+    _print_open_problems(client)
     return 0
 
 

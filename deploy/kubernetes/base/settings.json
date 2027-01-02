@@ -1,0 +1,13 @@
+{
+  "apiVersion": "v1",
+  "kind": "ConfigMap",
+  "metadata": {
+    "name": "cloudspartanx-settings",
+    "namespace": "cloudspartanx"
+  },
+  "data": {
+    "CSX_ENVIRONMENT": "test",
+    "CSX_PUBLIC_URL": "",
+    "CSX_CORS_ORIGINS": ""
+  }
+}

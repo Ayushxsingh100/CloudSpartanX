@@ -42,6 +42,8 @@ jobs:
         run: black --check src tests
       - name: Lint (ruff)
         run: ruff check src tests
+      - name: Migrations keep the version before working
+        run: python tools/migration_check.py
       - name: Product tests (pytest)
         run: pytest tests --ignore=tests/api
 
@@ -66,14 +68,41 @@ jobs:
       CSX_TEST_DATABASE_URL: postgresql://postgres:ci_ephemeral_password_only@127.0.0.1:5432/csx_ci_test
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0  # a test runs the product as it is on main
+      - name: Terraform 1.15.8, checked (only format and validate run, never plan or apply)
+        run: |
+          curl -fsSL -o terraform.zip https://releases.hashicorp.com/terraform/1.15.8/terraform_1.15.8_linux_amd64.zip
+          echo "d25ce7b6902013ad905db3d2eab0be4cd905887fe88b81a6171b8d5503c31f3d  terraform.zip" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin"
+          unzip -q terraform.zip terraform -d "$HOME/.local/bin"
+          rm terraform.zip
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Install engine, product with api extra, and test tools
         run: |
           python -m pip install --no-deps -e ./engine
-          python -m pip install -e ".[fake,api]"
-          python -m pip install pytest httpx
+          python -m pip install -e ".[fake,api,export,gcp]"
+          python -m pip install pytest httpx playwright==1.66.1
+          # A PostgreSQL of its own for the recovery drill.
+          python -m pip install pixeltable-pgserver==0.7.2
+      - name: The API text is what the code says
+        run: python tools/api_docs.py --check
+      - name: List of all parts agrees with the lock files
+        run: |
+          python tools/sbom.py check
+          python tools/sbom.py write --folder /tmp/sbom
+          for f in /tmp/sbom/*.cdx.json; do echo "== $f"; cat "$f"; done
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install the website packages
+        working-directory: web
+        run: npm ci
+      - name: Our own check and guardian look at the platform's Terraform code
+        run: python tools/platform_review.py
       - name: Run API and database tests
         run: pytest tests/api
 
@@ -88,12 +117,141 @@ jobs:
           docker compose -p csx-phase6 up --build -d --wait --wait-timeout 180
       - name: Send a safe and a dangerous check
         run: python3 tools/compose_smoke.py
+      - name: Prove the alert rules with promtool
+        run: >-
+          docker run --rm -v "$PWD/ops/prometheus:/rules:ro" --entrypoint promtool
+          prom/prometheus:v3.7.3@sha256:49214755b6153f90a597adcbff0252cc61069f8ab69ce8411285cd4a560e8038
+          test rules /rules/alerts_test.yml
+      - name: Start the monitoring profile and read it
+        env:
+          CSX_METRICS_PORT: "9100"
+          CSX_METRICS_ADDRESS: "0.0.0.0"
+          CSX_AI_MODEL: "ci-no-model-is-asked"
+          CSX_GRAFANA_PASSWORD: "ci-only-not-a-secret"
+        run: |
+          docker compose -p csx-phase6 --profile monitoring up -d --wait --wait-timeout 240
+          python3 tools/monitoring_check.py
       - name: Show the logs
         if: failure()
-        run: docker compose -p csx-phase6 logs --tail 50
+        run: docker compose -p csx-phase6 --profile monitoring logs --tail 50
       - name: Stop and remove
         if: always()
-        run: docker compose -p csx-phase6 down -v
+        run: docker compose -p csx-phase6 --profile monitoring down -v
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install the API for the sign-in check
+        run: |
+          python -m pip install --no-deps -e ./engine
+          python -m pip install -e ".[api]"
+      - name: Sign in at Keycloak and call the API
+        run: python tools/keycloak_check.py
+
+  release:
+    name: release (no publishing)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install what the lists of parts are read from
+        run: python -m pip install --require-hashes -r requirements-api.lock
+      - name: Build the image and the lists of parts, as a release does
+        run: python3 tools/release.py build --version 0.0.0-check --out dist
+
+  kind:
+    name: kind
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install the product, and a reader of YAML to compare with kubectl
+        run: |
+          python -m pip install --no-deps -e ./engine
+          python -m pip install -e ".[api]" pyyaml
+      - name: Get kind, and check that it is the expected program
+        run: |
+          curl -sSLo kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+          echo "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind" | sha256sum -c
+          chmod +x kind
+      - name: Our reading of the files is the one of Kubernetes
+        run: python tools/kind_check.py --compare
+      - name: Make the cluster
+        run: >-
+          ./kind create cluster --config deploy/kind/cluster.json --wait 120s
+          --image kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+      - name: Build the image and give it to the cluster
+        run: |
+          docker build -t cloudspartanx:latest .
+          ./kind load docker-image cloudspartanx:latest
+      - name: A database, and secrets made here for this run only
+        run: |
+          set -eu
+          owner=$(openssl rand -hex 24)
+          api=$(openssl rand -hex 24)
+          worker=$(openssl rand -hex 24)
+          sender=$(openssl rand -hex 24)
+          echo "::add-mask::$owner"
+          echo "OWNER=$owner" >> "$GITHUB_ENV"
+          kubectl create secret generic postgres --from-literal=password="$owner"
+          kubectl apply -f deploy/kind/postgres.json
+          kubectl wait --for=condition=Ready pod/postgres --timeout=180s
+          kubectl apply -f deploy/kubernetes/base/namespace.json
+          at=postgres.default.svc:5432/cloudspartanx
+          kubectl -n cloudspartanx create secret generic csx-db-migrate \
+            --from-literal=CSX_MIGRATION_DATABASE_URL="postgresql://csx_owner:$owner@$at" \
+            --from-literal=CSX_DB_API_PASSWORD="$api" \
+            --from-literal=CSX_DB_WORKER_PASSWORD="$worker" \
+            --from-literal=CSX_DB_SENDER_PASSWORD="$sender"
+          kubectl -n cloudspartanx create secret generic csx-db-api \
+            --from-literal=CSX_DATABASE_URL="postgresql://csx_api:$api@$at"
+          kubectl -n cloudspartanx create secret generic csx-db-worker \
+            --from-literal=CSX_DATABASE_URL="postgresql://csx_worker:$worker@$at"
+          kubectl -n cloudspartanx create secret generic csx-db-sender \
+            --from-literal=CSX_DATABASE_URL="postgresql://csx_sender:$sender@$at"
+          kubectl -n cloudspartanx create secret generic csx-db-ai \
+            --from-literal=CSX_DATABASE_URL="postgresql://csx_ai:off@$at"
+      - name: Start the test stage, with two copies of the API
+        run: |
+          kubectl apply -k deploy/kubernetes/overlays/test
+          kubectl apply -f deploy/kind/nodeport.json
+          kubectl -n cloudspartanx wait --for=condition=complete job/cloudspartanx-migrate --timeout=240s
+          kubectl -n cloudspartanx scale deployment/cloudspartanx-api --replicas=2
+          for name in api worker sender; do
+            kubectl -n cloudspartanx rollout status "deployment/cloudspartanx-$name" --timeout=240s
+          done
+      - name: A safe and a dangerous check, one API program ended hard, no request lost
+        run: |
+          set -eu
+          kubectl port-forward pod/postgres 55432:5432 > /dev/null &
+          sleep 3
+          token=$(python -m cloudspartanx_api.admin create-user --name kind \
+            --database-url "postgresql://csx_owner:$OWNER@127.0.0.1:55432/cloudspartanx" |
+            sed -n 's/^Token (shown once): //p')
+          echo "::add-mask::$token"
+          CSX_API_URL=http://127.0.0.1:8000 CSX_API_TOKEN="$token" python tools/kind_check.py
+      - name: The kubectl commands of the runbook, in trial mode
+        run: |
+          set -eu
+          secrets=$(mktemp -d)
+          for name in migrate api worker; do echo "CSX_EXAMPLE=trial" > "$secrets/$name.env"; done
+          # "rollout undo" needs a version before, so make one.
+          for name in api worker sender; do
+            kubectl -n cloudspartanx rollout restart "deployment/cloudspartanx-$name"
+            kubectl -n cloudspartanx rollout status "deployment/cloudspartanx-$name" --timeout=240s
+          done
+          SECRETS="$secrets" python tools/runbook.py --kubectl
+      - name: Show what happened
+        if: failure()
+        run: |
+          kubectl -n cloudspartanx get pods,jobs
+          kubectl -n cloudspartanx describe pods | tail -60
+          for name in api worker sender; do
+            kubectl -n cloudspartanx logs "deployment/cloudspartanx-$name" --tail=40 || true
+          done
 
   web:
     name: web

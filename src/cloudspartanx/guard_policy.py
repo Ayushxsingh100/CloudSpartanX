@@ -10,7 +10,7 @@ from typing import Any, Final
 from zoneinfo import ZoneInfo
 
 ALLOWED_POLICY_FIELDS: Final[frozenset[str]] = frozenset(
-    {"name", "resource", "filters", "description"}
+    {"name", "resource", "filters", "description", "clouds"}
 )
 FORBIDDEN_POLICY_FIELDS: Final[frozenset[str]] = frozenset({"actions", "mode", "vars", "query"})
 ALLOWED_RESOURCES: Final[frozenset[str]] = frozenset(
@@ -347,6 +347,11 @@ def validate_policy(policy: dict[str, Any]) -> list[str]:
     resource = policy.get("resource")
     if resource not in ALLOWED_RESOURCES:
         raise PolicyRejectedError(f"resource not allowed: {resource}")
+    clouds = policy.get("clouds")
+    if "clouds" in policy and not (
+        isinstance(clouds, list) and clouds and set(map(str, clouds)) <= {"aws", "azure", "gcp"}
+    ):
+        raise PolicyRejectedError("clouds is a list of aws, azure and gcp")
     filters = policy.get("filters")
     if not isinstance(filters, list) or not filters:
         raise PolicyRejectedError("policy must have a non-empty filters list")

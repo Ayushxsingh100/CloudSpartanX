@@ -22,7 +22,7 @@ export default function LoginPage() {
       options: { redirectTo },
     });
     if (authError) {
-      setError(authError.message);
+      setError(`${authError.message}. Press the button to try again.`);
       setBusy(false);
     }
   }

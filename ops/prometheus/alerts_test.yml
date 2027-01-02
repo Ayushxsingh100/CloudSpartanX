@@ -1,0 +1,280 @@
+rule_files:
+  - alerts.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'csx_database_up'
+        values: '0+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxDatabaseDown
+        exp_alerts:
+          - exp_labels:
+              severity: Critical
+            exp_annotations:
+              summary: A program cannot reach the database
+              guide: docs/guides/alert-database-down.md
+  - interval: 1m
+    input_series:
+      - series: 'csx_database_up'
+        values: '1+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxDatabaseDown
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'csx_http_errors_total'
+        values: '0+60x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxApiErrors
+        exp_alerts:
+          - exp_labels:
+              severity: Critical
+            exp_annotations:
+              summary: The API answers with errors
+              guide: docs/guides/alert-api-errors.md
+  - interval: 1m
+    input_series:
+      - series: 'csx_http_errors_total'
+        values: '0+1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxApiErrors
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'csx_audit_write_failures_total'
+        values: '0+1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxAuditNotSaved
+        exp_alerts:
+          - exp_labels:
+              severity: Critical
+            exp_annotations:
+              summary: An audit event could not be saved
+              guide: docs/guides/alert-audit-not-saved.md
+  - interval: 1m
+    input_series:
+      - series: 'csx_audit_write_failures_total'
+        values: '0+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxAuditNotSaved
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'csx_audit_chain_broken'
+        values: '1+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxAuditChainBroken
+        exp_alerts:
+          - exp_labels:
+              severity: Critical
+            exp_annotations:
+              summary: The audit chain is broken
+              guide: docs/guides/alert-audit-chain-broken.md
+  - interval: 1m
+    input_series:
+      - series: 'csx_audit_chain_broken'
+        values: '0+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxAuditChainBroken
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'csx_jobs_oldest_age_seconds'
+        values: '1000+60x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxJobStuck
+        exp_alerts:
+          - exp_labels:
+              severity: Critical
+            exp_annotations:
+              summary: A check job waits for more than 15 minutes
+              guide: docs/guides/alert-job-stuck.md
+  - interval: 1m
+    input_series:
+      - series: 'csx_jobs_oldest_age_seconds'
+        values: '10+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxJobStuck
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'csx_message_oldest_failing_age_seconds'
+        values: '7300+60x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxMessageFailing
+        exp_alerts:
+          - exp_labels:
+              severity: Critical
+            exp_annotations:
+              summary: A message fails for more than 2 hours
+              guide: docs/guides/alert-message-failing.md
+  - interval: 1m
+    input_series:
+      - series: 'csx_message_oldest_failing_age_seconds'
+        values: '60+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxMessageFailing
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'csx_sign_in_failures_total'
+        values: '0+5x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxSignInFailures
+        exp_alerts:
+          - exp_labels:
+              severity: High
+            exp_annotations:
+              summary: Many sign-ins were refused
+              guide: docs/guides/alert-sign-in-failures.md
+  - interval: 1m
+    input_series:
+      - series: 'csx_sign_in_failures_total'
+        values: '0+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxSignInFailures
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'csx_jobs{status="queued"}'
+        values: '60+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxQueueBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: High
+            exp_annotations:
+              summary: Many jobs wait
+              guide: docs/guides/alert-queue-backlog.md
+  - interval: 1m
+    input_series:
+      - series: 'csx_jobs{status="queued"}'
+        values: '3+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxQueueBacklog
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'csx_messages{status="failed"}'
+        values: '2+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxFailedWork
+        exp_alerts:
+          - exp_labels:
+              severity: High
+            exp_annotations:
+              summary: Messages or jobs ended as failed
+              guide: docs/guides/alert-failed-work.md
+  - interval: 1m
+    input_series:
+      - series: 'csx_messages{status="failed"}'
+        values: '0+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxFailedWork
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'csx_ai_model_failures'
+        values: '9+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxAiModelFailing
+        exp_alerts:
+          - exp_labels:
+              severity: Medium
+            exp_annotations:
+              summary: The AI model fails
+              guide: docs/guides/alert-ai-model-failing.md
+  - interval: 1m
+    input_series:
+      - series: 'csx_ai_model_failures'
+        values: '1+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxAiModelFailing
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'up{job="cloudspartanx", instance="worker:9100"}'
+        values: '0+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxProgramDown
+        exp_alerts:
+          - exp_labels:
+              severity: High
+              job: cloudspartanx
+              instance: worker:9100
+            exp_annotations:
+              summary: Prometheus cannot read a program
+              guide: docs/guides/alert-program-down.md
+  - interval: 1m
+    input_series:
+      - series: 'up{job="cloudspartanx", instance="worker:9100"}'
+        values: '1+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxProgramDown
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'csx_trace_export_failures_total'
+        values: '0+5x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxTracesNotSent
+        exp_alerts:
+          - exp_labels:
+              severity: Medium
+            exp_annotations:
+              summary: Traces are not sent
+              guide: docs/guides/alert-traces-not-sent.md
+  - interval: 1m
+    input_series:
+      - series: 'csx_trace_export_failures_total'
+        values: '0+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxTracesNotSent
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'csx_incidents_open{kind="broken_chain"}'
+        values: '1+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxMisuse
+        exp_alerts:
+          - exp_labels:
+              severity: High
+              kind: broken_chain
+            exp_annotations:
+              summary: An incident is open
+              guide: docs/guides/alert-misuse.md
+  - interval: 1m
+    input_series:
+      - series: 'csx_incidents_open{kind="broken_chain"}'
+        values: '0+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CsxMisuse
+        exp_alerts: []

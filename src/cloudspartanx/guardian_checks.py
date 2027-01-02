@@ -9,7 +9,11 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
+from cloudspartanx import azure_checks, gcp_checks
 from cloudspartanx.checks_ext import OUTDATED_LAMBDA_RUNTIMES
+from cloudspartanx.guard_clouds import NAMES
+from cloudspartanx.problems import TITLES
+from cloudspartanx.problems import title as problem_title
 
 _OLD_SERVERS: Final = ("t2.", "m4.", "c4.", "r4.")
 _OLD_DATABASES: Final = ("db.t2.", "db.m4.", "db.r4.")
@@ -620,8 +624,128 @@ def _same(key: str) -> str:
     return ":".join(str(key).split(":")[3:]) or str(key)
 
 
+def check_table() -> list[dict[str, Any]]:
+    """Which check exists for which cloud, made from the checks themselves.
+
+    Checks of different clouds about the same problem are one row. A cloud without a check for it
+    has None there.
+    """
+    rows: dict[str, dict[str, Any]] = {}
+    ids = {
+        "aws": [check.check_id for check in CHECKS],
+        "azure": list(azure_checks.CHECKS),
+        "gcp": list(gcp_checks.CHECKS),
+    }
+    for cloud, rules in ids.items():
+        for rule in rules:
+            title = TITLES.get(rule) or BY_ID[rule].title
+            row = rows.setdefault(title, {"title": title, "aws": None, "azure": None, "gcp": None})
+            row[cloud] = rule
+    return [rows[title] for title in sorted(rows)]
+
+
+def table_for_people() -> list[dict[str, Any]]:
+    """The same table with yes and no, for the page and the API."""
+    return [
+        {"title": row["title"], **{cloud: row[cloud] is not None for cloud in NAMES}}
+        for row in check_table()
+    ]
+
+
+def table_as_text() -> str:
+    lines = [["Check", *NAMES.values()]]
+    for row in check_table():
+        lines.append([row["title"], *("yes" if row[c] else "missing" for c in NAMES)])
+    widths = [max(len(line[i]) for line in lines) for i in range(len(lines[0]))]
+    out = [
+        " | ".join(cell.ljust(w) for cell, w in zip(line, widths, strict=True)) for line in lines
+    ]
+    out.insert(1, "-+-".join("-" * w for w in widths))
+    return "\n".join(line.rstrip() for line in out)
+
+
+def missing_checks(cloud: str) -> list[dict[str, str]]:
+    """One line for each check of the table that this cloud does not have."""
+    if cloud not in NAMES:
+        return []
+    return [
+        {
+            "check_id": row["aws"] or row["azure"] or row["gcp"],
+            "reason": f"there is no check for {NAMES[cloud]}",
+        }
+        for row in check_table()
+        if row[cloud] is None
+    ]
+
+
+def _found_by_scan(finding: Mapping[str, Any]) -> dict[str, Any]:
+    rule, key = str(finding.get("rule") or ""), str(finding.get("resource_key") or "")
+    check = BY_ID.get(rule) or Check(
+        rule,
+        "security",
+        str(finding.get("severity") or "Medium"),
+        (),
+        problem_title(rule),
+        str(finding.get("description") or "The scan reported this."),
+        "Read the finding and decide what to change.",
+    )
+    return _result(check, key, key.split(":")[-1])
+
+
+def _other_cloud(snapshot: Mapping[str, Any], cloud: str) -> dict[str, Any]:
+    """The checks of Azure or Google Cloud. What did not run or could not be judged is said."""
+    module = {"azure": azure_checks, "gcp": gcp_checks}.get(cloud)
+    stored = [f for f in snapshot.get("findings") or [] if isinstance(f, Mapping)]
+    not_checked: list[dict[str, str]] = []
+
+    def say(check_id: str, reason: str) -> None:
+        not_checked.append({"check_id": check_id, "reason": reason})
+
+    say(
+        "GUARDIAN",
+        "many of the guardian's own checks are for AWS only, so they did not run: "
+        "the table of checks says which",
+    )
+    judged: list[Mapping[str, Any]] = []
+    if module is None:
+        say("GUARDIAN", f"there is no check for the cloud {cloud}")
+    else:
+        coverage = snapshot.get("coverage") or {}
+        try:
+            judged, lines, unjudged = module.judge(dict(snapshot))
+        except (AttributeError, KeyError, TypeError):
+            # A saved file that lacks a field is not clean.
+            lines, unjudged = [], frozenset()
+            for rule in module.CHECKS:
+                say(rule, "the saved scan could not be judged")
+        for line in lines:
+            say("GUARDIAN", line)
+        for rule, reads in module.CHECKS.items():
+            missing = [r for r in reads if coverage.get(r) != "complete"]
+            if rule == "DISK_WITHOUT_OWN_KEY" and coverage.get(module.ASKED_OWN_KEY) != "complete":
+                say(rule, "only checked when the connection asks for it, and all disks were read")
+            if missing:
+                say(rule, f"incomplete reads: {', '.join(missing)}")
+                continue
+            names = sorted({str(k).split(":")[-1] for k, r in unjudged if r == rule})
+            if names:
+                say(rule, f"could not be judged for: {', '.join(names[:5])}")
+    found: dict[tuple[str, str], dict[str, Any]] = {}
+    for finding in [*stored, *judged]:
+        pair = (str(finding.get("rule") or ""), _same(str(finding.get("resource_key") or "")))
+        found.setdefault(pair, _found_by_scan(finding))
+    findings = sorted(
+        found.values(),
+        key=lambda f: (-_WEIGHT.get(f["severity"], 0), f["check_id"], f["resource_key"]),
+    )
+    return {"findings": findings, "not_checked": not_checked}
+
+
 def run_all_checks(snapshot: Mapping[str, Any]) -> dict[str, Any]:
     """Every check, and the findings of the scan itself, without doubles."""
+    cloud = str(snapshot.get("cloud") or "aws")
+    if cloud != "aws":
+        return _other_cloud(snapshot, cloud)
     coverage = snapshot.get("coverage") or {}
     resources = [r for r in (snapshot.get("resources") or []) if isinstance(r, Mapping)]
     seen = _context(snapshot, resources)
@@ -680,4 +804,14 @@ def run_all_checks(snapshot: Mapping[str, Any]) -> dict[str, Any]:
     return {"findings": findings, "not_checked": not_checked}
 
 
-__all__ = ["BY_ID", "CHECKS", "PUBLIC_DATA", "Check", "run_all_checks"]
+__all__ = [
+    "BY_ID",
+    "CHECKS",
+    "PUBLIC_DATA",
+    "Check",
+    "check_table",
+    "missing_checks",
+    "run_all_checks",
+    "table_as_text",
+    "table_for_people",
+]

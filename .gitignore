@@ -22,6 +22,7 @@ env/
 *.tfstate.*
 .cloudspartanx/
 connections.toml
+connections.env
 *.dump
 
 # Do NOT ignore .terraform.lock.hcl: engine test data needs it.
@@ -30,3 +31,7 @@ connections.toml
 node_modules/
 dist/
 build/
+
+# The lock of a running `eval all`.
+evals/results/*.lock
+evals/results/*.part

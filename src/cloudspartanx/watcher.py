@@ -32,9 +32,6 @@ from cloudspartanx.notifier import (
     make_message_id,
 )
 
-WATCH_STATES: Final[frozenset[str]] = frozenset(
-    {"watched", "warning", "alert", "snoozed", "resolved"}
-)
 DEFAULT_RETENTION_DAYS: Final = 90
 DEFAULT_WARNING_RATIO: Final = 0.75
 MAX_SNOOZE_DAYS: Final = 30

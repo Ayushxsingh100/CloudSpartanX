@@ -11,8 +11,9 @@ from typing import Any, Final
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from cloudspartanx import clock
+from cloudspartanx import azure_checks, clock, cloud_judges, gcp_checks
 from cloudspartanx.aws_session import error_code
+from cloudspartanx.guard_clouds import NAMES
 from cloudspartanx.guard_rules import load_rules_file, reads_of, run_rule
 from cloudspartanx.guardian_checks import BY_ID, PUBLIC_DATA
 from cloudspartanx.identity import GLOBAL_SERVICES
@@ -26,11 +27,43 @@ from cloudspartanx.money_history import (
     q2,
 )
 from cloudspartanx.notifier import NotifierChannel
+from cloudspartanx.problems import title as problem_title
 from cloudspartanx.scan_set import load_scan_set
-from cloudspartanx.snapshot import states_that_count
+from cloudspartanx.snapshot import cloud_of, states_that_count
 from cloudspartanx.watcher import WatchObservation, WatchStore
 
 _HOUR_RULES = ("max_hours", "gpu_max_hours")
+
+
+# What a record of Azure or Google is called in a message. AWS keeps its own words.
+_KIND_WORDS: Final = {
+    "network:security_group": "security group",
+    "network:security_rule": "security rule",
+    "network:interface": "network card",
+    "compute:firewall": "firewall rule",
+    "compute:instance": "server",
+    "compute:virtual_machine": "server",
+    "compute:disk": "disk",
+    "storage:account": "storage account",
+    "storage:bucket": "bucket",
+    "sql:server": "database",
+    "sql:instance": "database",
+    "postgresql:server": "database",
+}
+# Data that everyone can reach, in the other clouds: the rule and what to do about it.
+_PUBLIC_OTHER: Final = {
+    "STORAGE_PUBLIC_ACCESS_ALLOWED": "Turn public access of the storage account off.",
+    "BUCKET_OPEN_TO_EVERYBODY": "Turn public access prevention on.",
+    "DATABASE_OPEN_TO_INTERNET": "Allow only your own addresses.",
+}
+
+
+def _kind_of(key: str, otherwise: str) -> str:
+    """The words for the resource of a key of Azure or Google."""
+    parts = key.split(":")
+    if parts[0] not in ("azure", "gcp") or len(parts) < 6:
+        return otherwise
+    return _KIND_WORDS.get(f"{parts[3]}:{parts[4]}", "resource")
 
 
 @dataclass
@@ -99,7 +132,7 @@ def _rule_part(
         return WatchObservation(
             rule_id=rule.rule_id,
             resource_key=key,
-            resource_type=_resource_type(rule.policy),
+            resource_type=_kind_of(key, _resource_type(rule.policy)),
             status=status,
             read_complete=read,
             resource_name=names.get(key, "") or ids.get(key, ""),
@@ -125,10 +158,13 @@ def _rule_part(
     return out, complete
 
 
-def _where(entry: dict[str, Any]) -> str:
+def _where(entry: dict[str, Any], snap: dict[str, Any] | None = None) -> str:
     """The account and region in words. An account that never answered has no digits."""
     last4 = str(entry.get("account_last4") or "")
     who = f"account ...{last4}" if last4.isdigit() else f"connection {entry.get('connection')}"
+    cloud = cloud_of(snap) if snap else "aws"
+    if cloud != "aws":  # one part holds all their regions, so the cloud is said instead
+        return f"{NAMES.get(cloud, cloud)}, {who}"
     return f"{who}, {entry.get('region')}"
 
 
@@ -208,6 +244,62 @@ def _public_data(
     return out
 
 
+def _public_other(
+    snap: dict[str, Any],
+    part: str,
+    where: str,
+    store: WatchStore,
+    said: list[WatchObservation],
+    notes: list[str],
+) -> list[WatchObservation]:
+    """The same as ``_public_data`` with a rules file, for Azure and Google Cloud.
+
+    Their scan judged the snapshot already: its findings say what everyone can reach.
+    """
+    cloud = cloud_of(snap)
+    module = {"azure": azure_checks, "gcp": gcp_checks}[cloud]
+    coverage = snap.get("coverage") or {}
+    told = {o.resource_key for o in said if o.status == "alert"}
+    listed = {(o.rule_id, o.resource_key) for o in said}
+    open_now = {(s["rule_id"], s["resource_key"]): s for s in store.open_states(part)}
+    names = {str(r.get("key")): str(r.get("name") or "") for r in snap.get("resources") or []}
+    before = store.latest_snapshot(str(snap.get("account_hash")), str(snap.get("region")))
+    earlier = {(f["rule"], f["resource_key"]) for f in (before or {}).get("findings") or []}
+    unjudged = cloud_judges.unjudged(snap)
+    out: list[WatchObservation] = []
+    for rule_id, what_to_do in sorted(_PUBLIC_OTHER.items()):
+        if rule_id not in module.CHECKS:
+            continue
+        complete = all(coverage.get(r) == "complete" for r in module.CHECKS[rule_id])
+        found = {f["resource_key"] for f in snap.get("findings") or [] if f.get("rule") == rule_id}
+        for key in sorted(found | {key for rule, key in open_now if rule == rule_id}):
+            if (rule_id, key) in listed or (key in told and (rule_id, key) not in open_now):
+                continue
+            bad = key in found
+            kind = _kind_of(key, "resource")
+            if bad and (rule_id, key) not in open_now:
+                if before is None:
+                    notes.append(f"already public: {kind} (...{key[-4:]}) ({where})")
+                    continue
+                if (rule_id, key) in earlier:
+                    continue
+            clear = not bad and complete and (key, rule_id) not in unjudged
+            state = open_now.get((rule_id, key), {})
+            out.append(
+                WatchObservation(
+                    rule_id=rule_id,
+                    resource_key=key,
+                    resource_type=kind,
+                    status="alert" if bad else "clean" if clear else "unknown",
+                    read_complete=bad or clear,
+                    resource_name=names.get(key) or state.get("resource_name") or "",
+                    detail=f"{problem_title(rule_id)}. {what_to_do} ({where})",
+                    part=part,
+                )
+            )
+    return out
+
+
 def read_parts(
     index_path: Path, rules: list[Rule], now: datetime, store: WatchStore, notes: list[str]
 ) -> list[Part]:
@@ -220,8 +312,8 @@ def read_parts(
             continue
         account, region = str(entry.get("account_hash") or ""), str(entry.get("region"))
         key = f"{entry.get('connection') or account}:{region}"
-        where = _where(entry)
         snap = read.get((account, region))
+        where = _where(entry, snap)
         part = Part(key, where, seen=snap is not None)
         parts.append(part)
         if snap is None:
@@ -231,9 +323,12 @@ def read_parts(
             part.observations += observations
             if complete is False:
                 part.seen = False
-        part.observations += _public_data(
-            snap, key, where, store, part.observations, with_rules=True, notes=notes
-        )
+        if cloud_of(snap) == "aws":
+            part.observations += _public_data(
+                snap, key, where, store, part.observations, with_rules=True, notes=notes
+            )
+        else:
+            part.observations += _public_other(snap, key, where, store, part.observations, notes)
         store.save_snapshot(snap, now=now)
     return parts
 
@@ -248,21 +343,22 @@ def finding_parts(index_path: Path, now: datetime, store: WatchStore) -> list[Pa
             continue
         account, region = str(entry.get("account_hash") or ""), str(entry.get("region"))
         key = f"{entry.get('connection') or account}:{region}"
-        where = _where(entry)
         snap = read.get((account, region))
+        where = _where(entry, snap)
         seen = snap is not None and states_that_count(snap.get("coverage") or {}) == {"complete"}
         part = Part(key, where, seen=seen)
         parts.append(part)
         if snap is None:
             continue
         found = set()
+        unjudged = cloud_judges.unjudged(snap)
         for finding in snap.get("findings") or []:
             found.add((finding["rule"], finding["resource_key"]))
             part.observations.append(
                 WatchObservation(
                     finding["rule"],
                     finding["resource_key"],
-                    "resource",
+                    _kind_of(finding["resource_key"], "resource"),
                     "alert",
                     read_complete=True,
                     detail=f"({where})",
@@ -276,13 +372,14 @@ def finding_parts(index_path: Path, now: datetime, store: WatchStore) -> list[Pa
         found |= {(o.rule_id, o.resource_key) for o in public}
         for state in store.open_states(key):
             if (state["rule_id"], state["resource_key"]) not in found:
+                known = seen and (state["resource_key"], state["rule_id"]) not in unjudged
                 part.observations.append(
                     WatchObservation(
                         state["rule_id"],
                         state["resource_key"],
-                        "resource",
-                        "clean" if seen else "unknown",
-                        read_complete=seen,
+                        _kind_of(state["resource_key"], "resource"),
+                        "clean" if known else "unknown",
+                        read_complete=known,
                         detail=f"({where})",
                         part=key,
                     )

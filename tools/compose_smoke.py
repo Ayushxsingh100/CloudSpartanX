@@ -108,7 +108,9 @@ def _facts(compose_project: str) -> dict[str, str]:
         ),
         "triggers": sql(
             compose_project,
-            "SELECT tgrelid::regclass, tgname FROM pg_trigger WHERE NOT tgisinternal ORDER BY 1, 2",
+            # By name: the order of the table numbers changes when a database is restored.
+            "SELECT tgrelid::regclass::text, tgname FROM pg_trigger WHERE NOT tgisinternal "
+            "ORDER BY 1, 2",
         ),
     }
 

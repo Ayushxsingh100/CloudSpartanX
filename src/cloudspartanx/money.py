@@ -16,8 +16,10 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any, Final
 
+from cloudspartanx import azure_money, gcp_money
 from cloudspartanx.connections import REGION_RE
 from cloudspartanx.cost import HOURS_PER_MONTH
+from cloudspartanx.snapshot import cloud_of
 
 DATA_DIR: Final = Path(__file__).with_name("data")
 ESTIMATE_NOTE: Final = (
@@ -64,7 +66,6 @@ _RDS_UP: Final = frozenset(
 _Q2: Final = Decimal("0.01")
 _Q4: Final = Decimal("0.0001")
 _SAFE_EC2_ID_RE: Final = re.compile(r"^i-[0-9a-f]{8,17}$")
-_SAFE_ASG_NAME_RE: Final = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _HOURS_PER_DAY: Final = Decimal("24")
 
 
@@ -143,6 +144,10 @@ def _amount(value: Any) -> str | None:
 
 def resource_lines(rec: Mapping[str, Any], prices: Mapping[str, Any] | None) -> list[Line]:
     """What one resource of a snapshot costs. Empty: not a resource that is counted here."""
+    if str(rec.get("key") or "").startswith("azure:"):
+        return _azure_lines(rec)
+    if str(rec.get("key") or "").startswith("gcp:"):
+        return _gcp_lines(rec)
     service, rtype = str(rec.get("service") or ""), str(rec.get("resource_type") or "")
     kind = KINDS.get((service, rtype))
     if kind is None:
@@ -227,6 +232,39 @@ def resource_lines(rec: Mapping[str, Any], prices: Mapping[str, Any] | None) -> 
     return [priced("public_ip_hourly_usd", "", "1")]
 
 
+def _azure_lines(rec: Mapping[str, Any]) -> list[Line]:
+    """One resource of Azure, with the price file of its own region."""
+    kind = azure_money.KINDS.get((str(rec.get("service")), str(rec.get("resource_type"))))
+    if kind is None:
+        return []
+    key = str(rec.get("key"))
+    name = str(rec.get("name") or rec.get("aws_id") or key)
+    prices = azure_money.load_prices(str(rec.get("region") or ""), price_dir())
+    hourly, why = azure_money.price_of(rec, prices)
+    return [Line(key, name, kind, "", None if why else Decimal(hourly), why)]
+
+
+def _gcp_lines(rec: Mapping[str, Any]) -> list[Line]:
+    """One resource of Google Cloud, with the price file of its own region."""
+    key = str(rec.get("key"))
+    name = str(rec.get("name") or rec.get("aws_id") or key)
+    prices = gcp_money.load_prices(str(rec.get("region") or ""), price_dir())
+    return [
+        Line(key + what, name, kind, "", None if why else Decimal(hourly), why)
+        for what, kind, (hourly, why) in gcp_money.prices_of(rec, prices)
+    ]
+
+
+def _price_date_of(snapshot: Mapping[str, Any], prices: Mapping[str, Any] | None) -> str:
+    """The date of the prices used. Azure has a file per region: the oldest one counts."""
+    of = {"azure": azure_money, "gcp": gcp_money}.get(cloud_of(snapshot))
+    if of is None:
+        return price_date(prices)
+    regions = {str(r.get("region")) for r in snapshot.get("resources") or []}
+    used = (of.load_prices(region, price_dir()) for region in regions)
+    return min((price_date(p) for p in used if p), default="unknown")
+
+
 def price_date(prices: Mapping[str, Any] | None) -> str:
     if not prices:
         return "unknown"
@@ -238,7 +276,9 @@ def unread_reads(snapshot: Mapping[str, Any]) -> list[str]:
     if "coverage" not in snapshot:
         return []
     coverage = snapshot.get("coverage") or {}
-    return [name for name in COST_READS if coverage.get(name) != "complete"]
+    of = {"azure": azure_money.READS, "gcp": gcp_money.READS}
+    reads = of.get(cloud_of(snapshot), COST_READS)
+    return [name for name in reads if coverage.get(name) != "complete"]
 
 
 def cost_record(snapshot: Mapping[str, Any]) -> dict[str, Any]:
@@ -256,10 +296,15 @@ def cost_record(snapshot: Mapping[str, Any]) -> dict[str, Any]:
             ]
     return {
         "region": str(snapshot.get("region") or ""),
-        "price_date": price_date(prices),
+        "price_date": _price_date_of(snapshot, prices),
         "unread": unread_reads(snapshot),
         "lines": lines,
     }
+
+
+def _note(snapshot: Mapping[str, Any]) -> str:
+    notes = {"azure": azure_money.NOTE, "gcp": gcp_money.NOTE}
+    return notes.get(cloud_of(snapshot), ESTIMATE_NOTE)
 
 
 def _amounts(hourly: Decimal) -> dict[str, str]:
@@ -311,12 +356,13 @@ def cost_today(
 
     items.sort(key=lambda x: (-_d(x["hourly_usd"]), x["key"]))
     unread = unread_reads(snapshot)
-    at_least = bool(unknown) or bool(unread) or prices is None
+    dated = _price_date_of(snapshot, prices)
+    at_least = bool(unknown) or bool(unread) or dated == "unknown"
     total = _amounts(total_hourly)
     prefix = "at least " if at_least else ""
     return {
         "region": region,
-        "price_date": price_date(prices),
+        "price_date": dated,
         **total,
         "monthly_label": f"{prefix}${total['monthly_usd']}/month",
         "at_least": at_least,
@@ -325,8 +371,14 @@ def cost_today(
         "unknown": sorted(unknown, key=lambda u: (u["name"], u["key"])),
         "not_read": unread,
         "items": items,
-        "note": ESTIMATE_NOTE,
+        "note": _note(snapshot),
     }
+
+
+def _place(snapshot: Mapping[str, Any], part: Mapping[str, Any]) -> str:
+    """The region of AWS. Azure and Google Cloud are read whole: their cloud is named with it."""
+    cloud = cloud_of(snapshot)
+    return str(part["region"]) if cloud == "aws" else f"{cloud} {part['region']}"
 
 
 def totals_of(snapshots: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -336,12 +388,18 @@ def totals_of(snapshots: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     parts = [cost_today(snap) for snap in snapshots]
     hourly = Decimal(0)
     by_kind: dict[str, Decimal] = {}
-    for snap in snapshots:
+    by_cloud: dict[str, Decimal] = {}
+    unsure: dict[str, bool] = {}
+    for snap, part in zip(snapshots, parts, strict=True):
+        cloud = cloud_of(snap)
+        by_cloud.setdefault(cloud, Decimal(0))
+        unsure[cloud] = unsure.get(cloud, False) or part["at_least"]
         prices = load_region_prices(str(snap.get("region") or ""))
         for rec in snap.get("resources") or []:
             for line in resource_lines(rec, prices):
                 if line.hourly is not None:
                     hourly += line.hourly
+                    by_cloud[cloud] += line.hourly
                     by_kind[line.kind] = by_kind.get(line.kind, Decimal(0)) + line.hourly
     at_least = any(p["at_least"] for p in parts)
     total = _amounts(hourly)
@@ -350,12 +408,24 @@ def totals_of(snapshots: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "monthly_label": f"{'at least ' if at_least else ''}${total['monthly_usd']}/month",
         "at_least": at_least,
         "by_kind": {kind: _amounts(value) for kind, value in sorted(by_kind.items())},
+        "clouds": {
+            cloud: {**_amounts(value), "at_least": unsure[cloud]}
+            for cloud, value in sorted(by_cloud.items())
+        },
         "regions": sorted({p["region"] for p in parts}),
-        "price_dates": {p["region"]: p["price_date"] for p in parts},
+        "price_dates": {
+            _place(s, p): p["price_date"] for s, p in zip(snapshots, parts, strict=True)
+        },
         "unknown": sorted(
             (u for p in parts for u in p["unknown"]), key=lambda u: (u["name"], u["key"])
         ),
-        "not_read": sorted({f"{p['region']}: {r}" for p in parts for r in p["not_read"]}),
+        "not_read": sorted(
+            {
+                f"{_place(s, p)}: {r}"
+                for s, p in zip(snapshots, parts, strict=True)
+                for r in p["not_read"]
+            }
+        ),
         "items": sorted(
             (i for p in parts for i in p["items"]),
             key=lambda x: (-_d(x["hourly_usd"]), x["key"]),
@@ -670,7 +740,7 @@ def emergency_view(
         "hourly_usd": today["hourly_usd"],
         "at_least": today["at_least"],
         "resources": sorted(_commands(snapshot, price_data), key=_dearest_first),
-        "note": ESTIMATE_NOTE,
+        "note": _note(snapshot),
     }
 
 

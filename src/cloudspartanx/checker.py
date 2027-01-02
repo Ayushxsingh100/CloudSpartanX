@@ -51,10 +51,12 @@ from core.terraform_model.normalize import (
 from core.terraform_model.security_rules import _FIELDS as SG_RULE_FIELDS
 from core.terraform_model.security_rules import CanonicalSecurityRule, index_rules
 
+from cloudspartanx import azure_check, gcp_check
 from cloudspartanx.capacity import CapacityReport, judge_capacity, still_open
 from cloudspartanx.direction_rules import DirectionReport, judge_directions
 from cloudspartanx.engine_view import engine_view, real_names
 from cloudspartanx.expand import ExpandedFolder, expand_folder
+from cloudspartanx.pass_table import judge_pass_table
 from cloudspartanx.rules import (
     allowed_attrs_for_product_type,
     evaluate_product_rules,
@@ -392,6 +394,76 @@ def _snapshot_folder(
                 other_blocks[key] = _block_source(block, file_bytes)
 
     return resources, other_blocks, var_local_blocks, locations, []
+
+
+def _outside_resources(folder: Path) -> list[str]:
+    """Every file without its resource blocks, so that a change anywhere else is seen."""
+    out = []
+    outcome = load_configuration(folder)
+    bodies = outcome.configuration.bodies.values() if outcome.configuration else ()
+    cut: dict[str, list[tuple[int, int]]] = {}
+    for body in bodies:
+        for block in body.items:
+            if isinstance(block, Block) and block.type == "resource":
+                rng = block.range
+                cut.setdefault(Path(rng.file).name, []).append((rng.start_byte, rng.end_byte))
+    for path in sorted(p for p in Path(folder).rglob("*") if p.is_file()):
+        raw = path.read_bytes().replace(b"\r\n", b"\n")
+        if path.suffix == ".tf" and path.parent == Path(folder):
+            for start, end in sorted(cut.get(path.name, []), reverse=True):
+                raw = raw[:start] + raw[end:]
+            raw = b" ".join(raw.split())
+            if not raw:
+                continue
+        out.append(f"{path.relative_to(folder).as_posix()}:{raw.decode('utf-8', 'replace')}")
+    return out
+
+
+_DATABASES = tuple(
+    f"aws_{name}"
+    for name in [
+        "db_",
+        "rds_",
+        "dynamodb_",
+        "docdb_",
+        "neptune_",
+        "redshift",
+        "elasticache_",
+        "memorydb_",
+        "opensearch",
+        "elasticsearch_",
+        "timestream",
+        "keyspaces_",
+        "qldb_",
+        "dax_",
+        "dsql_",
+    ]
+)
+
+
+def change_kinds(old_dir: Path, new_dir: Path) -> list[str]:
+    """What a change holds: ``tags``, ``description``, ``database``, or ``other``.
+
+    Used for automatic approval. Anything that is not plainly tags or a description is ``other``.
+    """
+    old, new = _snapshot_folder(old_dir), _snapshot_folder(new_dir)
+    if old[4] or new[4] or set(old[0]) != set(new[0]) or old[1:3] != new[1:3]:
+        return ["other"]
+    if _outside_resources(old_dir) != _outside_resources(new_dir):
+        return ["other"]
+    kinds: set[str] = set()
+    for address, (rtype, attrs, _file, _line) in old[0].items():
+        after = new[0][address][1]
+        changed = {n for n in set(attrs) | set(after) if attrs.get(n) != after.get(n)}
+        if not changed:
+            continue
+        if rtype.startswith(_DATABASES):
+            kinds.add("database")
+        for name in changed:
+            # A new description of a security group replaces the group.
+            simple = name == "tags" or (name == "description" and "security_group" not in rtype)
+            kinds.add(name if simple else "other")
+    return sorted(kinds)
 
 
 def _attr_is_unknown(val: Any) -> bool:
@@ -1117,8 +1189,19 @@ def check_folders(old_dir: Path, new_dir: Path) -> CheckReport:
             report.not_checked.extend(_changed_other_files(old_raw, new_raw))
         report.not_checked.extend(_values_from_variable_files(old_raw, new_raw, old_path, new_path))
 
-        _check_effective_folders(old_path, new_path, report)
-        report.cost = _cost_of_change(old_path, new_path)
+        some_azure, only_azure = azure_check.is_azure(old_path, new_path)
+        some_google, only_google = gcp_check.is_google(old_path, new_path)
+        if only_azure:  # the rules of AWS say nothing about Azure
+            _check_other_cloud(old_path, new_path, report, azure_check, "AZURE-RULE", "Azure")
+        elif only_google:  # nor about Google
+            _check_other_cloud(old_path, new_path, report, gcp_check, "GCP-RULE", "Google")
+        else:
+            _check_effective_folders(old_path, new_path, report)
+            if some_azure:
+                _add_cloud_blocks(azure_check.judge(old_path, new_path), report, "AZURE-RULE")
+            if some_google:
+                _add_cloud_blocks(gcp_check.judge(old_path, new_path), report, "GCP-RULE")
+            report.cost = _cost_of_change(old_path, new_path)
         if report.cost and "label" in report.cost:
             # Names inside the expanded copy mean nothing to a person.
             for exp in (new_exp, old_exp):
@@ -1126,6 +1209,32 @@ def check_folders(old_dir: Path, new_dir: Path) -> CheckReport:
         _translate_report(report, old_exp, new_exp)
 
     return report
+
+
+def _add_cloud_blocks(verdict: azure_check.Verdict, report: CheckReport, rule: str) -> None:
+    report.existing_problems.extend(verdict.existing)
+    for address, why in verdict.blocks:
+        report.rules.append(RuleOutcome(rule, "", BLOCK, "", why, resource=address))
+        report.reasons.insert(0, f"{rule}: {address}: {why}")
+        report.outcome = BLOCK
+
+
+def _check_other_cloud(
+    old_path: Path, new_path: Path, report: CheckReport, cloud: Any, rule: str, name: str
+) -> None:
+    # Everything outside the resources. Other files are looked at by _changed_other_files.
+    verdict = cloud.judge(old_path, new_path, lambda d: _snapshot_folder(d)[1:3])
+    report.not_checked.extend(_changed_other_files(old_path, new_path))
+    report.not_checked.extend(verdict.not_checked)
+    _add_cloud_blocks(verdict, report, rule)
+    if report.outcome == BLOCK:
+        return
+    if report.not_checked:
+        report.outcome = NOT_CHECKED
+        report.reasons.append(report.not_checked[0])
+    else:
+        report.outcome = PASS
+        report.reasons.append(f"only changes that the {name} table allows, and no port opened")
 
 
 def _cost_of_change(old_path: Path, new_path: Path) -> dict[str, Any] | None:
@@ -1160,6 +1269,14 @@ def _check_effective_folders(old_path: Path, new_path: Path, report: CheckReport
         touched_network = not moved <= directions.quiet
     report.not_checked.extend(unjudged)
     report.warnings.extend(capacity.warnings)
+    if not old_source[4] and not new_source[4]:
+        report.not_checked.extend(
+            item
+            for item in judge_pass_table(
+                old_source[0], new_source[0], old_path, new_path, _allowed_attrs_for
+            )
+            if item not in report.not_checked
+        )
 
     # Step 7b: product rules for S3, IAM, RDS storage_encrypted, and wide sensitive ingress ports
     product_report = evaluate_product_rules(old_path, new_path)

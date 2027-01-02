@@ -11,9 +11,11 @@ import {
   type PlatformContext,
 } from "@/components/Platform";
 import { call, callItems, isExample } from "@/lib/api";
-import { plain, readMember, readNewToken, readToken, ROLES } from "@/lib/platform";
+import { readMember, readNewToken, readToken, ROLES, roleName } from "@/lib/platform";
 import { formatDate } from "@/lib/run";
 import { anything, nothing } from "@/lib/shape";
+
+const ROLE_CHOICES = ROLES.map((r) => [r, roleName(r)] as const);
 
 function Members({ c }: { c: PlatformContext }) {
   const url = `${c.base}/members`;
@@ -23,6 +25,10 @@ function Members({ c }: { c: PlatformContext }) {
   const action = useAction(() => {
     setId("");
     again();
+  });
+  const leave = useAction(() => {
+    c.setParams({ project: "" });
+    c.reload();
   });
   const owner = c.project.role === "owner" && !isExample;
   const put = (user: string, newRole: string) =>
@@ -36,8 +42,9 @@ function Members({ c }: { c: PlatformContext }) {
     <section className="card">
       <h2>Members</h2>
       <p className="muted">
-        An owner can do everything. An approver can decide about fixes and rules. A viewer can only
-        look.
+        An Administrator can do everything. An approver can decide about fixes and rules. An
+        engineer uploads scans and registers fixes. An analyst handles findings and writes rules. An
+        auditor and a viewer only look; an auditor also reads the audit log.
       </p>
       <Loaded value={value}>
         {(members) => (
@@ -48,12 +55,12 @@ function Members({ c }: { c: PlatformContext }) {
                   {m.display_name}
                   {m.user_id === c.me.id ? " (you)" : ""}
                 </span>
-                {owner && m.user_id !== c.me.id ? (
+                {owner && m.user_id !== c.me.id && m.role !== "automation" ? (
                   <span className="filters">
                     <Choice
                       label={`Role of ${m.display_name}`}
                       value={m.role}
-                      options={ROLES}
+                      options={ROLE_CHOICES}
                       onChange={(v) => put(m.user_id, v)}
                     />
                     <button
@@ -70,7 +77,23 @@ function Members({ c }: { c: PlatformContext }) {
                     </button>
                   </span>
                 ) : (
-                  <span>{plain(m.role)}</span>
+                  <span className="filters">
+                    <span>{roleName(m.role)}</span>
+                    {m.user_id === c.me.id && !isExample ? (
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={action.busy}
+                        onClick={() =>
+                          void leave.run(() =>
+                            call(`${c.base}/leave`, nothing, { method: "POST" })
+                          )
+                        }
+                      >
+                        Leave this project
+                      </button>
+                    ) : null}
+                  </span>
                 )}
               </li>
             ))}
@@ -91,7 +114,7 @@ function Members({ c }: { c: PlatformContext }) {
               User ID
               <input required value={id} onChange={(e) => setId(e.target.value)} />
             </label>
-            <Choice label="Role" value={role} options={ROLES} onChange={setRole} />
+            <Choice label="Role" value={role} options={ROLE_CHOICES} onChange={setRole} />
             <button type="submit" className="btn" disabled={action.busy}>
               Add
             </button>
@@ -99,6 +122,7 @@ function Members({ c }: { c: PlatformContext }) {
         </form>
       ) : null}
       {action.problem}
+      {leave.problem}
       <p className="muted break">Your user ID: {c.me.id}</p>
     </section>
   );
@@ -213,7 +237,7 @@ function Settings({ c }: { c: PlatformContext }) {
       <section className="card">
         <h2>Project</h2>
         <p className="break">
-          {c.project.name}. Your role: {plain(c.project.role)}.
+          {c.project.name}. Your role: {roleName(c.project.role)}.
         </p>
         <p className="mono break">{c.project.id}</p>
         <p className="muted">

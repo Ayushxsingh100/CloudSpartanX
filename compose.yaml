@@ -38,19 +38,8 @@ services:
       CSX_DB_API_PASSWORD: ${CSX_DB_API_PASSWORD:?Run py -3.12 tools/dev_env.py first}
       CSX_DB_WORKER_PASSWORD: ${CSX_DB_WORKER_PASSWORD:?Run py -3.12 tools/dev_env.py first}
       CSX_DB_SENDER_PASSWORD: ${CSX_DB_SENDER_PASSWORD:-}
-    command:
-      - sh
-      - -ec
-      - |
-        alembic -c /opt/venv/lib/python3.12/site-packages/cloudspartanx_api/migrations/alembic.ini upgrade head
-        python -c "import os, psycopg; from psycopg import sql; \
-          conn = psycopg.connect(os.environ['CSX_MIGRATION_DATABASE_URL'], autocommit=True); \
-          cur = conn.cursor(); \
-          cur.execute(sql.SQL('ALTER ROLE csx_api WITH LOGIN PASSWORD {}').format(sql.Literal(os.environ['CSX_DB_API_PASSWORD']))); \
-          cur.execute(sql.SQL('ALTER ROLE csx_worker WITH LOGIN PASSWORD {}').format(sql.Literal(os.environ['CSX_DB_WORKER_PASSWORD']))); \
-          pw = os.environ.get('CSX_DB_SENDER_PASSWORD', ''); \
-          pw and cur.execute(sql.SQL('ALTER ROLE csx_sender WITH LOGIN PASSWORD {}').format(sql.Literal(pw))); \
-          conn.close()"
+      CSX_DB_AI_PASSWORD: ${CSX_DB_AI_PASSWORD:-}
+    command: ["python", "-m", "cloudspartanx_api.admin", "migrate"]
     depends_on:
       db:
         condition: service_healthy
@@ -72,9 +61,14 @@ services:
       CSX_DATABASE_URL: postgresql://csx_api:${CSX_DB_API_PASSWORD}@db:5432/${CSX_DB_NAME:-cloudspartanx}
       CSX_CORS_ORIGINS: ${CSX_CORS_ORIGINS:-http://localhost:3000}
       CSX_APPROVAL_DAYS: ${CSX_APPROVAL_DAYS:-7}
+      # Numbers and traces are off unless these are set (see docs/API.md).
+      CSX_METRICS_PORT: ${CSX_METRICS_PORT:-}
+      CSX_METRICS_ADDRESS: ${CSX_METRICS_ADDRESS:-}
+      CSX_OTLP_ENDPOINT: ${CSX_OTLP_ENDPOINT:-}
       CSX_SUPABASE_JWKS_URL: ${CSX_SUPABASE_JWKS_URL:-}
       CSX_SUPABASE_ISSUER: ${CSX_SUPABASE_ISSUER:-}
       CSX_SUPABASE_AUDIENCE: ${CSX_SUPABASE_AUDIENCE:-}
+      CSX_OIDC_PROVIDERS: ${CSX_OIDC_PROVIDERS:-}
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -103,6 +97,10 @@ services:
     command: ["python", "-m", "cloudspartanx_api.worker"]
     environment:
       CSX_DATABASE_URL: postgresql://csx_worker:${CSX_DB_WORKER_PASSWORD}@db:5432/${CSX_DB_NAME:-cloudspartanx}
+      # Numbers and traces are off unless these are set (see docs/API.md).
+      CSX_METRICS_PORT: ${CSX_METRICS_PORT:-}
+      CSX_METRICS_ADDRESS: ${CSX_METRICS_ADDRESS:-}
+      CSX_OTLP_ENDPOINT: ${CSX_OTLP_ENDPOINT:-}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -125,14 +123,23 @@ services:
 
   # Off by default. Start it with: docker compose --profile webhook up -d
   sender:
-    profiles: ["webhook"]
+    profiles: ["webhook", "monitoring"]
     image: csx-phase6-app
     command: ["python", "-m", "cloudspartanx_api.sender"]
     environment:
       CSX_DATABASE_URL: postgresql://csx_sender:${CSX_DB_SENDER_PASSWORD:-}@db:5432/${CSX_DB_NAME:-cloudspartanx}
       CSX_WEBHOOK_URL: ${CSX_WEBHOOK_URL:-}
       CSX_WEBHOOK_SECRET: ${CSX_WEBHOOK_SECRET:-}
+      CSX_WEBHOOK_SECRET_NEXT: ${CSX_WEBHOOK_SECRET_NEXT:-}
       CSX_WEBHOOK_NAMES: ${CSX_WEBHOOK_NAMES:-false}
+      # Numbers and traces are off unless these are set (see docs/API.md).
+      CSX_METRICS_PORT: ${CSX_METRICS_PORT:-}
+      CSX_METRICS_ADDRESS: ${CSX_METRICS_ADDRESS:-}
+      CSX_OTLP_ENDPOINT: ${CSX_OTLP_ENDPOINT:-}
+    # The secrets of the connections, one CSX_CONNECTION_... line each. Never commit this file.
+    env_file:
+      - path: connections.env
+        required: false
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -148,6 +155,75 @@ services:
       - ALL
     mem_limit: 256m
     restart: on-failure:3
+
+  # Off by default. The AI worker ends at once when no model is set.
+  ai-worker:
+    profiles: ["ai", "monitoring"]
+    image: csx-phase6-app
+    command: ["python", "-m", "cloudspartanx_api.ai_worker"]
+    environment:
+      CSX_DATABASE_URL: postgresql://csx_ai:${CSX_DB_AI_PASSWORD:-}@db:5432/${CSX_DB_NAME:-cloudspartanx}
+      CSX_AI_MODEL: ${CSX_AI_MODEL:-}
+      CSX_AI_URL: ${CSX_AI_URL:-}
+      # Numbers and traces are off unless these are set (see docs/API.md).
+      CSX_METRICS_PORT: ${CSX_METRICS_PORT:-}
+      CSX_METRICS_ADDRESS: ${CSX_METRICS_ADDRESS:-}
+      CSX_OTLP_ENDPOINT: ${CSX_OTLP_ENDPOINT:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - internal
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 256m
+    restart: on-failure:3
+
+  # Off by default. docker compose --profile monitoring up -d, with CSX_METRICS_PORT=9100 and
+  # CSX_METRICS_ADDRESS=0.0.0.0. The numbers stay on the internal network.
+  prometheus:
+    profiles: ["monitoring"]
+    image: prom/prometheus:v3.7.3@sha256:49214755b6153f90a597adcbff0252cc61069f8ab69ce8411285cd4a560e8038
+    volumes:
+      - ./ops/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./ops/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+    networks:
+      - api_edge
+      - internal
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+
+  grafana:
+    profiles: ["monitoring"]
+    image: grafana/grafana:12.2.1@sha256:35c41e0fd0295f5d0ee5db7e780cf33506abfaf47686196f825364889dee878b
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${CSX_GRAFANA_PASSWORD:-}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./ops/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./ops/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3001:3000"
+    networks:
+      - api_edge
+      - internal
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
 
 networks:
   api_edge:

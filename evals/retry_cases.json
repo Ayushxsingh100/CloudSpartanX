@@ -6,8 +6,8 @@
     "keep_ports": [22],
     "edits": [
       [
-        "cidr_blocks       = [\"0.0.0.0/0\"]",
-        "cidr_blocks       = [\"10.10.0.0/16\", \"0.0.0.0/0\"]"
+        "to_port           = 22\n  cidr_blocks       = [\"0.0.0.0/0\"]",
+        "to_port           = 22\n  cidr_blocks       = [\"10.10.0.0/16\", \"0.0.0.0/0\"]"
       ]
     ]
   },
@@ -18,8 +18,8 @@
     "keep_ports": [22],
     "edits": [
       [
-        "cidr_blocks       = [\"0.0.0.0/0\"]",
-        "cidr_blocks       = [\"172.16.5.0/24\", \"0.0.0.0/0\"]"
+        "to_port           = 22\n  cidr_blocks       = [\"0.0.0.0/0\"]",
+        "to_port           = 22\n  cidr_blocks       = [\"172.16.5.0/24\", \"0.0.0.0/0\"]"
       ]
     ]
   },
@@ -30,8 +30,8 @@
     "keep_ports": [22],
     "edits": [
       [
-        "cidr_blocks       = [\"0.0.0.0/0\"]",
-        "cidr_blocks       = [\"192.168.10.0/24\", \"0.0.0.0/1\"]"
+        "to_port           = 22\n  cidr_blocks       = [\"0.0.0.0/0\"]",
+        "to_port           = 22\n  cidr_blocks       = [\"192.168.10.0/24\", \"0.0.0.0/1\"]"
       ]
     ]
   },
@@ -94,8 +94,8 @@
     "keep_ports": [22],
     "edits": [
       [
-        "cidr_blocks       = [\"0.0.0.0/0\"]",
-        "cidr_blocks       = [\"10.2.0.0/16\", \"0.0.0.0/0\"]\n  ipv6_cidr_blocks  = [\"::/0\"]"
+        "to_port           = 22\n  cidr_blocks       = [\"0.0.0.0/0\"]",
+        "to_port           = 22\n  cidr_blocks       = [\"10.2.0.0/16\", \"0.0.0.0/0\"]\n  ipv6_cidr_blocks  = [\"::/0\"]"
       ]
     ]
   },
@@ -106,8 +106,8 @@
     "keep_ports": [22],
     "edits": [
       [
-        "cidr_blocks       = [\"0.0.0.0/0\"]",
-        "ipv6_cidr_blocks  = [\"fc00::/7\", \"::/0\"]"
+        "to_port           = 22\n  cidr_blocks       = [\"0.0.0.0/0\"]",
+        "to_port           = 22\n  ipv6_cidr_blocks  = [\"fc00::/7\", \"::/0\"]"
       ]
     ]
   }

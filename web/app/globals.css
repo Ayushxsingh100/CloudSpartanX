@@ -245,6 +245,15 @@ h4 {
   color: var(--block-text);
 }
 
+.cloud-tag {
+  display: inline-block;
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+  padding: 0 0.3rem;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
 .badge-unknown {
   background: var(--unknown-bg);
   color: var(--unknown-text);
@@ -389,29 +398,64 @@ select:focus-visible,
   flex-wrap: wrap;
 }
 
-.tabs {
+.menu {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
+  gap: 0.25rem 1.25rem;
   padding-bottom: 0.75rem;
   border-bottom: 1px solid var(--border);
 }
 
-.tabs a {
-  padding: 0.35rem 0.7rem;
+.menu-area {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.menu-name {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.menu a {
+  padding: 0.25rem 0.55rem;
   border-radius: 8px;
   color: var(--text);
   text-decoration: none;
   font-weight: 500;
 }
 
-.tabs a:hover {
+.menu a:hover {
   background: var(--surface-alt);
 }
 
-.tabs a[aria-current="page"] {
+.menu a[aria-current="page"] {
   background: var(--primary);
   color: var(--primary-text);
+}
+
+dialog.search {
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: 80vh;
+  overflow-y: auto;
+  color: var(--text);
+}
+
+dialog.search::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+
+pre.code-block {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.timeline {
+  border-left: 3px solid var(--border);
+  padding-left: 1rem;
 }
 
 .notice-warn {
@@ -428,6 +472,9 @@ select:focus-visible,
 }
 
 .choice {
+  /* A long option must not make a narrow screen wider than itself. */
+  min-width: 0;
+  max-width: 100%;
   display: inline-flex;
   flex-direction: column;
   gap: 0.2rem;
@@ -520,4 +567,18 @@ select:focus-visible,
   .table-wrap {
     overflow: visible;
   }
+}
+
+.tour {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tour pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.btn[aria-disabled="true"] {
+  opacity: 0.55;
 }

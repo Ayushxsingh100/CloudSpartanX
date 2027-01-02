@@ -1,0 +1,71 @@
+# Started by hand only. A pull request tests the building in ci.yml (job "release").
+# Signing and the statement of origin use GitHub's own identity of this run. No key is saved.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, such as 1.2.3"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.version }}
+
+jobs:
+  release:
+    name: build, publish and sign
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write # push the image to the registry of this repository
+      id-token: write # GitHub's identity, for signing
+      attestations: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - name: Install what the lists of parts are read from
+        run: python -m pip install --require-hashes -r requirements-api.lock
+      - name: Build the image and the lists of parts
+        run: python3 tools/release.py build --version "$VERSION" --out dist
+      - name: Publish the image
+        id: push
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          name="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if docker manifest inspect "$name:$VERSION" >/dev/null 2>&1; then
+            echo "Version $VERSION is already published. Next: give a new version."
+            exit 1
+          fi
+          docker tag "cloudspartanx:$VERSION" "$name:$VERSION"
+          docker push "$name:$VERSION"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$name:$VERSION")
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "digest=${digest#*@}" >> "$GITHUB_OUTPUT"
+      - name: Sign, and state where the image came from
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-name: ${{ steps.push.outputs.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - name: Sign the list of parts of the image
+        uses: actions/attest-sbom@4651f806c01d8637787e274ac3bdf724ef169f34 # v3
+        with:
+          subject-name: ${{ steps.push.outputs.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: dist/python.cdx.json
+          push-to-registry: true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-${{ inputs.version }}
+          path: dist/
