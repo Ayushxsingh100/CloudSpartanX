@@ -404,3 +404,58 @@ def test_G_06_the_release_check_covers_both_days_in_under_five_minutes(csx):
     # A command that the walk uses is the real one.
     code, words = csx("guardian", "--checks")
     assert code == 0 and "Azure" in words, words
+
+
+def _anchor(heading):
+    return re.sub(r"[^a-z0-9 -]", "", heading.strip().lower()).replace(" ", "-")
+
+
+def test_G_07_the_release_list_is_right_for_today(csx):
+    page = ROOT / "docs" / "RELEASE_CHECK.md"
+    text = page.read_text(encoding="utf-8")
+    rows = [x.strip("|").split("|") for x in text.splitlines() if x.startswith("| ")]
+    rows = [[c.strip() for c in row] for row in rows[1:] if not row[0].strip().startswith("---")]
+    assert len(rows) >= 20, len(rows)
+    for what, must, state, proof in rows:
+        assert must.startswith(("Yes", "No")), what
+        assert state.startswith(("Yes", "NOT RUN", "Open", "Not built")), (what, state)
+        # A "Yes" names the file that shows it, and that file is there.
+        if state.startswith("Yes"):
+            files = re.findall(r"`((?:tools|tests|web|docs)/[\w./-]+)`", proof)
+            assert files and all((ROOT / f).exists() for f in files), (what, proof)
+    for words in (
+        "Azure",
+        "Google Cloud",
+        "company",
+        "Slack",
+        "real AI model",
+        "second repository",
+    ):
+        found = [r for r in rows if words in r[0]]
+        assert found and any(r[2].startswith("NOT RUN") for r in found), (words, found)
+    # What only the owner can do: in order, each with a time and a link to its steps.
+    part = text.split("## What only you can do, in this order")[1].split("\n## ")[0]
+    items = re.findall(r"(?ms)^(\d+)\. (.+?)(?=^\d+\. |\Z)", part)
+    assert [int(n) for n, _ in items] == list(range(1, len(items) + 1)) and len(items) >= 6
+    for number, words in items:
+        assert re.search(r"about \d+ (minutes|hours?)", words), (number, words)
+        links = re.findall(r"\]\(([^)]+)\)", words)
+        assert links, (number, words)
+        for link in links:
+            if link.startswith("https://github.com/Ayushxsingh100/CloudSpartanX/pull/"):
+                continue
+            name, _, anchor = link.partition("#")
+            target = page.parent / name if name else page
+            assert target.is_file(), link
+            if anchor:
+                body = target.read_text(encoding="utf-8")
+                heads = [_anchor(h) for h in re.findall(r"(?m)^#+ (.+)$", body)]
+                assert anchor in heads, (link, heads)
+    # The dates of the prices are the ones the product prints and holds.
+    code, said = csx("cost", "--code", ROOT / "demo" / "terraform")
+    dated = re.search(r"prices of (\d{4}-\d{2}-\d{2})", said)
+    assert code == 0 and dated and dated[1] in text, said
+    data = ROOT / "src" / "cloudspartanx" / "data"
+    for name in ("azure_prices_eastus", "gcp_prices_us-central1"):
+        held = json.loads((data / f"{name}.json").read_text(encoding="utf-8"))["price_date"]
+        assert held in text, name
