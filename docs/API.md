@@ -147,6 +147,10 @@ The endpoints are `POST` and `GET .../fixes`, `GET .../fixes/{id}`, `POST .../fi
 | `POST /v1/organisations/{id}/leave`, `POST /v1/projects/{id}/leave` | yourself |
 | `PUT /v1/projects/{id}/ai/limits` | Administrator; never above the limits of the server |
 
+A project keeps one Administrator who can act. Somebody who is switched off in the organisation
+does not count. So the last other one cannot leave, be removed, take a lower role or delete the
+account: the answer is `409` with `last_owner`.
+
 The name of an organisation or a team must be readable: a blank name or one with hidden control
 or direction characters is refused with `422`.
 

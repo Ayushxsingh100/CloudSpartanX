@@ -251,6 +251,13 @@ def _get_roles(cur: psycopg.Cursor[Any], project_id: str, user_id: str) -> froze
     return frozenset(row["roles"] or ()) if row else frozenset()
 
 
+def _owner_stays(cur: psycopg.Cursor[Any], project_id: str, user_id: str) -> bool:
+    """Is there another owner who is not switched off?"""
+    cur.execute("SELECT csx_owner_stays(%s, %s) AS stays", (project_id, user_id))
+    row = cur.fetchone()
+    return bool(row and row["stays"])
+
+
 def _get_direct_role(cur: psycopg.Cursor[Any], project_id: str, user_id: str) -> str | None:
     cur.execute(
         "SELECT role FROM members WHERE project_id = %s AND user_id = %s",
@@ -817,20 +824,13 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 total_members = int(cur.fetchone()["n"])
                 if total_members == 1:
                     solo_projects.append(pid)
-                elif m["role"] == "owner":
-                    cur.execute(
-                        "SELECT count(*) AS n FROM members "
-                        "WHERE project_id = %s AND role = 'owner'",
-                        (pid,),
+                elif m["role"] == "owner" and not _owner_stays(cur, pid, principal.user_id):
+                    raise ApiError(
+                        409,
+                        "last_owner",
+                        "Conflict",
+                        "Cannot delete account while last owner of a shared project.",
                     )
-                    owners = int(cur.fetchone()["n"])
-                    if owners <= 1:
-                        raise ApiError(
-                            409,
-                            "last_owner",
-                            "Conflict",
-                            "Cannot delete account while last owner of a shared project.",
-                        )
             for pid in solo_projects:
                 cur.execute("DELETE FROM projects WHERE id = %s", (pid,))
             cur.execute("SELECT csx_hand_over_organisations()")
@@ -1150,15 +1150,10 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
             current = _get_direct_role(cur, pid, uid)
             if current == "automation":
                 raise ApiError(409, "a_program", "Conflict", "This is the token of a program.")
-            if current == "owner" and body.role != "owner":
-                cur.execute(
-                    "SELECT count(*) AS n FROM members WHERE project_id = %s AND role = 'owner'",
-                    (pid,),
+            if current == "owner" and body.role != "owner" and not _owner_stays(cur, pid, uid):
+                raise ApiError(
+                    409, "last_owner", "Conflict", "Project must keep at least one owner."
                 )
-                if int(cur.fetchone()["n"]) <= 1:
-                    raise ApiError(
-                        409, "last_owner", "Conflict", "Project must keep at least one owner."
-                    )
             if current is None:
                 # The database refuses an unknown user. Say so instead of failing.
                 try:
@@ -1213,15 +1208,10 @@ def create_app(settings: Settings | None = None, *, jwt_test_key: Any | None = N
                 raise ApiError(404, "not_found", "Not found")
             if current == "automation":
                 raise ApiError(409, "a_program", "Conflict", "Revoke the token of the program.")
-            if current == "owner":
-                cur.execute(
-                    "SELECT count(*) AS n FROM members WHERE project_id = %s AND role = 'owner'",
-                    (pid,),
+            if current == "owner" and not _owner_stays(cur, pid, uid):
+                raise ApiError(
+                    409, "last_owner", "Conflict", "Project must keep at least one owner."
                 )
-                if int(cur.fetchone()["n"]) <= 1:
-                    raise ApiError(
-                        409, "last_owner", "Conflict", "Project must keep at least one owner."
-                    )
             cur.execute("DELETE FROM members WHERE project_id = %s AND user_id = %s", (pid, uid))
             end_approvals_of(cur, pid, uid)
             append_audit_event(

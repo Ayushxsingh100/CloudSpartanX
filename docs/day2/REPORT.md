@@ -330,3 +330,34 @@ one file asked every question twice and one of them crashed.
 - The first close of this phase was refused: three tests called the command only through a helper.
   They now call it themselves, with the same assertions.
 
+## Phase G: ready for version 1.0
+
+No release, no tag and no version number were made.
+
+**What works.**
+
+    $ python tools/release_check.py
+    ...
+    ok   Sign in, and a removed token stops working
+           my token 200, none 401, wrong 401, removed 200 then 401
+    ok   Teams: a person gets and loses a project through a team
+           outside 404, through the team only 200, team taken away 404
+
+Also `cloudspartanx start`, the tour, the new front page and README, `tools/api_docs.py --check`,
+[the release list](../RELEASE_CHECK.md), [leftovers](LEFTOVERS.md), [packages](../PACKAGES.md) and
+[91 attacks](ATTACKS.md).
+
+**Found and repaired.** An organisation administrator could switch off one of two Administrators of
+a project, and the other one could then leave, be removed, take a lower role or delete the account,
+also at the same moment. Migration `0022_owner_stays`.
+
+**What I am honest about.**
+
+- The tour keeps "closed" in IndexedDB. An older test of the website forbids `localStorage`, so I
+  did not use it and did not change that test. Please say if you want no storage at all.
+- The README test installs for real only on GitHub. On this computer `pip` only checks the command.
+- The attack was made by the same author as the code. It tried what I could think of.
+- The times in the release list are guesses.
+- `pip` 25.0.1 in the local folder has 6 known problems. It is not part of the product.
+- Every push makes a preview of the website on Vercel by itself.
+- No new package. No older test was changed in this phase.

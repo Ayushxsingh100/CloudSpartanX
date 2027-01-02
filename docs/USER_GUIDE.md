@@ -82,6 +82,29 @@ When you are done, press Ctrl+C in window 1. Then stop the database:
 python tools/local_db.py stop
 ```
 
+## Where to begin
+
+```powershell
+cloudspartanx start
+```
+
+It asks a few questions (which cloud, whether it may read it, your Terraform folder, terminal or
+website) and shows your next three commands. It changes nothing and needs no account.
+
+In the website, the example has a short tour from a problem to the proof. It works with the
+keyboard and on a phone, and "Close the tour" keeps it closed in that browser.
+
+## The whole product once
+
+```powershell
+python -m pip install pixeltable-pgserver==0.7.2
+python tools/release_check.py
+```
+
+One line per step: the commands on your computer first, then the service (sign-in, teams, three
+clouds, chat, connections, money, reports, monitoring, restore). All clouds are simulated. It starts
+its own database in a temporary folder and removes it.
+
 ## Local checks (no AWS account needed)
 
 ```powershell

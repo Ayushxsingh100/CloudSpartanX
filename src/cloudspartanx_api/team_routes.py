@@ -148,6 +148,7 @@ def add_team_routes(
                 raise ApiError(409, "yourself", "Conflict", "You cannot switch yourself off.")
             _person(cur, uid)
             tx_lock(cur, "organisation", oid)
+            _lock_organisation(cur, oid)  # nobody leaves between the check and the change
             cur.execute("SELECT csx_block_leaves_no_owner(%s, %s) AS bad", (oid, uid))
             if cur.fetchone()["bad"]:
                 raise ApiError(
@@ -158,7 +159,6 @@ def add_team_routes(
                 "ON CONFLICT DO NOTHING",
                 (oid, uid),
             )
-            _lock_organisation(cur, oid)
             _end_lost(cur, uid)
             _audit(cur, principal, "organisation.person_off", uid)
         return {"user_id": uid, "off": True}

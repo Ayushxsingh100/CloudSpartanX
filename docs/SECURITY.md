@@ -125,9 +125,17 @@ may pass is in `src/cloudspartanx/pass_table.py`, and a test changes each known 
 - In the report and the sheet, text of a model stands as one line of code, so it loads no picture,
   makes no link and cannot fill in the sheet.
 
+## The last attack (second day, Phase G)
+
+[91 tries and their results](day2/ATTACKS.md): without sign-in, as each role, over projects, with
+wrong files, with texts that give orders, at the same moment, and with parts that are down.
+`test_G_10` runs them again. One hole was found and repaired (migration `0022`): with one of two
+Administrators switched off, the other one could still leave, and nobody could then manage the
+project. It was an attack by the same author as the code; nobody else has attacked the product.
+
 ## Packages
 
-Checked on 30 December 2026: `pip-audit` for `requirements-api.lock` and `npm audit` for `web/` found no known problem. All versions of the API image are fixed with hashes. See [PACKAGES.md](PACKAGES.md).
+Checked on 2 January 2027: `pip-audit` for `requirements-api.lock` and `npm audit` for `web/` found no known problem. All versions of the API image are fixed with hashes. See [PACKAGES.md](PACKAGES.md).
 
 ## Known weak points
 
