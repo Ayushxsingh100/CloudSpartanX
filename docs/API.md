@@ -427,3 +427,7 @@ docker compose -p csx-phase6 run --rm migrate python -m cloudspartanx_api.admin 
 The file holds names, findings and the hashes of tokens, so keep it private. `restore` works only on an empty database and never writes over data. API tokens keep working after a restore, until they end. GitHub tries a backup and a restore in every pull request.
 
 A request may have 1 MB. Only a snapshot may be larger, up to 8 MB.
+
+## The model tests
+
+Phase F of the second day added no route. The model tests are commands only; see the user guide.

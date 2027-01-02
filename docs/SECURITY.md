@@ -112,6 +112,19 @@ may pass is in `src/cloudspartanx/pass_table.py`, and a test changes each known 
   copy of the code and nothing in a cloud. `check` lets the senders of a rule become fewer only
   when the text says, once and only, that the rule allows.
 
+## Model tests (`eval all`)
+
+- Only a model server on this computer is accepted (a loopback address). Nothing is downloaded.
+  With `CSX_AI_ENABLED=false` no model is asked.
+- Known forms of secrets are removed from every answer before it is saved. A form that the program
+  does not know stays. The questions and their facts are made up.
+- The result file carries a hash of itself. It notices an edit; it is not a signature, so a person
+  who writes the hash again is not noticed.
+- "Hidden questions only once" is a file in the repository. A person who deletes it can open them
+  again; Git shows that.
+- In the report and the sheet, text of a model stands as one line of code, so it loads no picture,
+  makes no link and cannot fill in the sheet.
+
 ## Packages
 
 Checked on 30 December 2026: `pip-audit` for `requirements-api.lock` and `npm audit` for `web/` found no known problem. All versions of the API image are fixed with hashes. See [PACKAGES.md](PACKAGES.md).

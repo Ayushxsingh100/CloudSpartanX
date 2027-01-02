@@ -295,3 +295,34 @@ What I am honest about.
 - GitHub found what this computer did not: on a phone, the Resources and Map pages were 17 px
   too wide with the fonts of Linux, because the choice of a scan could not become narrower
   than its longest line, which now names the cloud. The older test of 25-18 caught it.
+
+## Phase F: one button for the later AI runs
+
+No real model was asked. Every run below used a small local server that speaks the HTTP of Ollama.
+
+**What works.** `eval all`, `eval report`, `eval marks`, `eval sheet`, `eval count`,
+`eval training`, and `train_qlora.py trial` and `compare`. See the user guide.
+
+    $ cloudspartanx eval training
+    No test or hidden question in the training data, also none that is nearly equal.
+
+**Found and repaired.** Five of the eight cases in `evals/retry_cases.json` could never run since
+they were written: the line they edit stands twice in the demo code. The edits now name the SSH
+rule. Attacks showed that `eval all` asked a model with AI switched off, and that two runs into
+one file asked every question twice and one of them crashed.
+
+**What I am honest about.**
+
+- No question was put to a real model, so nothing here says how good any model is.
+- The chat and explanation questions (12 and 30) are new, made up by me. A person should read
+  them before their results count for something. They have no pass mark.
+- The time estimate comes from the first three questions, which are short chat questions. A fix
+  takes much longer, so the first estimate is too low. It is said again at each new set.
+- "Nearly equal" for training data is: 80 % the same words without numbers, or 90 % the same
+  letters. A sentence with the same meaning in other words is not found.
+- For a hidden fix case only a changed line with an address or a description is looked for.
+- A run stops at the first question the model does not answer.
+- The fix sets need `terraform` only when a model sends a patch that can be checked. The fake
+  model never does, so the fix sets were never run through `terraform validate` here.
+- No new package and no migration. No older test was changed in this phase.
+

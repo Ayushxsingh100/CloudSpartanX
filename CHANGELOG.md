@@ -4,6 +4,8 @@ All notable changes are recorded here. No `1.0` tag or release has been publishe
 
 ## Unreleased
 
+- **Second day, Phase F:** one command for the later model runs: `eval all` (stops and goes on, checks the model first, seals its result file), `eval report`, `eval marks`, `eval sheet`, `eval count`, `eval training`, and a trial and a comparison in the training script. Repaired: five of the eight retry cases never matched the demo code. No model was run. No new package, no migration.
+
 - **Second day, Phase E:** all clouds in one place: one connections file for three clouds, one list of findings with the same words and score, the cloud on the website, guard rules and guard sentences for all clouds, money with the part of each cloud, a table of guardian checks (`guardian --checks`), repairs for open ports and public storage of Azure and Google, matching through the state file, `watch` over all three. `check` can now pass narrowed senders of an allow rule and forbidding public blobs. Tested with simulated clouds only. No new package.
 
 - **Second day, Phase D:** read Google Cloud: `gcp connect`, `scan --gcp`, problems, the map, the life of findings, `watch --gcp`, costs of disks and addresses from a dated file, and `check` on `google` code. One guard for the reads of Azure and Google. A read can now be `off`. Tested only with a local server that stands for Google. [Set it up](docs/GCP_SETUP.md). New extra package `gcp` (`google-auth`). No migration.

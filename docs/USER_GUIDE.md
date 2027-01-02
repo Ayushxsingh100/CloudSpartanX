@@ -752,6 +752,35 @@ cloudspartanx upload --snapshot azure.json
   server, fewer senders of a rule that lets in, and forbidding public reading of blobs.
   Everything else is Not checked.
 
+## Test a model with one command
+
+These commands use a model that runs on your computer with [Ollama](https://ollama.com). They
+download nothing and switch nothing on. Run them in the folder of the repository.
+
+    cloudspartanx eval all --model ollama:<name>
+
+It asks all question sets in a fixed order: chat, explanations, guard rules, search with vectors,
+fixes, fixes after a failed try. It says first how many questions there are, checks the model, its
+digest and the free memory, times the first three questions and says how long the rest will take.
+Each answer is saved at once. You can stop it (Ctrl+C) and run the same command again; a question
+that has an answer is not asked again. The fix sets need `terraform`; without it they are "not
+run". The result is `evals/results/all-<name>.json`, and the report beside it ends in `.md`.
+
+    cloudspartanx eval report RESULT.json       # the report again
+    cloudspartanx eval marks RESULT.json        # the pass marks of evals/PASS_MARKS.md
+    cloudspartanx eval sheet RESULT.json --out sheet.md     # 30 explanations to read
+    cloudspartanx eval count sheet.md           # count your yes, no and remarks
+    cloudspartanx eval training                 # is a test question in the training data?
+    cloudspartanx eval all --model ollama:<name> --open-hidden
+
+The last command also asks the hidden questions. A model gets them once; the program writes this
+down in `evals/results/hidden_opened.jsonl`. Keep that file and commit it.
+
+To try the training script without a GPU and to compare two results:
+
+    python tools/dataset/train_qlora.py trial --out trial1
+    python tools/dataset/train_qlora.py compare --current current.json --new new.json
+
 ## Key safety rules
 
 - An unknown value is never a Pass.
