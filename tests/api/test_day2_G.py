@@ -277,3 +277,100 @@ def test_G_04_every_command_of_the_new_readme_runs(csx, monkeypatch, tmp_path):
     for name in pictures:
         made = (clone / name).read_text(encoding="utf-8")
         assert made == (ROOT / name).read_text(encoding="utf-8"), name
+
+
+def _filled(value, known):
+    """An example with its ``$names`` filled in."""
+    if isinstance(value, dict):
+        return {k: _filled(v, known) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_filled(v, known) for v in value]
+    if isinstance(value, str):
+        return re.sub(r"\$([a-z_]+)", lambda m: str(known[m[1]]), value)
+    return value
+
+
+def _picked(answer, path):
+    for part in path.split("."):
+        answer = answer[int(part)] if part.isdigit() else answer[part]
+    return answer
+
+
+def test_G_05_the_api_text_is_made_from_the_code_and_every_route_has_an_example(
+    api, monkeypatch, tmp_path
+):
+    from cloudspartanx_api.delivery import run_connections
+    from cloudspartanx_api.worker import detect
+
+    steps = json.loads((ROOT / "docs" / "api_examples.json").read_text(encoding="utf-8"))
+    spec = api.app.openapi()["paths"]
+    routes = {f"{m.upper()} {p}" for p, ops in spec.items() for m in ops}
+    assert routes == {s["route"] for s in steps}, routes ^ {s["route"] for s in steps}
+
+    # A model is named, so AI runs are queued. No worker asks it: nothing is sent anywhere.
+    monkeypatch.setenv("CSX_AI_MODEL", "fake-model")
+    known, tokens = {}, {None: None}
+    for who in ("owner", "approver", "second", "viewer", "stranger", "newcomer", "leaving", "gone"):
+        known[f"{who}_id"], tokens[who] = api.user(who.title())
+    before = {
+        "work": api.work,
+        "fail_job": lambda: api.sql(
+            "UPDATE jobs SET status = 'failed' WHERE id = %s", (known["job_id"],)
+        ),
+        "send": lambda: run_connections(api.role_url("csx_sender")),
+        "fail_delivery": lambda: api.sql("UPDATE connection_deliveries SET status = 'failed'"),
+        "detect": lambda: detect(api.role_url("csx_worker")),
+    }
+    wrong = []
+    for step in steps:
+        for name in step.get("before", []):
+            before[name]()
+        missing = [n for n in re.findall(r"\$([a-z_]+)", json.dumps(step)) if n not in known]
+        if missing:
+            wrong.append((step["route"], f"not run, {missing} unknown", ""))
+            continue
+        method, path = step["route"].split(" ", 1)
+        values = known | _filled(step.get("with", {}), known)
+        path = re.sub(r"\{(\w+)\}", lambda m, v=values: str(v.get(m[1], "unknown")), path)
+        if step.get("query"):
+            path += "?" + _filled(step["query"], known)
+        status, answer = api(
+            tokens[step["as"]],
+            method,
+            path,
+            _filled(step.get("body"), known),
+            headers=step.get("headers"),
+        )
+        if status != step["status"] or not 200 <= status < 300:
+            wrong.append((step["route"], status, str(answer)[:200]))
+            continue
+        for name, where in step.get("save", {}).items():
+            try:
+                known[name] = _picked(answer, where)
+            except (KeyError, IndexError):
+                wrong.append((step["route"], f"no {where} in the answer", str(answer)[:200]))
+    assert wrong == [], json.dumps(wrong, indent=1)
+
+    # The two documents are what the code says now, and CI asks for it.
+    tool = str(ROOT / "tools" / "api_docs.py")
+    assert _do([sys.executable, tool, "--check"], ROOT).strip().endswith("as the code says.")
+    written = json.loads((ROOT / "docs" / "openapi.json").read_text(encoding="utf-8"))
+    assert set(written["paths"]) == set(spec)
+    assert written["paths"]["/v1/me"]["get"]["x-examples"][0]["status"] == 200
+    text = (ROOT / "docs" / "API.md").read_text(encoding="utf-8")
+    assert all(f"`{route}`" in text for route in routes)
+    copy = tmp_path / "repo"
+    (copy / "docs").mkdir(parents=True)
+    for name in ("API.md", "openapi.json", "api_examples.json"):
+        shutil.copyfile(ROOT / "docs" / name, copy / "docs" / name)
+    stale = copy / "docs" / "openapi.json"
+    stale.write_text(stale.read_text("utf-8").replace("/v1/me", "/v1/other", 1), "utf-8")
+    done = subprocess.run(
+        [sys.executable, tool, "--check", "--root", str(copy)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 1 and "openapi.json" in done.stdout, done.stdout + done.stderr
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "python tools/api_docs.py --check" in ci

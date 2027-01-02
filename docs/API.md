@@ -431,3 +431,161 @@ A request may have 1 MB. Only a snapshot may be larger, up to 8 MB.
 ## The model tests
 
 Phase F of the second day added no route. The model tests are commands only; see the user guide.
+
+<!-- routes: made by tools/api_docs.py, do not edit by hand -->
+
+## Every route, with an example
+
+`$name` stands for a value from an earlier answer. `as` is who sends it; nobody means
+without a token. The whole examples are in [openapi.json](openapi.json).
+
+- `GET /healthz` — as nobody, answers 200
+- `GET /readyz` — as nobody, answers 200
+- `POST /v1/hooks/github/{connection_id}` — as nobody, answers 202, body `{"action": "closed"}`
+- `POST /v1/invitations/accept` — as newcomer, answers 200, body `{"code": "$invitation_code"}`
+- `DELETE /v1/me` — as gone, answers 204
+- `GET /v1/me` — as owner, answers 200
+- `POST /v1/me/sign-out-everywhere` — as leaving, answers 200
+- `GET /v1/messages` — as approver, answers 200
+- `POST /v1/messages/read` — as approver, answers 200, body `{"ids": ["$message_id"]}`
+- `GET /v1/organisations` — as owner, answers 200
+- `POST /v1/organisations` — as owner, answers 201, body `{"name": "Acme Two"}`
+- `DELETE /v1/organisations/{organisation_id}` — as owner, answers 204, body `{"name": "Acme Two"}`
+- `PATCH /v1/organisations/{organisation_id}` — as owner, answers 200, body `{"name": "Acme"}`
+- `DELETE /v1/organisations/{organisation_id}/administrators/{user_id}` — as owner, answers 204
+- `PUT /v1/organisations/{organisation_id}/administrators/{user_id}` — as owner, answers 200
+- `POST /v1/organisations/{organisation_id}/blocked` — as owner, answers 201, body `{"user_id": "$stranger_id"}`
+- `DELETE /v1/organisations/{organisation_id}/blocked/{user_id}` — as owner, answers 204
+- `GET /v1/organisations/{organisation_id}/export` — as owner, answers 200
+- `POST /v1/organisations/{organisation_id}/leave` — as newcomer, answers 204
+- `GET /v1/organisations/{organisation_id}/people` — as owner, answers 200
+- `DELETE /v1/organisations/{organisation_id}/people/{user_id}` — as owner, answers 204
+- `GET /v1/organisations/{organisation_id}/teams` — as owner, answers 200
+- `POST /v1/organisations/{organisation_id}/teams` — as owner, answers 201, body `{"name": "Operations"}`
+- `DELETE /v1/organisations/{organisation_id}/teams/{team_id}` — as owner, answers 204
+- `PATCH /v1/organisations/{organisation_id}/teams/{team_id}` — as owner, answers 200, body `{"name": "Platform"}`
+- `PUT /v1/organisations/{organisation_id}/teams/{team_id}/groups` — as owner, answers 200, body `{"provider": "company-login", "groups": ["ops"]}`
+- `DELETE /v1/organisations/{organisation_id}/teams/{team_id}/members/{user_id}` — as owner, answers 204
+- `PUT /v1/organisations/{organisation_id}/teams/{team_id}/members/{user_id}` — as owner, answers 200
+- `GET /v1/projects` — as owner, answers 200
+- `POST /v1/projects` — as owner, answers 201, body `{"name": "shop"}`
+- `DELETE /v1/projects/{project_id}` — as owner, answers 204
+- `GET /v1/projects/{project_id}` — as owner, answers 200
+- `PATCH /v1/projects/{project_id}` — as owner, answers 200, body `{"name": "web shop"}`
+- `GET /v1/projects/{project_id}/accounts` — as owner, answers 200
+- `GET /v1/projects/{project_id}/ai` — as owner, answers 200
+- `PUT /v1/projects/{project_id}/ai/limits` — as owner, answers 200, body `{"task": "*", "requests_per_day": 100}`
+- `GET /v1/projects/{project_id}/ai/runs/{run_id}` — as owner, answers 200
+- `PUT /v1/projects/{project_id}/ai/switch` — as owner, answers 200, body `{"task": "*", "on": true}`
+- `POST /v1/projects/{project_id}/ai/tasks/{task_name}` — as owner, answers 200, body `{"finding_id": "$finding_id"}`
+- `GET /v1/projects/{project_id}/approval-rules` — as owner, answers 200
+- `PUT /v1/projects/{project_id}/approval-rules/{environment}` — as owner, answers 200, body `{"approvals": 1, "roles": ["owner", "approver"], "fresh_scan": false}`
+- `POST /v1/projects/{project_id}/architect` — as owner, answers 200, body `{"request": "a small web shop with a database", "budget_usd": "50"}`
+- `GET /v1/projects/{project_id}/audit` — as owner, answers 200, query `limit=20`
+- `PUT /v1/projects/{project_id}/auto-approval/{environment}` — as owner, answers 200, body `{"enabled": false, "kinds": ["tags"], "daily_limit": 1}`
+- `GET /v1/projects/{project_id}/automation-tokens` — as owner, answers 200
+- `POST /v1/projects/{project_id}/automation-tokens` — as owner, answers 201, body `{"name": "ci", "days": 30}`
+- `DELETE /v1/projects/{project_id}/automation-tokens/{token_id}` — as owner, answers 204
+- `GET /v1/projects/{project_id}/chat` — as owner, answers 200
+- `POST /v1/projects/{project_id}/chat` — as owner, answers 200, body `{"question": "how many high findings are there"}`
+- `DELETE /v1/projects/{project_id}/chat/{talk_id}` — as owner, answers 204
+- `GET /v1/projects/{project_id}/chat/{talk_id}` — as owner, answers 200
+- `POST /v1/projects/{project_id}/checks` — as owner, answers 202, body `{"old_files": {"main.tf": "resource \"aws_vpc\" \"a\" {\n  cidr_block = \"10.0.0.0/16\"\n}\n"}, "new_files": {"main.tf": "resource \"aws_vpc\" \"a\" {\n  cidr_block = \"10.0.0.0/16\"\n}\n# note 0\n"}}`
+- `GET /v1/projects/{project_id}/connections` — as owner, answers 200
+- `POST /v1/projects/{project_id}/connections` — as owner, answers 201, body `{"kind": "slack", "name": "team channel"}`
+- `DELETE /v1/projects/{project_id}/connections/{connection_id}` — as owner, answers 204
+- `PATCH /v1/projects/{project_id}/connections/{connection_id}` — as owner, answers 200, body `{"name": "ops channel"}`
+- `GET /v1/projects/{project_id}/connections/{connection_id}/deliveries` — as owner, answers 200
+- `POST /v1/projects/{project_id}/connections/{connection_id}/deliveries/{delivery_id}/resend` — as owner, answers 200
+- `POST /v1/projects/{project_id}/connections/{connection_id}/findings` — as owner, answers 200, body `{"document": {"version": "2.1.0", "runs": [{"tool": {"driver": {"name": "other-scanner", "rules": []}}, "results": [{"ruleId": "R1", "level": "error", "message": {"text": "Open port"}, "locations": [{"physicalLocation": {"artifactLocation": ...`
+- `POST /v1/projects/{project_id}/connections/{connection_id}/pause` — as owner, answers 200
+- `POST /v1/projects/{project_id}/connections/{connection_id}/resume` — as owner, answers 200
+- `POST /v1/projects/{project_id}/connections/{connection_id}/test` — as owner, answers 202
+- `GET /v1/projects/{project_id}/dashboard` — as owner, answers 200
+- `PUT /v1/projects/{project_id}/dashboard` — as owner, answers 200, body `{"tiles": ["severity", "scans"]}`
+- `PUT /v1/projects/{project_id}/emergency` — as owner, answers 200, body `{"enabled": true}`
+- `GET /v1/projects/{project_id}/environments` — as owner, answers 200
+- `PUT /v1/projects/{project_id}/environments/{account_hash}` — as owner, answers 200, body `{"environment": "test"}`
+- `GET /v1/projects/{project_id}/external-findings` — as owner, answers 200
+- `GET /v1/projects/{project_id}/findings` — as owner, answers 200, query `state=open`
+- `GET /v1/projects/{project_id}/findings/{finding_id}` — as owner, answers 200
+- `POST /v1/projects/{project_id}/findings/{finding_id}/acknowledge` — as owner, answers 200
+- `GET /v1/projects/{project_id}/findings/{finding_id}/page` — as owner, answers 200
+- `DELETE /v1/projects/{project_id}/findings/{finding_id}/suppress` — as owner, answers 204
+- `POST /v1/projects/{project_id}/findings/{finding_id}/suppress` — as owner, answers 200, body `{"reason": "test server", "expires_at": "2027-03-01T00:00:00Z"}`
+- `GET /v1/projects/{project_id}/fixes` — as owner, answers 200
+- `POST /v1/projects/{project_id}/fixes` — as owner, answers 201, body `{"job_id": "$fix_job", "before_hash": "05b498a515ebc963ead431d153bbf74656b47b855c044206db2c81e0696d7d1a", "after_hash": "3673138d462de726c4a278e0dce63f4495169f845941f21ac97d4f87b5437146", "resource": "aws_vpc.fix", "change_kind": "note", "a ...`
+- `GET /v1/projects/{project_id}/fixes/{fix_id}` — as owner, answers 200
+- `POST /v1/projects/{project_id}/fixes/{fix_id}/changes` — as second, answers 200, body `{"version_hash": "$second_fix_version", "comment": "Add a tag."}`
+- `POST /v1/projects/{project_id}/fixes/{fix_id}/decision` — as approver, answers 200, body `{"version_hash": "$fix_version", "decision": "approved", "reason": "Looks right."}`
+- `POST /v1/projects/{project_id}/fixes/{fix_id}/emergency` — as approver, answers 200, body `{"version_hash": "$urgent_fix_version", "reason": "The login service is down for every customer."}`
+- `POST /v1/projects/{project_id}/fixes/{fix_id}/merged` — as owner, answers 200
+- `GET /v1/projects/{project_id}/fixes/{fix_id}/page` — as owner, answers 200
+- `POST /v1/projects/{project_id}/fixes/{fix_id}/pass` — as approver, answers 200, body `{"version_hash": "$second_fix_version", "comment": "Please look.", "user_id": "$second_id"}`
+- `POST /v1/projects/{project_id}/fixes/{fix_id}/review` — as owner, answers 200
+- `POST /v1/projects/{project_id}/fixes/{fix_id}/verify` — as owner, answers 200, body `{"before_hash": "05b498a515ebc963ead431d153bbf74656b47b855c044206db2c81e0696d7d1a", "after_hash": "3673138d462de726c4a278e0dce63f4495169f845941f21ac97d4f87b5437146"}`
+- `GET /v1/projects/{project_id}/graph` — as owner, answers 200, query `snapshot_id=$snapshot_id&resource=aws:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1:us-east-1:ec2:vpc:vpc-1`
+- `GET /v1/projects/{project_id}/guard/conflicts` — as owner, answers 200
+- `POST /v1/projects/{project_id}/guard/read` — as owner, answers 200, body `{"words": "No security group open to the internet"}`
+- `GET /v1/projects/{project_id}/guard/rules` — as owner, answers 200
+- `POST /v1/projects/{project_id}/guard/rules` — as owner, answers 201, body `{"words": "Databases must not be public"}`
+- `DELETE /v1/projects/{project_id}/guard/rules/{rule_id}` — as owner, answers 204
+- `GET /v1/projects/{project_id}/guard/rules/{rule_id}` — as owner, answers 200
+- `PUT /v1/projects/{project_id}/guard/rules/{rule_id}` — as owner, answers 200, body `{"words": "Databases must not be public", "severity": "Critical"}`
+- `POST /v1/projects/{project_id}/guard/rules/{rule_id}/off` — as owner, answers 200
+- `POST /v1/projects/{project_id}/guard/rules/{rule_id}/on` — as owner, answers 200, body `{"policy_hash": "$policy_hash"}`
+- `GET /v1/projects/{project_id}/guard/rules/{rule_id}/replay` — as owner, answers 200, query `limit=5`
+- `GET /v1/projects/{project_id}/guard/rules/{rule_id}/try` — as owner, answers 200
+- `GET /v1/projects/{project_id}/guardian` — as owner, answers 200
+- `GET /v1/projects/{project_id}/impact` — as owner, answers 200, query `snapshot_id=$snapshot_id&resource=aws:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1:us-east-1:ec2:vpc:vpc-1`
+- `GET /v1/projects/{project_id}/incidents` — as owner, answers 200
+- `GET /v1/projects/{project_id}/incidents/{incident_id}` — as owner, answers 200
+- `POST /v1/projects/{project_id}/incidents/{incident_id}/actions` — as owner, answers 200, body `{"action": "ai_off", "confirm": "ai_off"}`
+- `POST /v1/projects/{project_id}/incidents/{incident_id}/state` — as owner, answers 200, body `{"state": "contained", "note": "We look at it."}`
+- `GET /v1/projects/{project_id}/invitations` — as owner, answers 200
+- `POST /v1/projects/{project_id}/invitations` — as owner, answers 201, body `{"role": "viewer"}`
+- `DELETE /v1/projects/{project_id}/invitations/{invitation_id}` — as owner, answers 204
+- `GET /v1/projects/{project_id}/jobs` — as owner, answers 200
+- `GET /v1/projects/{project_id}/jobs/{job_id}` — as owner, answers 200
+- `POST /v1/projects/{project_id}/jobs/{job_id}/cancel` — as owner, answers 200
+- `POST /v1/projects/{project_id}/jobs/{job_id}/retry` — as owner, answers 200, body `{"old_files": {"main.tf": "resource \"aws_vpc\" \"a\" {\n  cidr_block = \"10.0.0.0/16\"\n}\n"}, "new_files": {"main.tf": "resource \"aws_vpc\" \"a\" {\n  cidr_block = \"10.0.0.0/16\"\n}\n# note 0\n"}}`
+- `POST /v1/projects/{project_id}/leave` — as second, answers 204
+- `GET /v1/projects/{project_id}/members` — as owner, answers 200
+- `DELETE /v1/projects/{project_id}/members/{member_user_id}` — as owner, answers 204
+- `PUT /v1/projects/{project_id}/members/{member_user_id}` — as owner, answers 200, body `{"user_id": "$approver_id", "role": "approver"}`
+- `GET /v1/projects/{project_id}/money` — as owner, answers 200
+- `PUT /v1/projects/{project_id}/money/settings` — as owner, answers 200, body `{"budget_usd": "100.00", "timezone": "Europe/Berlin"}`
+- `GET /v1/projects/{project_id}/money/whatif` — as owner, answers 200, query `hours=12`
+- `GET /v1/projects/{project_id}/money/why` — as owner, answers 200, query `from=2026-12-02&to=2026-12-02&against=2026-12-01&until=2026-12-01`
+- `GET /v1/projects/{project_id}/notes` — as owner, answers 200, query `kind=finding&subject=$finding_id`
+- `POST /v1/projects/{project_id}/notes` — as owner, answers 201, body `{"kind": "finding", "subject": "$finding_id", "text": "Ask the web team."}`
+- `DELETE /v1/projects/{project_id}/notes/{note_id}` — as owner, answers 200
+- `PATCH /v1/projects/{project_id}/notes/{note_id}` — as owner, answers 200, body `{"text": "The web team knows."}`
+- `POST /v1/projects/{project_id}/report-plans` — as owner, answers 201, body `{"every": "weekly", "timezone": "UTC"}`
+- `DELETE /v1/projects/{project_id}/report-plans/{plan_id}` — as owner, answers 204
+- `GET /v1/projects/{project_id}/reports` — as owner, answers 200
+- `GET /v1/projects/{project_id}/reports/month` — as owner, answers 200, query `month=2026-12&timezone=UTC`
+- `GET /v1/projects/{project_id}/resource` — as owner, answers 200, query `key=aws:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1:us-east-1:ec2:vpc:vpc-1`
+- `GET /v1/projects/{project_id}/resources` — as owner, answers 200, query `service=ec2`
+- `GET /v1/projects/{project_id}/retention` — as owner, answers 200
+- `PUT /v1/projects/{project_id}/retention` — as owner, answers 200, body `{"days": {}}`
+- `POST /v1/projects/{project_id}/retention/run` — as owner, answers 200, body `{"trial": true}`
+- `GET /v1/projects/{project_id}/runs` — as owner, answers 200
+- `POST /v1/projects/{project_id}/runs` — as owner, answers 201, body `{"schema": "cloudspartanx-run-1", "created_at": "2026-12-01T09:00:00Z", "simulated_aws": true, "status": "needs_person", "model": "scripted", "model_notice": "scripted model, not a real AI", "finding": {"address": "aws_security_group_rule.s ...`
+- `DELETE /v1/projects/{project_id}/runs/{run_id}` — as owner, answers 204
+- `GET /v1/projects/{project_id}/runs/{run_id}` — as owner, answers 200
+- `GET /v1/projects/{project_id}/scan-wishes` — as owner, answers 200
+- `GET /v1/projects/{project_id}/search` — as owner, answers 200, query `q=vpc`
+- `GET /v1/projects/{project_id}/snapshots` — as owner, answers 200
+- `POST /v1/projects/{project_id}/snapshots` — as owner, answers 201, body `{"schema": "cloudspartanx-snapshot-1", "captured_at": "2026-12-01T08:00:00Z", "account_hash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "account_last4": "0000", "region": "us-east-1", "coverage": {"ec2:vpcs": "comp ...`
+- `GET /v1/projects/{project_id}/snapshots/compare` — as owner, answers 200, query `old=$first_snapshot_id&new=$snapshot_id`
+- `GET /v1/projects/{project_id}/snapshots/{snapshot_id}` — as owner, answers 200
+- `GET /v1/projects/{project_id}/status` — as owner, answers 200
+- `GET /v1/projects/{project_id}/teams` — as owner, answers 200
+- `DELETE /v1/projects/{project_id}/teams/{team_id}` — as owner, answers 204
+- `PUT /v1/projects/{project_id}/teams/{team_id}` — as owner, answers 200, body `{"role": "viewer"}`
+- `GET /v1/tokens` — as owner, answers 200
+- `POST /v1/tokens` — as owner, answers 201, body `{"label": "laptop", "days": 30}`
+- `DELETE /v1/tokens/{token_id}` — as owner, answers 204
+
+<!-- routes: end -->

@@ -88,6 +88,8 @@ jobs:
           python -m pip install pytest httpx playwright==1.66.1
           # A PostgreSQL of its own for the recovery drill.
           python -m pip install pixeltable-pgserver==0.7.2
+      - name: The API text is what the code says
+        run: python tools/api_docs.py --check
       - name: List of all parts agrees with the lock files
         run: |
           python tools/sbom.py check
