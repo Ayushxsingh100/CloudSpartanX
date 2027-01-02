@@ -1,6 +1,6 @@
 """The proof that no training data holds a test or hidden question, also not nearly.
 
-``python -m cloudspartanx eval training`` reads the training sentences that this repository makes,
+``cloudspartanx eval training`` reads the training sentences that this repository makes,
 and the ``.jsonl`` files of a folder given with ``--data``.
 """
 

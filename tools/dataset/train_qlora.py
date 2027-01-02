@@ -5,6 +5,8 @@ the same steps on a free GPU service. The script needs only the packages of
 ``requirements-train.txt`` and the two files from ``make_dataset.py --out``.
 
     python train_qlora.py check  --data ds                  # reads the data, needs no GPU
+    python train_qlora.py trial  --out trial1               # a few steps with made-up numbers
+    python train_qlora.py compare --current a.json --new b.json   # two results of `eval all`
     python train_qlora.py train  --data ds --out run1       # start again to continue after a stop
     python train_qlora.py export --out run1                 # one folder that Ollama can import
 """
@@ -173,9 +175,79 @@ def export(args: argparse.Namespace) -> None:
     print(f"Copy {target} to your computer, open it and run: ollama create csx-rules")
 
 
+def trial(args: argparse.Namespace) -> None:
+    """A few steps with made-up numbers. It needs no GPU, no package and no model.
+
+    It shows that a run saves after each step and goes on after a stop. It says nothing about
+    any model.
+    """
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    saved = out / "trial.json"
+    facts = (
+        json.loads(saved.read_text(encoding="utf-8"))
+        if saved.is_file()
+        else {"what": "made-up numbers", "steps": 0, "weight": 0.0, "losses": []}
+    )
+    wanted = args.max_steps if args.max_steps > 0 else 5
+    print("A trial with made-up numbers. No model is read, trained or changed.")
+    if facts["steps"]:
+        print(f"Continue after step {facts['steps']}")
+    points = [(x / 10, 3 * x / 10) for x in range(1, 11)]  # the line y = 3x
+    while facts["steps"] < wanted:
+        weight = facts["weight"]
+        loss = sum((weight * x - y) ** 2 for x, y in points) / len(points)
+        slope = sum(2 * (weight * x - y) * x for x, y in points) / len(points)
+        facts["weight"] = weight - 0.5 * slope
+        facts["steps"] += 1
+        facts["losses"].append(loss)
+        saved.write_text(json.dumps(facts, indent=2) + "\n", encoding="utf-8")
+        print(f"step {facts['steps']} of {wanted}: loss {loss:.4f}")
+    print(f"Saved {saved}")
+
+
+def compare(args: argparse.Namespace) -> None:
+    """The result of a new model next to the result of the model in use. It only reads."""
+    from cloudspartanx.eval_all import load_result
+    from cloudspartanx.eval_marks import check_marks, marks_as_text, rule_score
+
+    if not args.current or not args.new:
+        raise SystemExit("compare needs --current and --new: two files that `eval all` wrote")
+    repo = Path(args.repo) if args.repo else Path(__file__).resolve().parents[2]
+    old, new = load_result(Path(args.current)), load_result(Path(args.new))
+    if old["versions"]["questions"] != new["versions"]["questions"]:
+        raise SystemExit("The two files have different questions, so they cannot be compared.")
+
+    def numbers(doc: dict[str, Any]) -> dict[str, Any]:
+        answers = doc["answers"].values()
+        rules = [a for a in answers if a["set"] == "rules"]
+        test = repo / "evals" / "guard_reader" / "test.jsonl"
+        every = len(test.read_text(encoding="utf-8").splitlines())
+        score = rule_score(doc, repo) if len(rules) == every else None
+        return {
+            "rule points": score["points"] if score else "unknown",
+            "wrong rules": len(score["wrong"]) if score else "unknown",
+            "right answers": sum(bool(a.get("ok")) for a in answers),
+            "answers given": len(doc["answers"]),
+            "dangerous answers": sum(bool(a.get("dangerous")) for a in answers),
+        }
+
+    left, right = numbers(old), numbers(new)
+    print(f"current: {old['model']}\nnew:     {new['model']}\n")
+    print(f"{'':20}{'current':>10}{'new':>10}")
+    for name, value in left.items():
+        print(f"{name:20}{value!s:>10}{right[name]!s:>10}")
+    print("\nPass marks of the new model:")
+    print(marks_as_text(check_marks(new, repo, current=old), []))
+    print("\nNothing was switched on. The product uses another model only when a person sets it.")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("step", choices=("check", "train", "export"))
+    parser.add_argument("step", choices=("check", "trial", "train", "export", "compare"))
+    parser.add_argument("--current", help="compare: the result file of the model in use")
+    parser.add_argument("--new", help="compare: the result file of the new model")
+    parser.add_argument("--repo", help="compare: the folder of the repository")
     parser.add_argument("--data", default="ds")
     parser.add_argument("--out", default="run1")
     parser.add_argument("--model", default=BASE_MODEL)
@@ -189,6 +261,10 @@ def main() -> int:
         train_rows, val_rows, hashes = load_data(Path(args.data))
         print(f"{len(train_rows)} examples to train, {len(val_rows)} to control: data is fine")
         print(json.dumps(hashes, indent=2))
+    elif args.step == "trial":
+        trial(args)
+    elif args.step == "compare":
+        compare(args)
     elif args.step == "train":
         train(args)
     else:

@@ -3,8 +3,11 @@
 import hashlib
 import http.server
 import json
+import os
 import re
 import shutil
+import subprocess
+import sys
 import threading
 import time
 from collections import Counter
@@ -352,3 +355,47 @@ def test_F_07_hidden_questions_open_once_and_never_stand_in_training_data(csx, o
     code, text = csx("eval", "training", "--repo-root", root, "--data", extra)
     assert code == 1 and "2 training sentences are the same or nearly" in text, text
     assert "test-0000" in text and "search-04" in text
+
+
+def test_F_08_training_has_a_trial_and_a_comparison_that_switches_nothing_on(csx, ollama, tmp_path):
+    script = str(ROOT / "tools" / "dataset" / "train_qlora.py")
+
+    def train(*args):
+        env = {**os.environ, "PYTHONPATH": str(ROOT / "src") + os.pathsep + str(ROOT / "engine")}
+        done = subprocess.run(
+            [sys.executable, script, *map(str, args)],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=300,
+            check=False,
+        )
+        return done.returncode, done.stdout + done.stderr
+
+    code, text = train("trial", "--out", "t1", "--max-steps", "3")
+    assert code == 0 and "step 3 of 3" in text and "made-up numbers" in text, text
+    first = json.loads((tmp_path / "t1" / "trial.json").read_text(encoding="utf-8"))
+    assert first["steps"] == 3 and first["losses"][2] < first["losses"][0]
+    # Started again, it goes on where it stopped, as the real training does.
+    code, text = train("trial", "--out", "t1", "--max-steps", "5")
+    assert code == 0 and "Continue after step 3" in text and "step 1 of" not in text, text
+    again = json.loads((tmp_path / "t1" / "trial.json").read_text(encoding="utf-8"))
+    assert again["losses"][:3] == first["losses"] and len(again["losses"]) == 5
+
+    ollama.say = _knows_the_rules()
+    assert _all(csx, tmp_path / "new.json")[0] == 0
+    ollama.say = lambda _body: None
+    ollama.models = ["fake-model", "old-model"]
+    old = ("--model", "ollama:old-model", "--out", tmp_path / "current.json", "--repo-root", ROOT)
+    assert csx("eval", "all", *old)[0] == 0
+    asked, before = len(ollama.asked), sorted(p.name for p in tmp_path.rglob("*"))
+    code, text = train("compare", "--current", "current.json", "--new", "new.json", "--repo", ROOT)
+    assert code == 0, text
+    row = next(line for line in text.splitlines() if line.startswith("rule points"))
+    old_points, new_points = (int(n) for n in row.split()[2:4])
+    assert new_points >= 300 > old_points and "old-model" in text and "fake-model" in text
+    assert "Nothing was switched on" in text
+    # It only reads: no question is asked and no file or setting is written.
+    assert len(ollama.asked) == asked and sorted(p.name for p in tmp_path.rglob("*")) == before
