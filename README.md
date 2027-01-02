@@ -38,7 +38,8 @@ cloudspartanx guardian --snapshot snapshot.json
 # Which checks exist for which cloud
 cloudspartanx guardian --checks
 
-# The whole story from a problem to the proof, on simulated AWS.
+# The whole product once, on simulated clouds, with a small local test database. Under 5 minutes.
+python -m pip install pixeltable-pgserver==0.7.2
 python tools/release_check.py
 ```
 
@@ -48,7 +49,6 @@ On Linux or macOS the third and fourth command are `python3.12 -m venv .venv` an
 To try the service with sign-in, people and approvals on your computer, without Docker:
 
 ```powershell
-python -m pip install pixeltable-pgserver==0.7.2
 python tools/try_locally.py
 ```
 

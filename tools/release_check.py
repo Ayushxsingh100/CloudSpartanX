@@ -6,8 +6,12 @@ copy of ``demo/terraform`` in a temporary folder and calls the real commands.
     python tools/release_check.py
     python tools/release_check.py --mirror <folder with the hashicorp/aws provider>
 
+The first steps are the commands on your computer. The steps after them are the service (see
+``tools/release_service.py``): it needs the package ``pixeltable-pgserver`` for its database.
+
 Without ``--mirror`` the step ``terraform validate`` is replaced by a stand-in, and it says so.
-Approvals and the database are not in here. ``tests/api`` and ``tools/compose_smoke.py`` try them.
+Sign-in with a company login and Docker are not in here. ``tests/api`` and
+``tools/compose_smoke.py`` try them.
 """
 
 from __future__ import annotations
@@ -157,11 +161,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=str(__doc__).splitlines()[0])
     parser.add_argument("--mirror", type=Path, help="folder with the hashicorp/aws provider")
     args = parser.parse_args()
-    print("Simulated AWS and a scripted model. No real AWS and no AI model.")
-    with tempfile.TemporaryDirectory(prefix="csx-release-") as tmp:
-        steps: list[tuple[str, bool, Any]] = walk(Path(tmp), args.mirror)
-    for name, good, seen in steps:
-        print(f"{'ok  ' if good else 'FAIL'} {name}\n       {seen}")
+    from release_service import service_walk
+
+    print("Simulated clouds and a scripted model. No real cloud and no AI model.", flush=True)
+    steps: list[tuple[str, bool, Any]] = []
+    for part in (lambda folder: walk(folder, args.mirror), service_walk):
+        with tempfile.TemporaryDirectory(prefix="csx-release-", ignore_cleanup_errors=True) as tmp:
+            done = part(Path(tmp))
+        for name, good, seen in done:
+            print(f"{'ok  ' if good else 'FAIL'} {name}\n       {seen}", flush=True)
+        steps += done
     return 0 if all(good for _, good, _ in steps) else 1
 
 

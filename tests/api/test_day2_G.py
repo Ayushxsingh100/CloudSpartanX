@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -374,3 +375,32 @@ def test_G_05_the_api_text_is_made_from_the_code_and_every_route_has_an_example(
     assert done.returncode == 1 and "openapi.json" in done.stdout, done.stdout + done.stderr
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "python tools/api_docs.py --check" in ci
+
+
+def test_G_06_the_release_check_covers_both_days_in_under_five_minutes(csx):
+    # The check starts by itself everything that it needs, also its own database.
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("AWS_", "CSX_"))}
+    started = time.monotonic()
+    said = _do([sys.executable, str(ROOT / "tools" / "release_check.py")], ROOT, env, 600)
+    took = time.monotonic() - started
+    done = [x[5:] for x in said.splitlines() if x.startswith("ok   ")]
+    assert "FAIL" not in said and "NOT RUN" not in said, said
+    wanted = (
+        "Sign in",
+        "Teams",
+        "Three clouds",
+        "Chat",
+        "Connections",
+        "Money",
+        "Reports",
+        "Monitoring",
+        "Restore",
+    )
+    for name in wanted:
+        assert [x for x in done if x.startswith(name)], (name, done)
+    # The nine steps of the first walk are still there.
+    assert len(done) == 9 + len(wanted), done
+    assert took < 300, took
+    # A command that the walk uses is the real one.
+    code, words = csx("guardian", "--checks")
+    assert code == 0 and "Azure" in words, words
