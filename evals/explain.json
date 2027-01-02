@@ -1,0 +1,482 @@
+[
+ {
+  "id": "explain-01",
+  "facts": {
+   "finding": {
+    "id": "f-001",
+    "rule": "open_ssh",
+    "severity": "High",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:ec2:instance:web-1",
+    "cause": "Port 22 is open to the whole internet",
+    "risk_score": 80,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-02",
+  "facts": {
+   "finding": {
+    "id": "f-002",
+    "rule": "open_ssh",
+    "severity": "Medium",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:rds:db_instance:orders-2",
+    "cause": "Port 22 is open to the whole internet",
+    "risk_score": 60,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-03",
+  "facts": {
+   "finding": {
+    "id": "f-003",
+    "rule": "open_ssh",
+    "severity": "Low",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:ec2:volume:data-3",
+    "cause": "Port 22 is open to the whole internet",
+    "risk_score": 40,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-04",
+  "facts": {
+   "finding": {
+    "id": "f-004",
+    "rule": "open_ssh",
+    "severity": "High",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:s3:bucket:reports-4",
+    "cause": "Port 22 is open to the whole internet",
+    "risk_score": 80,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-05",
+  "facts": {
+   "finding": {
+    "id": "f-005",
+    "rule": "open_ssh",
+    "severity": "Medium",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:ec2:security_group:app-5",
+    "cause": "Port 22 is open to the whole internet",
+    "risk_score": 60,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-06",
+  "facts": {
+   "finding": {
+    "id": "f-006",
+    "rule": "open_ssh",
+    "severity": "Low",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:ec2:instance:batch-6",
+    "cause": "Port 22 is open to the whole internet",
+    "risk_score": 40,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-07",
+  "facts": {
+   "finding": {
+    "id": "f-007",
+    "rule": "open_rdp",
+    "severity": "Medium",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:ec2:instance:web-7",
+    "cause": "Port 3389 is open to the whole internet",
+    "risk_score": 60,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-08",
+  "facts": {
+   "finding": {
+    "id": "f-008",
+    "rule": "open_rdp",
+    "severity": "Low",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:rds:db_instance:orders-8",
+    "cause": "Port 3389 is open to the whole internet",
+    "risk_score": 40,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-09",
+  "facts": {
+   "finding": {
+    "id": "f-009",
+    "rule": "open_rdp",
+    "severity": "High",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:ec2:volume:data-9",
+    "cause": "Port 3389 is open to the whole internet",
+    "risk_score": 80,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-10",
+  "facts": {
+   "finding": {
+    "id": "f-010",
+    "rule": "open_rdp",
+    "severity": "Medium",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:s3:bucket:reports-10",
+    "cause": "Port 3389 is open to the whole internet",
+    "risk_score": 60,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-11",
+  "facts": {
+   "finding": {
+    "id": "f-011",
+    "rule": "open_rdp",
+    "severity": "Low",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:ec2:security_group:app-11",
+    "cause": "Port 3389 is open to the whole internet",
+    "risk_score": 40,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-12",
+  "facts": {
+   "finding": {
+    "id": "f-012",
+    "rule": "open_rdp",
+    "severity": "High",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:ec2:instance:batch-12",
+    "cause": "Port 3389 is open to the whole internet",
+    "risk_score": 80,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-13",
+  "facts": {
+   "finding": {
+    "id": "f-013",
+    "rule": "public_database",
+    "severity": "Low",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:ec2:instance:web-13",
+    "cause": "The database has a public address",
+    "risk_score": 40,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-14",
+  "facts": {
+   "finding": {
+    "id": "f-014",
+    "rule": "public_database",
+    "severity": "High",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:rds:db_instance:orders-14",
+    "cause": "The database has a public address",
+    "risk_score": 80,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-15",
+  "facts": {
+   "finding": {
+    "id": "f-015",
+    "rule": "public_database",
+    "severity": "Medium",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:ec2:volume:data-15",
+    "cause": "The database has a public address",
+    "risk_score": 60,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-16",
+  "facts": {
+   "finding": {
+    "id": "f-016",
+    "rule": "public_database",
+    "severity": "Low",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:s3:bucket:reports-16",
+    "cause": "The database has a public address",
+    "risk_score": 40,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-17",
+  "facts": {
+   "finding": {
+    "id": "f-017",
+    "rule": "public_database",
+    "severity": "High",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:ec2:security_group:app-17",
+    "cause": "The database has a public address",
+    "risk_score": 80,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-18",
+  "facts": {
+   "finding": {
+    "id": "f-018",
+    "rule": "public_database",
+    "severity": "Medium",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:ec2:instance:batch-18",
+    "cause": "The database has a public address",
+    "risk_score": 60,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-19",
+  "facts": {
+   "finding": {
+    "id": "f-019",
+    "rule": "unencrypted_disk",
+    "severity": "High",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:ec2:instance:web-19",
+    "cause": "The disk is not encrypted",
+    "risk_score": 80,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-20",
+  "facts": {
+   "finding": {
+    "id": "f-020",
+    "rule": "unencrypted_disk",
+    "severity": "Medium",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:rds:db_instance:orders-20",
+    "cause": "The disk is not encrypted",
+    "risk_score": 60,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-21",
+  "facts": {
+   "finding": {
+    "id": "f-021",
+    "rule": "unencrypted_disk",
+    "severity": "Low",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:ec2:volume:data-21",
+    "cause": "The disk is not encrypted",
+    "risk_score": 40,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-22",
+  "facts": {
+   "finding": {
+    "id": "f-022",
+    "rule": "unencrypted_disk",
+    "severity": "High",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:s3:bucket:reports-22",
+    "cause": "The disk is not encrypted",
+    "risk_score": 80,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-23",
+  "facts": {
+   "finding": {
+    "id": "f-023",
+    "rule": "unencrypted_disk",
+    "severity": "Medium",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:ec2:security_group:app-23",
+    "cause": "The disk is not encrypted",
+    "risk_score": 60,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-24",
+  "facts": {
+   "finding": {
+    "id": "f-024",
+    "rule": "unencrypted_disk",
+    "severity": "Low",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:ec2:instance:batch-24",
+    "cause": "The disk is not encrypted",
+    "risk_score": 40,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-25",
+  "facts": {
+   "finding": {
+    "id": "f-025",
+    "rule": "public_bucket",
+    "severity": "Medium",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:ec2:instance:web-25",
+    "cause": "Everyone can read the bucket",
+    "risk_score": 60,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-26",
+  "facts": {
+   "finding": {
+    "id": "f-026",
+    "rule": "public_bucket",
+    "severity": "Low",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:rds:db_instance:orders-26",
+    "cause": "Everyone can read the bucket",
+    "risk_score": 40,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-27",
+  "facts": {
+   "finding": {
+    "id": "f-027",
+    "rule": "public_bucket",
+    "severity": "High",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:ec2:volume:data-27",
+    "cause": "Everyone can read the bucket",
+    "risk_score": 80,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-28",
+  "facts": {
+   "finding": {
+    "id": "f-028",
+    "rule": "public_bucket",
+    "severity": "Medium",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:s3:bucket:reports-28",
+    "cause": "Everyone can read the bucket",
+    "risk_score": 60,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-29",
+  "facts": {
+   "finding": {
+    "id": "f-029",
+    "rule": "public_bucket",
+    "severity": "Low",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:ec2:security_group:app-29",
+    "cause": "Everyone can read the bucket",
+    "risk_score": 40,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ },
+ {
+  "id": "explain-30",
+  "facts": {
+   "finding": {
+    "id": "f-030",
+    "rule": "public_bucket",
+    "severity": "High",
+    "state": "open",
+    "resource_key": "aws:made-up:eu-west-1:ec2:instance:batch-30",
+    "cause": "Everyone can read the bucket",
+    "risk_score": 80,
+    "first_seen_at": "2026-12-01T08:00:00Z",
+    "last_seen_at": "2026-12-30T08:00:00Z"
+   }
+  }
+ }
+]

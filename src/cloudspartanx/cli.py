@@ -1096,7 +1096,34 @@ def _cmd_ai(args: argparse.Namespace) -> int:
         return 3
 
 
+def _cmd_eval_all(args: argparse.Namespace) -> int:
+    from cloudspartanx.eval_all import run_all
+
+    try:
+        kind, _, model = (args.model or "").partition(":")
+        if kind != "ollama" or not model:
+            raise ValueError("eval all runs a model on this computer: --model ollama:<model>")
+        safe_name = "".join(c if c.isalnum() or c in ".-" else "-" for c in args.model)
+        root = Path(args.repo_root)
+        out = Path(args.out) if args.out else root / "evals" / "results" / f"all-{safe_name}.json"
+        doc = run_all(
+            out,
+            repo_root=root,
+            model=model,
+            mirror=Path(args.mirror) if args.mirror else None,
+        )
+        print(f"Results: {out}")
+        if not doc["complete"]:
+            print("Not complete: run the same command again later to continue.")
+        return 0 if doc["complete"] else 2
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
 def _cmd_eval(args: argparse.Namespace) -> int:
+    if args.what == ["all"]:
+        return _cmd_eval_all(args)
     if args.what:
         return _cmd_eval_compare(args)
     if not args.model:
@@ -1859,7 +1886,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.set_defaults(func=_cmd_export)
 
     p_eval = sub.add_parser("eval", help="Test the fixer with a real model, with and without notes")
-    p_eval.add_argument("what", nargs="*", help="compare A B: show two result files side by side")
+    p_eval.add_argument(
+        "what",
+        nargs="*",
+        help="all: every question set. compare A B: two result files side by side",
+    )
     p_eval.add_argument("--model", help="ollama:<model> or gemini:<model>")
     p_eval.add_argument("--cases", default="evals/cases.json", help="Path to the cases file")
     p_eval.add_argument("--only", help="Run only these case ids, separated by commas")
