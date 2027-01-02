@@ -40,7 +40,7 @@ The times are rough guesses for a person who does it the first time. Nobody meas
    then the [second one](https://github.com/Ayushxsingh100/CloudSpartanX/pull/30): about 3 hours.
    Look at the two lines of `.gitleaksignore`, and at the
    [report of the first day](day/REPORT.md#final-report).
-2. Scan a real AWS account, read-only: about 45 minutes. [Steps](AWS_SETUP.md#minimal-read-only-iam-policy).
+2. Scan a real AWS account, read-only (NOT RUN so far): about 45 minutes. [Steps](AWS_SETUP.md#minimal-read-only-iam-policy).
 3. Put the website and sign-in live: about 45 minutes. [Steps](GO_LIVE.md).
 4. Use the GitHub Action in a second repository: about 30 minutes. [Steps](GITHUB_ACTION.md#copyable-workflow).
 5. Scan a real Azure subscription and a real Google Cloud project: about 60 minutes.
