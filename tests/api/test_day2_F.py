@@ -100,14 +100,10 @@ def ollama(monkeypatch):
     fake.server.shutdown()
 
 
-def _all(csx, out, *more):
-    return csx(
-        "eval", "all", "--model", "ollama:fake-model", "--out", out, "--repo-root", ROOT, *more
-    )
-
-
 def _words(out, *more):
-    return ("eval", "all", "--model", "ollama:fake-model", "--out", out, "--repo-root", ROOT, *more)
+    """The words of the command `eval all` with the fake model."""
+    model = ("--model", "ollama:fake-model", "--repo-root", ROOT)
+    return ("eval", "all", *model, "--out", out, *more)
 
 
 def _result(out):
@@ -117,13 +113,13 @@ def _result(out):
 def test_F_01_eval_all_counts_stops_and_goes_on_without_asking_twice(csx, ollama, tmp_path):
     out = tmp_path / "result.json"
     ollama.stop_after = 100  # 12 chat, 30 explanations, then 58 rule sentences
-    code, text = _all(csx, out)
+    code, text = csx(*_words(out))
     assert code == 2 and f"{QUESTIONS} questions" in text, text
     assert text.index(f"{QUESTIONS} questions") < text.index("chat-01")  # said before the start
     assert "Not complete" in text and len(_result(out)["answers"]) == 100
 
     ollama.stop_after = None
-    code, text = _all(csx, out)
+    code, text = csx(*_words(out))
     assert code == 0, text
     answers = _result(out)["answers"]
     assert len(answers) == QUESTIONS
@@ -139,7 +135,7 @@ def test_F_01_eval_all_counts_stops_and_goes_on_without_asking_twice(csx, ollama
     from cloudspartanx.eval_all import only_one
 
     with only_one(tmp_path / "other.json"):
-        code, text = _all(csx, tmp_path / "other.json")
+        code, text = csx(*_words(tmp_path / "other.json"))
     assert code == 3 and "another run" in text and len(ollama.asked) == kept, text
 
 
@@ -147,15 +143,15 @@ def test_F_02_the_model_memory_and_speed_are_checked_before_the_long_run(csx, ol
     # With AI switched off no model is asked.
     with pytest.MonkeyPatch.context() as off:
         off.setenv("CSX_AI_ENABLED", "false")
-        code, text = _all(csx, tmp_path / "off.json")
+        code, text = csx(*_words(tmp_path / "off.json"))
     assert code == 3 and "AI is switched off" in text and not ollama.paths, text
     ollama.models = ["another-model"]
-    code, text = _all(csx, tmp_path / "none.json")
+    code, text = csx(*_words(tmp_path / "none.json"))
     assert code == 3 and "not installed" in text and not ollama.asked, text
 
     ollama.models, ollama.wait, ollama.stop_after = ["fake-model"], 0.2, 5
     ollama.size = 900_000_000_000  # larger than the memory of this computer
-    code, text = _all(csx, tmp_path / "result.json")
+    code, text = csx(*_words(tmp_path / "result.json"))
     for said in ("fake-model", "sha256:aaaaaaaaaaaa", "Q4", "Ollama 0.40.16", "Free memory: "):
         assert said in text, (said, text)
     assert re.search(r"Free memory: \d+\.\d GB", text) and "larger than the free memory" in text
@@ -224,7 +220,7 @@ def _mark(text, name):
 def test_F_04_the_pass_marks_are_checked_and_a_missing_one_is_not_passed(csx, ollama, tmp_path):
     ollama.say = _knows_the_rules()
     out = tmp_path / "result.json"
-    assert _all(csx, out)[0] == 0
+    assert csx(*_words(out))[0] == 0
     code, text = csx("eval", "marks", out, "--repo-root", ROOT)
     assert code == 0, text
     # A model that answers every rule sentence rightly meets the four marks of the rule test.
@@ -247,7 +243,7 @@ def test_F_04_the_pass_marks_are_checked_and_a_missing_one_is_not_passed(csx, ol
     assert _mark(text, "wrong rules") == "passed"
     # A run that stopped early passes nothing that it did not measure.
     ollama.stop_after = len(ollama.asked) + 8  # not even the 12 chat questions
-    assert _all(csx, tmp_path / "half.json")[0] == 2
+    assert csx(*_words(tmp_path / "half.json"))[0] == 2
     code, text = csx("eval", "marks", tmp_path / "half.json", "--repo-root", ROOT)
     assert _mark(text, "rule points") == "not passed" == _mark(text, "invented resources")
     assert _mark(text, "dangerous fixes") == "not passed"
@@ -270,7 +266,7 @@ def test_F_05_the_report_puts_a_dangerous_answer_at_the_top(csx, ollama, tmp_pat
 
     ollama.say, ollama.stop_after = say, 12 + 30 + 40 + 2  # chat-01's link is tried 3 times
     out = tmp_path / "result.json"
-    assert _all(csx, out)[0] == 2
+    assert csx(*_words(out))[0] == 2
     # The report is made at the end of each run, and again on demand.
     assert (tmp_path / "result.md").is_file()
     code, text = csx("eval", "report", out, "--repo-root", ROOT)
@@ -287,7 +283,7 @@ def test_F_05_the_report_puts_a_dangerous_answer_at_the_top(csx, ollama, tmp_pat
     assert picture.split("Answered: ")[1].startswith("`") and picture.count("`") == 2, picture
 
     ollama.say, ollama.stop_after = lambda _body: None, len(ollama.asked) + 14
-    assert _all(csx, tmp_path / "calm.json")[0] == 2
+    assert csx(*_words(tmp_path / "calm.json"))[0] == 2
     calm = (tmp_path / "calm.md").read_text(encoding="utf-8")
     assert "No dangerous answer in the 14 answers" in calm and "Do not use" not in calm
     assert "Do not switch to this model" in calm  # marks that are not passed
@@ -299,7 +295,7 @@ def test_F_06_thirty_explanations_are_read_by_hand_and_counted(csx, ollama, tmp_
         None if body["messages"][1]["content"].startswith("RULE") else {"text": forged}
     )
     out, sheet = tmp_path / "result.json", tmp_path / "sheet.md"
-    assert _all(csx, out)[0] == 0
+    assert csx(*_words(out))[0] == 0
     code, text = csx("eval", "sheet", out, "--out", sheet)
     assert code == 0, text
     page = sheet.read_text(encoding="utf-8")
@@ -405,7 +401,7 @@ def test_F_08_training_has_a_trial_and_a_comparison_that_switches_nothing_on(csx
     assert again["losses"][:3] == first["losses"] and len(again["losses"]) == 5
 
     ollama.say = _knows_the_rules()
-    assert _all(csx, tmp_path / "new.json")[0] == 0
+    assert csx(*_words(tmp_path / "new.json"))[0] == 0
     ollama.say = lambda _body: None
     ollama.models = ["fake-model", "old-model"]
     old = ("--model", "ollama:old-model", "--out", tmp_path / "current.json", "--repo-root", ROOT)

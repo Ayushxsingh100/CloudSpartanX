@@ -325,4 +325,8 @@ one file asked every question twice and one of them crashed.
 - The fix sets need `terraform` only when a model sends a patch that can be checked. The fake
   model never does, so the fix sets were never run through `terraform validate` here.
 - No new package and no migration. No older test was changed in this phase.
+- F-03 has no commit of its own from when it was built: it went in together with F-04. Its test
+  was seen to fail first. The later commit named F-03 changes only how the test calls the command.
+- The first close of this phase was refused: three tests called the command only through a helper.
+  They now call it themselves, with the same assertions.
 
