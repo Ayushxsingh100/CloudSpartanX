@@ -1271,6 +1271,16 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         return 3
 
 
+def _cmd_start(_args: argparse.Namespace) -> int:
+    from cloudspartanx.start import talk
+
+    try:
+        talk(input, print)
+    except KeyboardInterrupt:
+        print("\nStopped. Nothing was changed.")
+    return 0
+
+
 def _cmd_snapshot_diff(args: argparse.Namespace) -> int:
     try:
         from cloudspartanx.set_views import ScanSet, diff_sets, format_set_diff, is_scan_set
@@ -2183,6 +2193,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--root", action="append", required=True, help="Folder it may read (can be repeated)"
     )
     p_mcp.set_defaults(func=_cmd_mcp)
+
+    p_start = sub.add_parser("start", help="A few questions, then your next three commands")
+    p_start.set_defaults(func=_cmd_start)
 
     from cloudspartanx.approval_cli import add_commands
     from cloudspartanx.stages import add_commands as add_stages
