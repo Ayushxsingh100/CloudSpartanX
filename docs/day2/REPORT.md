@@ -392,3 +392,65 @@ later complete scan then makes it `trusted`. This is how the product has worked 
 | Guard, guardian, money, website know only AWS | All three clouds | `cloudspartanx guardian --checks` |
 | Each model run has its own steps | One command | `cloudspartanx eval all` |
 | README and guides are old, no long story, no start | New README run by a test, one walk from check to restore, a start command | `python tools/release_check.py`, `cloudspartanx start` |
+
+## Final report
+
+**1. The first day.** It ended with `ALL PHASES CLOSED` (93 points) and the draft pull request
+<https://github.com/Ayushxsingh100/CloudSpartanX/pull/29>. This run started from `feature/day-1` at
+`c06e9ac3fca88f836379cd813a2f243ac300df1a`.
+
+**2. Status.** `python tools/day2_gate.py status` prints `ALL PHASES CLOSED`. Nothing is BLOCKED.
+
+**3. The phases.** "Tests" are the new tests of that phase. A real command of each phase, with its
+output, is in the section of the phase above.
+
+| Phase | Closing commit | Points | Tests | A command of the phase |
+| --- | --- | --- | --- | --- |
+| A | `c33ed12` | 12 | 28 | `cloudspartanx approval verify` → `Yes: this exact code is approved` |
+| B | `6841501` | 10 | 15 | `cloudspartanx stages diff test production` → `spec.replicas: 1 -> 3` |
+| C | `9ea410a` | 12 | 14 | `cloudspartanx scan --azure` → `Simulated Azure, subscription ...5555` |
+| D | `5678f02` | 11 | 12 | `cloudspartanx scan --gcp` → `Simulated Google Cloud` |
+| E | `56ae974` | 10 | 10 | `cloudspartanx guardian --checks` → the table of checks for three clouds |
+| F | `bf4a517` | 8 | 8 | `cloudspartanx eval training` → `No test or hidden question in the training data` |
+| G | `d8b0134` | 10 | 11 | `python tools/release_check.py` → 18 lines of `ok` |
+
+73 points of 73. The last close ran 688 tests, 1 of them skipped.
+
+**4. GitHub checks** on `d8b0134` (run 53294264821): `action`, `api`, `containers`, `kind`,
+`product`, `release (no publishing)`, `secrets`, `web`, `Vercel` and `Vercel Preview Comments` pass.
+`containers` failed first, because Docker Hub did not hand out the base image; the same job passed
+when it was run again. Draft pull request: <https://github.com/Ayushxsingh100/CloudSpartanX/pull/30>.
+Not merged. Earlier pushes had red checks too: one of C, the first of D, two causes in E (weekend,
+phone width), and G-07 to G-09 (a line of my release list), each repaired.
+
+**5. `git log -1 --format="%H %T"`** before this report was added:
+`d8b0134f77489b63a82cb58ba90eb1e152daf698 5181c230b69927355c570818b8855e343587169c`
+
+**6. Changed and new things.**
+
+- Older tests: `tests/api/conftest.py` (the one change that was allowed), `test_day_22.py` (one row
+  of rights for each new route), `test_day_25.py` (`test_25_17` waits for the column "Score"; same
+  expected results). Inside this run, the own test of A-03 changed its setup because it failed on
+  weekends. Nothing was removed, skipped or weakened.
+- New packages: `azure-identity` (extra `azure`) and `google-auth` (extra `gcp`). None for the API.
+  `pip-audit` and `vulture` were installed in the work folder to check; the product needs neither.
+- Exceptions in a check: no new line in `.gitleaksignore`. The new check `tools/migration_check.py`
+  has a list of eight harmless cases in older migrations, each with its reason.
+- `check` can now give Pass for a few narrowing changes of Azure and Google code (user guide).
+- New migrations `0014` to `0022`. `.github/workflows/ci.yml` changed, `release.yml` is new and runs
+  only by hand.
+- Public price lists of the clouds were downloaded, without an account.
+- Every push made a preview of the website on Vercel by itself.
+
+**7. The five things I am least sure about.**
+
+1. Nothing was tried on a real cloud, with a real model, or with a real Slack, Jira, GitHub or
+   sign-in provider. Azure and Google Cloud are built from the documented forms only.
+2. The tests and the attacks are by the same author as the code. Some tests came after their code
+   (named in the phases).
+3. Rights in unusual combinations. The last phase still found a hole with a switched-off person.
+4. An unapproved change can be said as merged and then become `trusted`. Please decide about it.
+5. Timing. `test_27_03` failed once under load, browser tests can time out when memory is low, and
+   `test_25_08` fails from 00:00 to about 03:00 UTC.
+
+**8. BLOCKED:** nothing.
