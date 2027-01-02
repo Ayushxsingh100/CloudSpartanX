@@ -123,3 +123,27 @@ def test_G_02_a_tour_of_seven_steps_from_the_problem_to_the_proof(site):
     # A person who wants it again gets it from the first step.
     page.get_by_role("button", name="Show the tour").click()
     page.get_by_role("region", name="Tour").get_by_text("Step 1 of 7").wait_for()
+
+
+def test_G_03_the_front_page_says_plainly_what_it_does_not_and_what_is_untried(site):
+    page = site(example=True, phone=True)
+    about = page.get_by_role("region", name="What this product does")
+    about.wait_for()
+    text = about.inner_text()
+    for heading in ("What it does", "What it does not do", "Not tried on real clouds yet"):
+        assert about.get_by_role("heading", name=heading, exact=True).count() == 1, heading
+    does, rest = text.split("What it does not do")
+    does_not, untried = rest.split("Not tried on real clouds yet")
+    for word in ("AWS", "Azure", "Google", "read", "Terraform", "Not checked"):
+        assert word in does, word
+    assert "never changes your cloud" in does_not and "only for AWS" in does_not
+    assert "real AWS, Azure or Google Cloud account" in untried and "real AI model" in untried
+    # No number stands here, so none stands without a source.
+    assert not re.search(r"\d", text), text
+    # What the page calls untried, the release list says too.
+    release = (ROOT / "docs" / "RELEASE_CHECK.md").read_text(encoding="utf-8")
+    rows = [line for line in release.splitlines() if "real AWS account" in line]
+    assert rows and all("NOT RUN" in line for line in rows), rows
+    link = about.get_by_role("link", name="The release list")
+    assert link.get_attribute("href").endswith("/docs/RELEASE_CHECK.md")
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390
