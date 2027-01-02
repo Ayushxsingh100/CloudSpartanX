@@ -32,6 +32,7 @@ from cloudspartanx.evaluate import ModelOutageError, load_cases, run_case
 from cloudspartanx.find_notes import find
 from cloudspartanx.fixer import RunnerError, default_terraform_validate
 from cloudspartanx.guard_ai import _SCHEMA, _SYSTEM, check_ai_reading
+from cloudspartanx.rag import RAG_DEFAULT
 
 SETS: Final = ("chat", "explain", "rules", "search", "fixer", "retry")
 _STOPS: Final = frozenset(
@@ -255,6 +256,48 @@ def _fix_questions(
     ]
 
 
+def _hidden_questions(
+    repo_root: Path, model: str, recorder: Recorder, mirror: Path | None
+) -> list[Question]:
+    """The hidden fix cases, asked the way the product asks today."""
+    arm = "notes" if RAG_DEFAULT else "no_notes"
+    path = repo_root / "evals" / "hidden_cases.json"
+    return _fix_questions(
+        path,
+        "hidden",
+        (arm,),
+        repo_root=repo_root,
+        model=model,
+        recorder=recorder,
+        mirror=mirror,
+    )
+
+
+def open_hidden(repo_root: Path, model: str, digest: str, out_file: Path) -> Path:
+    """Write down that the hidden questions are opened. A model gets them only once."""
+    log = repo_root / "evals" / "results" / "hidden_opened.jsonl"
+
+    def first() -> dict[str, Any] | None:
+        lines = log.read_text(encoding="utf-8").splitlines() if log.is_file() else []
+        entries = (json.loads(line) for line in lines if line.strip())
+        return next((e for e in entries if e["model"] == model or e["digest"] == digest), None)
+
+    mine = {"model": model, "digest": digest, "file": out_file.name, "time": _now()}
+    earlier = first()
+    if earlier is None:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open("a", encoding="utf-8", newline="\n") as target:
+            target.write(json.dumps(mine) + "\n")
+        earlier = first()  # two runs at the same moment: the first line counts
+    if earlier != mine:
+        assert earlier is not None
+        raise ValueError(
+            f"the hidden questions were already opened for {earlier['model']} on "
+            f"{earlier['time']} (result file {earlier['file']}). They open once per model"
+        )
+    return log
+
+
 def load_questions(
     repo_root: Path, model: str, recorder: Recorder, *, mirror: Path | None = None
 ) -> list[Question]:
@@ -423,6 +466,7 @@ def run_all(
     url: str = "",
     timeout: float = 600.0,
     mirror: Path | None = None,
+    hidden: bool = False,
     say: Callable[[str], None] = print,
 ) -> dict[str, Any]:
     """Ask every question that has no answer yet, and save after each one."""
@@ -447,8 +491,12 @@ def run_all(
                 "Give another file with --out"
             )
     answers = doc["answers"]
+    opened = bool(doc.get("hidden_opened"))
+    if hidden or opened:
+        questions += _hidden_questions(repo_root, model, recorder, mirror)
     left = [q for q in questions if q.qid not in answers]
-    counts = ", ".join(f"{name} {sum(q.set_name == name for q in questions)}" for name in SETS)
+    names = (*SETS, "hidden") if hidden or opened else SETS
+    counts = ", ".join(f"{name} {sum(q.set_name == name for q in questions)}" for name in names)
     say(f"{len(questions)} questions: {counts}. {len(left)} without an answer.")
     doc["questions"] = len(questions)
     if left:
@@ -459,6 +507,12 @@ def run_all(
                 f"{model} is now another version than the one in {out_file.name}. "
                 "Give another file with --out"
             )
+        if hidden and not opened:
+            log = open_hidden(repo_root, model, facts["digest"], out_file)
+            doc["hidden_opened"] = True
+            doc["complete"] = False
+            _save(out_file, doc)  # a run that stops now may go on
+            say(f"Hidden questions opened and written down in {log}")
         say("The first three questions are timed.")
     not_run: dict[str, str] = {}
     spent: list[float] = []  # seconds of each question of this run

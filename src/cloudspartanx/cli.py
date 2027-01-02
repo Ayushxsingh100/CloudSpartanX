@@ -1112,6 +1112,7 @@ def _cmd_eval_all(args: argparse.Namespace) -> int:
             repo_root=root,
             model=model,
             mirror=Path(args.mirror) if args.mirror else None,
+            hidden=args.open_hidden,
         )
         page = out.with_suffix(".md")
         page.write_text(report(doc, root), encoding="utf-8", newline="\n")
@@ -1188,7 +1189,28 @@ def _cmd_eval_sheet(args: argparse.Namespace) -> int:
         return 3
 
 
+def _cmd_eval_training(args: argparse.Namespace) -> int:
+    from cloudspartanx.eval_training import check_training
+
+    try:
+        folder = Path(args.data) if args.data else None
+        sentences, questions, found = check_training(Path(args.repo_root), folder)
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+    print(f"Compared {sentences} training sentences against {questions} questions.")
+    if not found:
+        print("No test or hidden question in the training data, also none that is nearly equal.")
+        return 0
+    print(f"{len(found)} training sentences are the same or nearly the same as a question:")
+    for line in found[:50]:
+        print(f"  {line}")
+    return 1
+
+
 def _cmd_eval(args: argparse.Namespace) -> int:
+    if args.what == ["training"]:
+        return _cmd_eval_training(args)
     if args.what[:1] in (["sheet"], ["count"]):
         return _cmd_eval_sheet(args)
     if args.what[:1] == ["report"]:
@@ -1962,9 +1984,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument(
         "what",
         nargs="*",
-        help="all: every question set. marks FILE. report FILE. compare A B: two side by side",
+        help="all | marks FILE | report FILE | sheet FILE | count SHEET | training | compare A B",
     )
     p_eval.add_argument("--model", help="ollama:<model> or gemini:<model>")
+    p_eval.add_argument(
+        "--open-hidden", action="store_true", help="all: also the hidden questions, once per model"
+    )
+    p_eval.add_argument("--data", help="training: a folder with training data to check too")
     p_eval.add_argument("--marks", help="marks: another file than evals/PASS_MARKS.md")
     p_eval.add_argument("--current", help="marks: the result file of the model in use now")
     p_eval.add_argument("--cases", default="evals/cases.json", help="Path to the cases file")

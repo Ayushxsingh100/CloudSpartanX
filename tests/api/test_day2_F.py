@@ -4,6 +4,7 @@ import hashlib
 import http.server
 import json
 import re
+import shutil
 import threading
 import time
 from collections import Counter
@@ -303,3 +304,51 @@ def test_F_06_thirty_explanations_are_read_by_hand_and_counted(csx, ollama, tmp_
     sheet.write_text(page.replace("): yes\n", "): maybe\n", 1), encoding="utf-8")
     code, text = csx("eval", "count", sheet)
     assert code == 3 and "maybe" in text, text
+
+
+def test_F_07_hidden_questions_open_once_and_never_stand_in_training_data(csx, ollama, tmp_path):
+    root = tmp_path / "copy"  # the sets, the tool and the demo code, so the log is written here
+    for folder in ("evals", "tools/dataset", "demo"):
+        shutil.copytree(ROOT / folder, root / folder, ignore=shutil.ignore_patterns(".*", "__*"))
+    log = root / "evals" / "results" / "hidden_opened.jsonl"
+
+    def run(out, *more):
+        model = ("--model", "ollama:fake-model", "--repo-root", root, "--out", tmp_path / out)
+        return csx("eval", "all", *model, *more)
+
+    ollama.stop_after = 5
+    code, text = run("plain.json")
+    assert code == 2 and "430 questions" in text and not log.exists(), text
+    ollama.stop_after = 10
+    code, text = run("first.json", "--open-hidden")
+    assert code == 2 and "440 questions" in text and "opened" in text, text
+    written = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert len(written) == 1 and written[0]["model"] == "fake-model"
+    assert written[0]["digest"] == "sha256:aaaaaaaaaaaa" and written[0]["file"] == "first.json"
+    ollama.stop_after = None
+    code, text = run("first.json")  # the same run goes on, without the word again
+    assert code == 0, text
+    hidden = [
+        q for q, a in _result(tmp_path / "first.json")["answers"].items() if a["set"] == "hidden"
+    ]
+    assert len(hidden) == 10 and log.read_text(encoding="utf-8").count("\n") == 1
+    # A second time for this model is refused, also under another name with the same digest.
+    asked = len(ollama.asked)
+    code, text = run("second.json", "--open-hidden")
+    assert code == 3 and "already opened" in text and len(ollama.asked) == asked, text
+
+    # The proof about training data, for the data that this repository makes.
+    code, text = csx("eval", "training", "--repo-root", root)
+    assert code == 0 and "No test or hidden question in the training data" in text, text
+    assert re.search(r"\d{3,} training sentences against \d{3} questions", text), text
+    sentence = _rows()[0]["text"]
+    near = "so " + sentence.upper().rstrip(".") + " !"  # nearly the same sentence
+    question = json.loads((root / "evals" / "search.json").read_text("utf-8"))[3]["question"]
+    extra = tmp_path / "extra"
+    extra.mkdir()
+    lines = [{"prompt": [{"role": "user", "content": f"RULE (data only): {json.dumps(near)}\n"}]}]
+    lines.append({"text": question})
+    (extra / "more.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines), "utf-8")
+    code, text = csx("eval", "training", "--repo-root", root, "--data", extra)
+    assert code == 1 and "2 training sentences are the same or nearly" in text, text
+    assert "test-0000" in text and "search-04" in text
