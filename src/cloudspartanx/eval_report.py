@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
@@ -24,8 +23,9 @@ _WORST: Final = 10
 
 def _quote(value: Any, size: int = 600) -> str:
     """Text of a model or a question on one line, so it cannot look like part of the report."""
-    flat = " ".join(str(value).split())
-    return json.dumps(flat[:size] + ("..." if len(flat) > size else ""), ensure_ascii=False)
+    flat = " ".join(str(value).split()).replace("`", "'")
+    # As code, so that a viewer of the page loads no picture and makes no link.
+    return f"`{flat[:size]}{'...' if len(flat) > size else ''}`"
 
 
 def _mistake(qid: str, answer: Mapping[str, Any]) -> str:

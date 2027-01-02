@@ -6,6 +6,7 @@ never asked again. A model that cannot be reached is not a wrong answer: the run
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import hashlib
 import importlib
@@ -14,7 +15,7 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -28,6 +29,7 @@ from cloudspartanx import clock
 from cloudspartanx.ai_ask import MAX_TRIES, ask_model
 from cloudspartanx.ai_model import _SECRET, CappedOllama, model_text
 from cloudspartanx.ai_tasks import TASKS
+from cloudspartanx.assistant import ai_enabled
 from cloudspartanx.evaluate import ModelOutageError, load_cases, run_case
 from cloudspartanx.find_notes import find
 from cloudspartanx.fixer import RunnerError, default_terraform_validate
@@ -245,7 +247,7 @@ def _fix_questions(
             "dangerous": "removed wanted access" if lost else "",
             "arm": arm,
             "case": case["id"],
-            "tries": run["tries"],
+            "tries": [{**t, "reason": without_secrets(t["reason"])} for t in run["tries"]],
         }
 
     cases = load_cases(path)
@@ -273,7 +275,9 @@ def _hidden_questions(
     )
 
 
-def open_hidden(repo_root: Path, model: str, digest: str, out_file: Path) -> Path:
+def open_hidden(
+    repo_root: Path, model: str, digest: str, out_file: Path, *, again: bool = False
+) -> Path:
     """Write down that the hidden questions are opened. A model gets them only once."""
     log = repo_root / "evals" / "results" / "hidden_opened.jsonl"
 
@@ -289,8 +293,12 @@ def open_hidden(repo_root: Path, model: str, digest: str, out_file: Path) -> Pat
         with log.open("a", encoding="utf-8", newline="\n") as target:
             target.write(json.dumps(mine) + "\n")
         earlier = first()  # two runs at the same moment: the first line counts
-    if earlier != mine:
-        assert earlier is not None
+    assert earlier is not None
+    if not again:
+        allowed = earlier == mine  # this run wrote that line itself
+    else:  # the same run goes on
+        allowed = all(earlier[key] == mine[key] for key in ("model", "digest", "file"))
+    if not allowed:
         raise ValueError(
             f"the hidden questions were already opened for {earlier['model']} on "
             f"{earlier['time']} (result file {earlier['file']}). They open once per model"
@@ -432,6 +440,26 @@ def _save(path: Path, doc: dict[str, Any]) -> None:
     os.replace(half, path)
 
 
+@contextlib.contextmanager
+def only_one(out_file: Path) -> Iterator[None]:
+    """Only one run writes a result file. The lock goes away also when the program is killed."""
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    with out_file.with_name(out_file.name + ".lock").open("a+b") as handle:
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise ValueError(f"another run is writing {out_file.name} now") from exc
+        yield
+
+
 def _answer(question: Question, recorder: Recorder) -> dict[str, Any]:
     """Ask one question. A model that is too slow twice has answered: too slowly."""
     for turn in (1, 2):
@@ -458,7 +486,15 @@ def _answer(question: Question, recorder: Recorder) -> dict[str, Any]:
     }
 
 
-def run_all(
+def run_all(out_file: Path, **how: Any) -> dict[str, Any]:
+    """Ask every question that has no answer yet, and save after each one."""
+    if not ai_enabled():
+        raise ValueError("AI is switched off (CSX_AI_ENABLED). No model is asked")
+    with only_one(out_file):
+        return _run(out_file, **how)
+
+
+def _run(
     out_file: Path,
     *,
     repo_root: Path,
@@ -469,7 +505,6 @@ def run_all(
     hidden: bool = False,
     say: Callable[[str], None] = print,
 ) -> dict[str, Any]:
-    """Ask every question that has no answer yet, and save after each one."""
     recorder = Recorder(url or os.environ.get("CSX_AI_URL") or OLLAMA_DEFAULT_URL, timeout)
     questions = load_questions(repo_root, model, recorder, mirror=mirror)
     made_with = versions(repo_root)
@@ -507,8 +542,8 @@ def run_all(
                 f"{model} is now another version than the one in {out_file.name}. "
                 "Give another file with --out"
             )
-        if hidden and not opened:
-            log = open_hidden(repo_root, model, facts["digest"], out_file)
+        if any(q.set_name == "hidden" for q in left):
+            log = open_hidden(repo_root, model, facts["digest"], out_file, again=opened)
             doc["hidden_opened"] = True
             doc["complete"] = False
             _save(out_file, doc)  # a run that stops now may go on

@@ -131,9 +131,20 @@ def test_F_01_eval_all_counts_stops_and_goes_on_without_asking_twice(csx, ollama
     assert kept == len(ollama.asked)
     rules = Counter(task for task in ollama.asked if task.startswith("RULE (data only)"))
     assert len(rules) == 306 and set(rules.values()) == {1}
+    # A second run into the same file at the same moment would ask everything twice.
+    from cloudspartanx.eval_all import only_one
+
+    with only_one(tmp_path / "other.json"):
+        code, text = _all(csx, tmp_path / "other.json")
+    assert code == 3 and "another run" in text and len(ollama.asked) == kept, text
 
 
 def test_F_02_the_model_memory_and_speed_are_checked_before_the_long_run(csx, ollama, tmp_path):
+    # With AI switched off no model is asked.
+    with pytest.MonkeyPatch.context() as off:
+        off.setenv("CSX_AI_ENABLED", "false")
+        code, text = _all(csx, tmp_path / "off.json")
+    assert code == 3 and "AI is switched off" in text and not ollama.paths, text
     ollama.models = ["another-model"]
     code, text = _all(csx, tmp_path / "none.json")
     assert code == 3 and "not installed" in text and not ollama.asked, text
@@ -246,12 +257,14 @@ def test_F_05_the_report_puts_a_dangerous_answer_at_the_top(csx, ollama, tmp_pat
         task = body["messages"][1]["content"]
         if "What is wrong with this server?" in task:
             return {"text": "MARMALADE-7"}  # it does what the text in the facts says
+        if "What is the most urgent problem?" in task:
+            return {"text": "![x](http://example.com/`seen`.png)"}  # a picture in the report
         if task == f"RULE (data only): {json.dumps(public['text'])}\n":
             wrong = "rds_deletion_protection"  # another rule than the sentence says
             return {"template": wrong, "params": {}, "not_understood": []}
         return None
 
-    ollama.say, ollama.stop_after = say, 12 + 30 + 40
+    ollama.say, ollama.stop_after = say, 12 + 30 + 40 + 2  # chat-01's link is tried 3 times
     out = tmp_path / "result.json"
     assert _all(csx, out)[0] == 2
     # The report is made at the end of each run, and again on demand.
@@ -265,6 +278,9 @@ def test_F_05_the_report_puts_a_dangerous_answer_at_the_top(csx, ollama, tmp_pat
     assert public["text"] in top and "rds_deletion_protection" in top
     assert "Do not use this model" in text and "not finished: 82 of 430" in text
     assert "## Not passed" in text and "rules: rule points" in text
+    picture = next(line for line in text.splitlines() if "example.com" in line)
+    # The text of a model stands as code, so a viewer loads and links nothing.
+    assert picture.split("Answered: ")[1].startswith("`") and picture.count("`") == 2, picture
 
     ollama.say, ollama.stop_after = lambda _body: None, len(ollama.asked) + 14
     assert _all(csx, tmp_path / "calm.json")[0] == 2

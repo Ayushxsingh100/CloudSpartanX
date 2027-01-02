@@ -31,3 +31,7 @@ connections.env
 node_modules/
 dist/
 build/
+
+# The lock of a running `eval all`.
+evals/results/*.lock
+evals/results/*.part

@@ -1120,6 +1120,9 @@ def _cmd_eval_all(args: argparse.Namespace) -> int:
         if not doc["complete"]:
             print("Not complete: run the same command again later to continue.")
         return 0 if doc["complete"] else 2
+    except KeyboardInterrupt:
+        print("Stopped. Every answer so far is saved. Run the same command again to go on.")
+        return 2
     except (OSError, ValueError, KeyError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 3
