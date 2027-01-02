@@ -6,6 +6,7 @@ never asked again. A model that cannot be reached is not a wrong answer: the run
 
 from __future__ import annotations
 
+import ctypes
 import importlib
 import json
 import os
@@ -257,6 +258,60 @@ def load_questions(
     ]
 
 
+def free_memory() -> int | None:
+    """Bytes of memory that are free now, or None when this computer does not say."""
+    if sys.platform == "win32":
+
+        class Status(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+                (name, ctypes.c_ulonglong)
+                for name in ("total", "free", "page", "free_page", "virtual", "free_virtual", "x")
+            ]
+
+        status = Status(length=ctypes.sizeof(Status))
+        done = ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
+        return int(status.free) if done else None
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def _size(value: int | None) -> str:
+    return "unknown" if value is None else f"{value / 1e9:.1f} GB"
+
+
+def check_model(recorder: Recorder, model: str, say: Callable[[str], None]) -> dict[str, Any]:
+    """Ask the local server what this model is. Nothing is downloaded."""
+    recorder.start()
+    try:
+        facts: dict[str, Any] = recorder.provider.model_facts(model)
+        facts["server"] = recorder.provider.server_version()
+        tags = recorder.provider._http("GET", "/api/tags", None, 10.0)
+    except ProviderError as exc:
+        if exc.failure_class == FailureClass.UNSUPPORTED:
+            raise ValueError(
+                f"the model {model} is not installed on this computer. This command "
+                f"downloads nothing. Install it first, for example: ollama pull {model}"
+            ) from exc
+        raise ValueError(f"the local model server did not answer: {exc}") from exc
+    size = next((m.get("size") for m in tags["models"] if m.get("name") == model), None)
+    free = free_memory()
+    say(f"Model: {model}, digest {facts['digest']}, {facts['quantization']}")
+    say(f"Server: Ollama {facts['server']} at {recorder.url}")
+    say(f"Free memory: {_size(free)}. The model's file: {_size(size)}.")
+    if isinstance(size, int) and free is not None and size > free:
+        say("The model is larger than the free memory: it will be slow, or it will fail.")
+    return {**facts, "size": size, "free_memory": free}
+
+
+def _how_long(seconds: float) -> str:
+    return f"{round(seconds)} seconds" if seconds < 120 else f"{round(seconds / 60)} minutes"
+
+
 def _save(path: Path, doc: dict[str, Any]) -> None:
     """Write beside the file and swap, so a stop never leaves half a file."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -312,10 +367,20 @@ def run_all(
     left = [q for q in questions if q.qid not in answers]
     counts = ", ".join(f"{name} {sum(q.set_name == name for q in questions)}" for name in SETS)
     say(f"{len(questions)} questions: {counts}. {len(left)} without an answer.")
+    if left:
+        check_model(recorder, model, say)
+        say("The first three questions are timed.")
     not_run: dict[str, str] = {}
-    for question in left:
+    spent: list[float] = []  # seconds of each question of this run
+    for number, question in enumerate(left):
         if question.set_name in not_run:
             continue
+        if len(spent) == 3 or (len(spent) > 3 and left[number - 1].set_name != question.set_name):
+            say(
+                f"About {_how_long(sum(spent) / len(spent) * (len(left) - number))} for the "
+                f"other {len(left) - number} questions, from the speed so far."
+            )
+        started = time.monotonic()
         try:
             answers[question.qid] = _answer(question, recorder)
         except NotRunError as exc:
@@ -325,6 +390,7 @@ def run_all(
         except ProviderError as exc:
             say(f"The model did not answer at {question.qid}: {exc}")
             break
+        spent.append(time.monotonic() - started)
         _save(out_file, doc)
         say(f"{question.qid}  {'ok' if answers[question.qid].get('ok') else 'no'}")
     # The order of the sets, whatever the order in which they were answered.

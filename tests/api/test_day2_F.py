@@ -3,7 +3,9 @@
 import hashlib
 import http.server
 import json
+import re
 import threading
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -23,6 +25,8 @@ class _Ollama:
         self.stop_after = None  # then the server fails, like a model that was stopped
         self.digest = "sha256:" + "a" * 12
         self.models = ["fake-model"]
+        self.size = 2_000_000_000
+        self.wait = 0.0  # seconds before an answer
         self.say = lambda _body: None
         fake = self
 
@@ -39,7 +43,12 @@ class _Ollama:
                 if self.path == "/api/version":
                     return self._send(200, {"version": "0.40.16"})
                 tags = [
-                    {"name": n, "digest": fake.digest, "details": {"quantization_level": "Q4"}}
+                    {
+                        "name": n,
+                        "digest": fake.digest,
+                        "size": fake.size,
+                        "details": {"quantization_level": "Q4"},
+                    }
                     for n in fake.models
                 ]
                 return self._send(200, {"models": tags})
@@ -57,6 +66,7 @@ class _Ollama:
                     return self._send(503, {"error": "the model was stopped"})
                 task = body["messages"][1]["content"]
                 fake.asked.append(task)
+                time.sleep(fake.wait)
                 content = fake.say(body)
                 if content is None:
                     rule = task.startswith("RULE (data only)")
@@ -117,3 +127,24 @@ def test_F_01_eval_all_counts_stops_and_goes_on_without_asking_twice(csx, ollama
     assert kept == len(ollama.asked)
     rules = Counter(task for task in ollama.asked if task.startswith("RULE (data only)"))
     assert len(rules) == 306 and set(rules.values()) == {1}
+
+
+def test_F_02_the_model_memory_and_speed_are_checked_before_the_long_run(csx, ollama, tmp_path):
+    ollama.models = ["another-model"]
+    code, text = _all(csx, tmp_path / "none.json")
+    assert code == 3 and "not installed" in text and not ollama.asked, text
+
+    ollama.models, ollama.wait, ollama.stop_after = ["fake-model"], 0.2, 5
+    ollama.size = 900_000_000_000  # larger than the memory of this computer
+    code, text = _all(csx, tmp_path / "result.json")
+    for said in ("fake-model", "sha256:aaaaaaaaaaaa", "Q4", "Ollama 0.40.16", "Free memory: "):
+        assert said in text, (said, text)
+    assert re.search(r"Free memory: \d+\.\d GB", text) and "larger than the free memory" in text
+    # Three questions are timed. At 0.2 s each, the other 427 take a minute and a half or more.
+    told = re.search(r"About (\d+) (seconds|minutes) for the other 427 questions", text)
+    assert told, text
+    seconds = int(told[1]) * (60 if told[2] == "minutes" else 1)
+    assert 80 <= seconds <= 240
+    assert text.index("chat-03") < told.start() < text.index("chat-04")
+    # Nothing is downloaded: only these four addresses of the local server are used.
+    assert set(ollama.paths) <= {"/api/version", "/api/tags", "/api/chat", "/api/embed"}
