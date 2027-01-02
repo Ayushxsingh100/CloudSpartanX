@@ -7,9 +7,11 @@ never asked again. A model that cannot be reached is not a wrong answer: the run
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import importlib
 import json
 import os
+import subprocess
 import sys
 import time
 from collections.abc import Callable
@@ -22,7 +24,8 @@ from llm.adapter.ollama import OLLAMA_DEFAULT_URL
 from llm.adapter.provider import ProviderCall, ProviderError, ProviderReply
 from llm.schemas.records import FailureClass
 
-from cloudspartanx.ai_ask import ask_model
+from cloudspartanx import clock
+from cloudspartanx.ai_ask import MAX_TRIES, ask_model
 from cloudspartanx.ai_model import _SECRET, CappedOllama, model_text
 from cloudspartanx.ai_tasks import TASKS
 from cloudspartanx.evaluate import ModelOutageError, load_cases, run_case
@@ -59,12 +62,21 @@ class Recorder:
         """Begin a new question."""
         self.provider.deadline = time.monotonic() + self.timeout
         self.raw: list[str] = []
+        self.settings: dict[str, Any] = {}
         self.last = ""
         self.outage: ProviderError | None = None
 
     def generate(self, call: ProviderCall) -> ProviderReply:
         if self.outage:
             raise ProviderError(self.outage.failure_class, "skipped after an outage")
+        config = call.config
+        self.settings = {
+            "temperature": config.temperature,
+            "top_p": config.top_p,
+            "seed": config.seed,
+            "max_output_tokens": config.max_output_tokens,
+            "num_ctx": config.num_ctx,
+        }
         try:
             reply = self.provider.generate(call)
         except ProviderError as exc:
@@ -312,8 +324,64 @@ def _how_long(seconds: float) -> str:
     return f"{round(seconds)} seconds" if seconds < 120 else f"{round(seconds / 60)} minutes"
 
 
+def _text_hash(path: Path) -> str:
+    """The same on every computer: line ends do not count."""
+    return hashlib.sha256(path.read_text(encoding="utf-8").encode()).hexdigest()
+
+
+_QUESTION_FILES: Final = {
+    "chat": "evals/chat.json",
+    "explain": "evals/explain.json",
+    "rules": "evals/guard_reader/test.jsonl",
+    "search": "evals/search.json",
+    "fixer": "evals/cases.json",
+    "retry": "evals/retry_cases.json",
+}
+
+
+def versions(repo_root: Path) -> dict[str, Any]:
+    """Which questions and which code gave the answers."""
+    package = Path(__file__).resolve().parent
+    code = hashlib.sha256()
+    for folder in (package, repo_root / "tools" / "dataset"):
+        for path in sorted(folder.rglob("*.py"), key=lambda p: p.as_posix()):
+            code.update(f"{path.relative_to(folder).as_posix()} {_text_hash(path)}\n".encode())
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        commit = done.stdout.strip() if done.returncode == 0 else "unknown"
+    except (OSError, subprocess.SubprocessError):
+        commit = "unknown"
+    questions = {name: _text_hash(repo_root / file) for name, file in _QUESTION_FILES.items()}
+    return {"code": code.hexdigest(), "commit": commit, "questions": questions}
+
+
+def _seal(doc: dict[str, Any]) -> str:
+    rest = {k: v for k, v in doc.items() if k != "seal"}
+    return hashlib.sha256(json.dumps(rest, sort_keys=True).encode()).hexdigest()
+
+
+def load_result(path: Path) -> dict[str, Any]:
+    """A result file, only when nothing in it was changed after the program wrote it."""
+    doc = _read(path)
+    if not isinstance(doc, dict) or doc.get("seal") != _seal(doc):
+        raise ValueError(f"{path.name} was changed after the program wrote it, or is not a result")
+    return doc
+
+
+def _now() -> str:
+    return clock.utc_now().isoformat().replace("+00:00", "Z")
+
+
 def _save(path: Path, doc: dict[str, Any]) -> None:
     """Write beside the file and swap, so a stop never leaves half a file."""
+    doc["updated"] = _now()
+    doc["seal"] = _seal(json.loads(json.dumps(doc)))
     path.parent.mkdir(parents=True, exist_ok=True)
     half = path.with_name(path.name + ".part")
     half.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8", newline="\n")
@@ -340,6 +408,7 @@ def _answer(question: Question, recorder: Recorder) -> dict[str, Any]:
     return {
         "set": question.set_name,
         "raw": recorder.raw,
+        "settings": recorder.settings,
         "seconds": round(time.monotonic() - started, 2),
         **verdict,
     }
@@ -358,17 +427,36 @@ def run_all(
     """Ask every question that has no answer yet, and save after each one."""
     recorder = Recorder(url or os.environ.get("CSX_AI_URL") or OLLAMA_DEFAULT_URL, timeout)
     questions = load_questions(repo_root, model, recorder, mirror=mirror)
-    doc: dict[str, Any] = {"model": model, "answers": {}}
+    made_with = versions(repo_root)
+    doc: dict[str, Any] = {
+        "model": model,
+        "started": _now(),
+        "settings": {"timeout_seconds": timeout, "tries": MAX_TRIES},
+        "versions": made_with,
+        "answers": {},
+    }
     if out_file.is_file():
-        doc = _read(out_file)
+        doc = load_result(out_file)
         if doc["model"] != model:
             raise ValueError(f"{out_file} belongs to the model {doc['model']}")
+        old = doc["versions"]
+        if (old["code"], old["questions"]) != (made_with["code"], made_with["questions"]):
+            raise ValueError(
+                f"the code or the questions are not the ones {out_file.name} was made with. "
+                "Give another file with --out"
+            )
     answers = doc["answers"]
     left = [q for q in questions if q.qid not in answers]
     counts = ", ".join(f"{name} {sum(q.set_name == name for q in questions)}" for name in SETS)
     say(f"{len(questions)} questions: {counts}. {len(left)} without an answer.")
     if left:
-        check_model(recorder, model, say)
+        facts = check_model(recorder, model, say)
+        version = {name: facts[name] for name in ("digest", "quantization", "server")}
+        if doc.setdefault("model_version", version)["digest"] != version["digest"]:
+            raise ValueError(
+                f"{model} is now another version than the one in {out_file.name}. "
+                "Give another file with --out"
+            )
         say("The first three questions are timed.")
     not_run: dict[str, str] = {}
     spent: list[float] = []  # seconds of each question of this run

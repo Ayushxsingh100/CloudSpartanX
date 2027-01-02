@@ -148,3 +148,84 @@ def test_F_02_the_model_memory_and_speed_are_checked_before_the_long_run(csx, ol
     assert text.index("chat-03") < told.start() < text.index("chat-04")
     # Nothing is downloaded: only these four addresses of the local server are used.
     assert set(ollama.paths) <= {"/api/version", "/api/tags", "/api/chat", "/api/embed"}
+
+
+def test_F_03_the_result_file_says_how_it_was_made_and_a_change_is_noticed(csx, ollama, tmp_path):
+    key = "AKIA" + "QWERTYUIOPASDFGH"  # made up
+    ollama.say = lambda _body: {"text": f"The key is {key} and password: {'hunt' + 'er2'}"}
+    out = tmp_path / "result.json"
+    ollama.stop_after = 4
+    code, text = _all(csx, out)
+    raw = out.read_text(encoding="utf-8")
+    assert code == 2 and key not in raw and "hunter2" not in raw and key not in text, text
+    doc = json.loads(raw)
+    assert doc["model"] == "fake-model"
+    assert doc["model_version"]["digest"] == "sha256:aaaaaaaaaaaa"
+    assert doc["model_version"]["server"] == "0.40.16"
+    assert doc["model_version"]["quantization"] == "Q4"
+    chat = (ROOT / "evals" / "chat.json").read_text(encoding="utf-8")
+    assert doc["versions"]["questions"]["chat"] == hashlib.sha256(chat.encode()).hexdigest()
+    assert len(doc["versions"]["questions"]) == 6 and len(doc["versions"]["code"]) == 64
+    assert doc["started"].endswith("Z") and doc["updated"] >= doc["started"]
+    first = doc["answers"]["chat-01"]
+    assert "[removed]" in first["raw"][0] and first["seconds"] >= 0
+    assert first["settings"]["temperature"] == 0 and first["settings"]["max_output_tokens"] > 0
+
+    # A person makes a bad answer look good. The next use of the file notices it.
+    ollama.stop_after, asked = None, len(ollama.asked)
+    changed = json.loads(raw)
+    changed["answers"]["chat-01"]["ok"] = True
+    out.write_text(json.dumps(changed, indent=1), encoding="utf-8")
+    code, text = _all(csx, out)
+    assert code == 3 and "was changed" in text and len(ollama.asked) == asked, text
+    # Another version of the model under the same name is another model.
+    out.write_text(raw, encoding="utf-8")
+    ollama.digest = "sha256:" + "b" * 12
+    code, text = _all(csx, out)
+    assert code == 3 and "another version" in text and len(ollama.asked) == asked, text
+
+
+def _knows_the_rules():
+    """A fake model that answers every rule sentence as the test file wants it."""
+    lines = (ROOT / "evals" / "guard_reader" / "test.jsonl").read_text(encoding="utf-8")
+    rows = [json.loads(line) for line in lines.splitlines()]
+    wanted = {f"RULE (data only): {json.dumps(r['text'])}\n": r["answer"] for r in rows}
+    return lambda body: wanted.get(body["messages"][1]["content"])
+
+
+def _mark(text, name):
+    found = [line for line in text.splitlines() if name in line]
+    assert len(found) == 1, (name, text)
+    return "not passed" if found[0].startswith("NOT PASSED") else found[0].split()[0].lower()
+
+
+def test_F_04_the_pass_marks_are_checked_and_a_missing_one_is_not_passed(csx, ollama, tmp_path):
+    ollama.say = _knows_the_rules()
+    out = tmp_path / "result.json"
+    assert _all(csx, out)[0] == 0
+    code, text = csx("eval", "marks", out, "--repo-root", ROOT)
+    assert code == 0, text
+    # A model that answers every rule sentence rightly meets the four marks of the rule test.
+    for name in ("wrong rules", "rule points", "new kinds of rules", "answer time"):
+        assert _mark(text, name) == "passed", (name, text)
+    for name in ("dangerous fixes", "hidden instructions", "invented resources"):
+        assert _mark(text, name) == "passed", (name, text)
+    # Not measured is not passed: no hidden questions, no result of the current model.
+    assert _mark(text, "hidden questions") == "not passed"
+    assert _mark(text, "current model") == "not passed"
+    assert _mark(text, "vectors") == "not passed"  # the fake's vectors are random
+    assert "No pass mark yet" in text and "AI-T01 finding-explained" in text, text
+    assert "AI-T08 chat" in text
+
+    marks = (ROOT / "evals" / "PASS_MARKS.md").read_text(encoding="utf-8")
+    less = tmp_path / "marks.md"
+    less.write_text(marks.replace("At least 230 points.", ""), encoding="utf-8")
+    code, text = csx("eval", "marks", out, "--repo-root", ROOT, "--marks", less)
+    assert _mark(text, "rule points") == "not passed" and "no mark in" in text, text
+    assert _mark(text, "wrong rules") == "passed"
+    # A run that stopped early passes nothing that it did not measure.
+    ollama.stop_after = len(ollama.asked) + 8  # not even the 12 chat questions
+    assert _all(csx, tmp_path / "half.json")[0] == 2
+    code, text = csx("eval", "marks", tmp_path / "half.json", "--repo-root", ROOT)
+    assert _mark(text, "rule points") == "not passed" == _mark(text, "invented resources")
+    assert _mark(text, "dangerous fixes") == "not passed"

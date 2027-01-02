@@ -1121,9 +1121,33 @@ def _cmd_eval_all(args: argparse.Namespace) -> int:
         return 3
 
 
+def _cmd_eval_marks(args: argparse.Namespace) -> int:
+    from cloudspartanx.eval_all import load_result
+    from cloudspartanx.eval_marks import check_marks, marks_as_text, without_mark
+
+    try:
+        if len(args.what) != 2:
+            raise ValueError("use: eval marks RESULT.json")
+        root = Path(args.repo_root)
+        marks_file = Path(args.marks) if args.marks else None
+        marks = check_marks(
+            load_result(Path(args.what[1])),
+            root,
+            marks_file=marks_file,
+            current=load_result(Path(args.current)) if args.current else None,
+        )
+        print(marks_as_text(marks, without_mark(root, marks_file)))
+        return 0
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
 def _cmd_eval(args: argparse.Namespace) -> int:
     if args.what == ["all"]:
         return _cmd_eval_all(args)
+    if args.what[:1] == ["marks"]:
+        return _cmd_eval_marks(args)
     if args.what:
         return _cmd_eval_compare(args)
     if not args.model:
@@ -1889,9 +1913,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument(
         "what",
         nargs="*",
-        help="all: every question set. compare A B: two result files side by side",
+        help="all: every question set. marks FILE. compare A B: two results side by side",
     )
     p_eval.add_argument("--model", help="ollama:<model> or gemini:<model>")
+    p_eval.add_argument("--marks", help="marks: another file than evals/PASS_MARKS.md")
+    p_eval.add_argument("--current", help="marks: the result file of the model in use now")
     p_eval.add_argument("--cases", default="evals/cases.json", help="Path to the cases file")
     p_eval.add_argument("--only", help="Run only these case ids, separated by commas")
     p_eval.add_argument("--repo-root", default=".", help="Folder that holds demo/")
