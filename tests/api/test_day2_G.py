@@ -1,6 +1,7 @@
 """Second day, phase G: ready for version 1.0. No real cloud and no account are used."""
 
 import io
+import json
 import re
 import shlex
 import shutil
@@ -54,3 +55,71 @@ def test_G_01_start_asks_at_most_five_questions_and_shows_three_commands(
     # With a website wish the last command starts the product on this computer.
     assert start("none", "", "website")[2] == "python tools/try_locally.py"
     assert (ROOT / "tools" / "try_locally.py").is_file()
+
+
+def _tab_to(page, name):
+    """Move with the Tab key until the button with this name has the keyboard."""
+    for _ in range(60):
+        page.keyboard.press("Tab")
+        if page.evaluate("document.activeElement.textContent.trim()") == name:
+            return
+    raise AssertionError(f"the keyboard never reaches {name!r}")
+
+
+def test_G_02_a_tour_of_seven_steps_from_the_problem_to_the_proof(site):
+    run = json.loads((ROOT / "web" / "data" / "demo-run.json").read_text(encoding="utf-8"))
+    page = site(example=True, phone=True)
+    tour = page.get_by_role("region", name="Tour")
+    tour.get_by_text("Step 1 of 7").wait_for()
+    seen = [tour.inner_text()]
+    _tab_to(page, "Next in the tour")
+    for number in range(2, 8):
+        page.keyboard.press("Enter")  # the keyboard stays on the button
+        tour.get_by_text(f"Step {number} of 7").wait_for()
+        seen.append(tour.inner_text())
+        assert page.evaluate("document.documentElement.scrollWidth") <= 390, number
+    assert run["finding"]["description"] in seen[0]  # the problem
+    assert f"{run['finding']['file']}, line {run['finding']['line']}" in seen[1]
+    assert run["tries"][0]["reason"] in seen[2]  # a try that the checker refused
+    assert "ingress     = []" in seen[3]  # the change that passed
+    assert run["check"]["rules"][0]["rule"] in seen[4]
+    assert "a person" in seen[5].lower()
+    assert run["second_scan"]["reasons"][1] in seen[6] and "Trusted" in seen[6]  # the proof
+    assert len(set(seen)) == 7 and all(len(step) < 900 for step in seen), [len(s) for s in seen]
+    page.keyboard.press("Shift+Tab")  # back to "Back in the tour"
+    page.keyboard.press("Enter")
+    tour.get_by_text("Step 6 of 7").wait_for()
+
+    # Closed for ever: also after the page is loaded again.
+    _tab_to(page, "Close the tour")
+    page.keyboard.press("Enter")
+    tour.wait_for(state="detached")
+    page.reload()
+    page.get_by_role("button", name="Show the tour").wait_for()
+    assert page.get_by_role("region", name="Tour").count() == 0
+    # The one thing that the browser keeps says that the tour is closed.
+    kept = page.evaluate("""async () => {
+        const out = { local: localStorage.length, session: sessionStorage.length,
+                      cookie: document.cookie, rows: [] };
+        for (const { name } of await indexedDB.databases()) {
+            const db = await new Promise((done) => {
+                indexedDB.open(name).onsuccess = (e) => done(e.target.result); });
+            for (const store of db.objectStoreNames) {
+                const values = await new Promise((done) => {
+                    db.transaction(store).objectStore(store).getAll().onsuccess =
+                        (e) => done(e.target.result); });
+                out.rows.push([name, store, values]);
+            }
+            db.close();
+        }
+        return out;
+    }""")
+    assert kept == {
+        "local": 0,
+        "session": 0,
+        "cookie": "",
+        "rows": [["csx-tour", "state", ["closed"]]],
+    }
+    # A person who wants it again gets it from the first step.
+    page.get_by_role("button", name="Show the tour").click()
+    page.get_by_role("region", name="Tour").get_by_text("Step 1 of 7").wait_for()

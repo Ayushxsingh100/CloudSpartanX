@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { RunDetails } from "@/components/RunDetails";
+import { Tour } from "@/components/Tour";
 import { TrickChecker } from "@/components/TrickChecker";
 import demoRunData from "@/data/demo-run.json";
 import { validateRunDocument } from "@/lib/run";
@@ -15,6 +16,8 @@ export default function DemoPage() {
 
   return (
     <div className="stack">
+      {parsedDemo.ok ? <Tour run={parsedDemo.run} /> : null}
+
       <section className="card">
         <h1>CloudSpartanX</h1>
         <p>

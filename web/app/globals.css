@@ -593,3 +593,17 @@ pre.code-block {
     overflow: visible;
   }
 }
+
+.tour {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tour pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.btn[aria-disabled="true"] {
+  opacity: 0.55;
+}
