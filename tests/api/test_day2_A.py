@@ -264,8 +264,8 @@ def test_A_03_pages_for_approval_rules_and_overdue_emergencies(api, site):
     accounts = _ok(api(olga, "GET", f"{path}/environments"))["accounts"]
     assert [a["environment"] for a in accounts] == ["test"]
 
-    # An emergency that nobody checked for a day is shown to every owner, and to no viewer.
-    fix = _fix(api, olga, pid)
+    # Not production: its frozen time above is the weekend, and then nothing is approved.
+    fix = _fix(api, olga, pid, account_hash=ACCOUNT)  # the account that is marked "test" above
     reason = "The shop is down and nobody else is awake."
     body = {"version_hash": fix["version_hash"], "reason": reason}
     _ok(api(approver, "POST", f"{path}/fixes/{fix['id']}/emergency", body))

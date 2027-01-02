@@ -288,3 +288,7 @@ What I am honest about.
   (a filtered money page listed every cloud), and I had not run that test again; only the full run
   showed it. Other tries failed with `MemoryError`: this computer had under 1 GB free, and those
   tests passed when run alone.
+- The test of A-03 could only pass from Monday to Friday: it freezes production on the weekend
+  and then made an emergency approval of a production fix. It failed on Saturday 2 January
+  2027, and the product was right to refuse. The fix in the test now names the account that the test marks as "test".
+  No assertion changed.
