@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="344" role="img" aria-label="cloudspartanx check --old demo/terraform --new demo/terraform-repaired and what it prints">
+<rect width="860" height="344" rx="8" fill="#101418"/>
+<g font-family="Consolas, Menlo, monospace" font-size="14" fill="#e6e6e6">
+<text x="16" y="28" xml:space="preserve" fill="#7fd1ff">$ cloudspartanx check --old demo/terraform --new demo/terraform-repaired</text>
+<text x="16" y="48" xml:space="preserve">Result: PASS</text>
+<text x="16" y="68" xml:space="preserve">Reason: all required rules passed and nothing was left unjudged</text>
+<text x="16" y="88" xml:space="preserve">Rules:</text>
+<text x="16" y="108" xml:space="preserve">  - INV-FUNC-001 (aws_instance.app -&gt; aws_db_instance.database): PASS [aws_instance.app,</text>
+<text x="16" y="128" xml:space="preserve">      main.tf:88] — INV-FUNC-001 returned PASS</text>
+<text x="16" y="148" xml:space="preserve">  - INV-SEC-001 (aws_instance.app -&gt; aws_db_instance.database): PASS [aws_instance.app,</text>
+<text x="16" y="168" xml:space="preserve">      main.tf:88] — INV-SEC-001 returned PASS</text>
+<text x="16" y="188" xml:space="preserve">  - INV-SEC-002 (aws_instance.app -&gt; aws_db_instance.database): PASS [aws_instance.app,</text>
+<text x="16" y="208" xml:space="preserve">      main.tf:88] — INV-SEC-002 returned PASS</text>
+<text x="16" y="228" xml:space="preserve">  - INV-SEC-003 (aws_instance.app -&gt; aws_db_instance.database): PASS [aws_instance.app,</text>
+<text x="16" y="248" xml:space="preserve">      main.tf:88] — INV-SEC-003 returned PASS</text>
+<text x="16" y="268" xml:space="preserve">  - CONSISTENCY (aws_instance.app -&gt; aws_db_instance.database): PASS [aws_instance.app,</text>
+<text x="16" y="288" xml:space="preserve">      main.tf:88] — CONSISTENCY returned PASS</text>
+<text x="16" y="308" xml:space="preserve">  - STRUCTURAL (aws_instance.app -&gt; aws_db_instance.database): PASS [aws_instance.app,</text>
+<text x="16" y="328" xml:space="preserve">      main.tf:88] — STRUCTURAL returned PASS</text>
+</g>
+</svg>

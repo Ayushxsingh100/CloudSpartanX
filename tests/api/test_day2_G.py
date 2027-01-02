@@ -2,9 +2,14 @@
 
 import io
 import json
+import os
 import re
 import shlex
 import shutil
+import signal
+import subprocess
+import sys
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -147,3 +152,128 @@ def test_G_03_the_front_page_says_plainly_what_it_does_not_and_what_is_untried(s
     link = about.get_by_role("link", name="The release list")
     assert link.get_attribute("href").endswith("/docs/RELEASE_CHECK.md")
     assert page.evaluate("document.documentElement.scrollWidth") <= 390
+
+
+_MAIN = "import sys; from cloudspartanx.cli import main; sys.exit(main(sys.argv[1:]))"
+
+
+def _readme_commands():
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    # Every block of the README is a block of commands, so none stays unrun.
+    assert re.findall(r"(?m)^```(\w*)$", text)[::2] == ["powershell"] * (text.count("```") // 2)
+    blocks = re.findall(r"```powershell\n(.*?)```", text, re.DOTALL)
+    lines = [x.strip() for block in blocks for x in block.splitlines()]
+    return text, [x for x in lines if x and not x.startswith("#")]
+
+
+def _do(words, cwd, env=None, timeout=900):
+    done = subprocess.run(
+        words,
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        check=False,
+    )
+    assert done.returncode == 0, f"{words}\n{done.stdout[-3000:]}{done.stderr[-3000:]}"
+    return done.stdout + done.stderr
+
+
+def _run_until_ready(words, cwd, env):
+    """Start the product as the README says, wait for it, and stop it as Ctrl+C does."""
+    group = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+    first = subprocess.Popen(
+        words,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        creationflags=group,
+    )
+    guard = threading.Timer(600, first.kill)
+    guard.start()
+    try:
+        shown = []
+        for line in first.stdout:
+            shown.append(line)
+            if line.startswith("Ready."):
+                break
+        assert shown and shown[-1].startswith("Ready."), "".join(shown)
+    finally:
+        first.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGINT)
+        try:
+            first.wait(timeout=60)
+        finally:
+            first.kill()
+            guard.cancel()
+
+
+def test_G_04_every_command_of_the_new_readme_runs(csx, monkeypatch, tmp_path):
+    text, lines = _readme_commands()
+    for heading in ("What it is", "Try it in five minutes", "Pictures", "Honest limits"):
+        assert f"\n## {heading}\n" in text, heading
+    assert "real AWS" in text and "Not checked" in text
+    assert "Vanshdeep Srivastava" in text
+    pictures = re.findall(r"!\[[^\]]*\]\((docs/images/[\w-]+\.svg)\)", text)
+    assert len(pictures) >= 2 and all((ROOT / p).is_file() for p in pictures), pictures
+
+    clone = tmp_path / "CloudSpartanX"
+    # GitHub installs for real into a new .venv. Elsewhere pip only checks the command, because
+    # this test must not install anything on a person's computer.
+    full = os.environ.get("GITHUB_ACTIONS") == "true"
+    python = sys.executable
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("AWS_", "CSX_"))}
+    env |= {"AWS_CONFIG_FILE": str(tmp_path / "none"), "PYTHONIOENCODING": "utf-8"}
+    env |= {"AWS_SHARED_CREDENTIALS_FILE": str(tmp_path / "none"), "PYTHONUNBUFFERED": "1"}
+    ran = set()
+    for line in lines:
+        words = shlex.split(line.replace("\\", "/"))
+        if words[:2] == ["git", "clone"]:
+            assert words[2] == "https://github.com/Ayushxsingh100/CloudSpartanX.git"
+            _do(["git", "clone", "--quiet", str(ROOT), str(clone)], tmp_path)
+            # The clone has the committed files. The files of this work folder go over them.
+            names = _do(["git", "ls-files", "-co", "--exclude-standard"], ROOT).splitlines()
+            for name in names:
+                if (ROOT / name).is_file():
+                    (clone / name).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(ROOT / name, clone / name)
+        elif words == ["cd", "CloudSpartanX"]:
+            monkeypatch.chdir(clone)
+        elif words[:3] in (["py", "-3.12", "-m"], ["python3.12", "-m", "venv"]):
+            make = words if os.name == "nt" else ["python3.12", "-m", "venv", ".venv"]
+            _do(make, clone)
+        elif words[0].endswith("activate"):
+            scripts = clone / ".venv" / ("Scripts" if os.name == "nt" else "bin")
+            assert (scripts / ("activate" if os.name != "nt" else "activate.bat")).is_file()
+            if full:
+                python = str(scripts / ("python.exe" if os.name == "nt" else "python"))
+        elif words[:4] == ["python", "-m", "pip", "install"]:
+            check = [] if full else ["--dry-run", "--no-deps"]
+            _do([python, *words[1:4], *check, *words[4:]], clone, env)
+        elif words == ["python", "tools/try_locally.py"]:
+            _run_until_ready([python, words[1]], clone, env)
+        elif words[0] == "python":
+            _do([python, *words[1:]], clone, env)
+        elif words[0] == "cloudspartanx":
+            monkeypatch.setattr("sys.stdin", io.StringIO("none\n\nterminal\n"))
+            code, said = csx(*words[1:])
+            assert code == 0, (line, said)
+        else:
+            raise AssertionError(f"the README has a command that no test runs: {line}")
+        ran.add(words[0])
+    assert {"git", "cd", "python", "cloudspartanx"} <= ran, ran
+    # A command that the text only names exists too: its help opens.
+    inline = re.findall(r"`(cloudspartanx [a-z -]+)`", text)
+    names = {tuple(w for w in x.split()[1:] if not w.startswith("-"))[:2] for x in inline}
+    names |= {("propose",), ("verify",), ("money",), ("cost",)}
+    assert len(names) >= 8, names
+    for words in sorted(names):
+        _do([sys.executable, "-c", _MAIN, *words, "--help"], clone, env)
+    # The pictures of the README are what the script makes today.
+    for name in pictures:
+        made = (clone / name).read_text(encoding="utf-8")
+        assert made == (ROOT / name).read_text(encoding="utf-8"), name
