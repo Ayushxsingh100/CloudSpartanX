@@ -458,31 +458,6 @@ pre.code-block {
   padding-left: 1rem;
 }
 
-.tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  padding-bottom: 0.75rem;
-  border-bottom: 1px solid var(--border);
-}
-
-.tabs a {
-  padding: 0.35rem 0.7rem;
-  border-radius: 8px;
-  color: var(--text);
-  text-decoration: none;
-  font-weight: 500;
-}
-
-.tabs a:hover {
-  background: var(--surface-alt);
-}
-
-.tabs a[aria-current="page"] {
-  background: var(--primary);
-  color: var(--primary-text);
-}
-
 .notice-warn {
   border-left-color: var(--warn-text);
   background: var(--warn-bg);

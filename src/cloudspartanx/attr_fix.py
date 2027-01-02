@@ -24,7 +24,6 @@ from cloudspartanx.safe_directions import SAFE_DIRECTIONS
 
 NEEDS_PERSON: Final = "NEEDS_PERSON"
 NOTHING: Final = "NOTHING_TO_DO"
-RULE_NOTICE: Final = "made by a rule, not by AI"
 ENCRYPTION_FILE: Final = "s3_default_encryption.tf"
 
 _SETTINGS: Final = {

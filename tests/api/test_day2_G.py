@@ -1,5 +1,6 @@
 """Second day, phase G: ready for version 1.0. No real cloud and no account are used."""
 
+import ast
 import io
 import json
 import os
@@ -459,3 +460,77 @@ def test_G_07_the_release_list_is_right_for_today(csx):
     for name in ("azure_prices_eastus", "gcp_prices_us-central1"):
         held = json.loads((data / f"{name}.json").read_text(encoding="utf-8"))["price_date"]
         assert held in text, name
+
+
+def _git(*words):
+    return _do(["git", *words], ROOT)
+
+
+def _test_names(text):
+    return set(re.findall(r"(?m)^\s*(?:async )?def (test_\w+)", text))
+
+
+def _top_names(code):
+    """The names that a file makes at its top. A decorated function is used by its decorator."""
+    names = []
+    for node in ast.parse(code).body:
+        if isinstance(node, ast.Assign):
+            names += [t.id for t in node.targets if isinstance(t, ast.Name)]
+        elif isinstance(node, ast.AnnAssign):
+            names.append(getattr(node.target, "id", ""))
+        elif not getattr(node, "decorator_list", []):
+            names.append(getattr(node, "name", ""))
+    return [n for n in names if n and not n.startswith("__")]
+
+
+def test_G_08_leftovers_are_gone_listed_and_no_test_is_lost(csx, tmp_path):
+    listed = (ROOT / "docs" / "day2" / "LEFTOVERS.md").read_text(encoding="utf-8")
+    removed = re.findall(r"(?m)^\| `(\.?\w+)` \| `([\w./]+)` \| (.+?) \|$", listed)
+    assert len(removed) >= 10, removed
+    for name, file, reason in removed:
+        word = re.escape(name.lstrip("."))
+        left = (ROOT / file).read_text(encoding="utf-8")
+        assert not re.search(rf"(?m)^(?:def )?{word}\b|^\.{word}\b", left), (name, file)
+        assert len(reason) > 20, (name, reason)
+    # No top-level name in the code of the product that nothing else mentions.
+    kinds = (".py", ".ts", ".tsx", ".yml", ".toml", ".json", ".sql", ".md")
+    held = ("docs/day", "docs/night", "docs/day2", "docs/openapi", "engine/")
+    tracked = [f for f in _git("ls-files").splitlines() if f.endswith(kinds)]
+    texts = {
+        f: (ROOT / f).read_text(encoding="utf-8", errors="replace")
+        for f in tracked
+        if not f.startswith(held) and (ROOT / f).is_file()
+    }
+    seen = re.findall(r"[A-Za-z_]\w+", "\n".join(texts.values()))
+    counts = {}
+    for word in seen:
+        counts[word] = counts.get(word, 0) + 1
+    alone = []
+    for file, text in texts.items():
+        if file.startswith("src/") and file.endswith(".py"):
+            alone += [(file, n) for n in _top_names(text) if counts.get(n) == 1]
+    assert alone == [], alone
+    # Every link to a file of this repository leads somewhere. engine/ is not ours to change.
+    broken = []
+    for file in _git("ls-files", "*.md").splitlines():
+        if file.startswith("engine/") or not (ROOT / file).is_file():
+            continue
+        body = (ROOT / file).read_text(encoding="utf-8", errors="replace")
+        body = re.sub(r"(?s)```.*?```|`[^`\n]*`", "", body)
+        for link in re.findall(r"\]\(([^)\s#]+)[^)\s]*\)", body):
+            outside = re.match(r"(https?|mailto):", link)
+            if not outside and not ((ROOT / file).parent / link).exists():
+                broken.append((file, link))
+    assert broken == [], broken
+    # Every test that was there before the cleaning is still there.
+    before = _git("grep", "-h", "-E", r"^\s*(async )?def test_", "a59dc78", "--", "tests")
+    now = set()
+    for file in (ROOT / "tests").rglob("test_*.py"):
+        now |= _test_names(file.read_text(encoding="utf-8"))
+    lost = _test_names(before) - now
+    assert len(_test_names(before)) > 500 and not lost, lost
+    # The command whose code lost a leftover still works.
+    snap = tmp_path / "snap.json"
+    csx("scan", "--fake", "--code", ROOT / "demo" / "terraform", "--snapshot-out", snap)
+    code, said = csx("money", "emergency", "--snapshot", snap)
+    assert code == 0 and "aws ec2 stop-instances" in said, said

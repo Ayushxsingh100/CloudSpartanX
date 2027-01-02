@@ -44,7 +44,6 @@ from cloudspartanx.snapshot import (
 
 SCAN_SET_SCHEMA: Final = "cloudspartanx-scan-set-1"
 MAX_REGION_WORKERS: Final = 4
-SCAN_SET_STATES: Final[frozenset[str]] = frozenset({"complete", "partial", "failed", "off"})
 
 
 def _sha256_file(path: Path) -> str:

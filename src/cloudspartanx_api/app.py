@@ -251,10 +251,6 @@ def _get_roles(cur: psycopg.Cursor[Any], project_id: str, user_id: str) -> froze
     return frozenset(row["roles"] or ()) if row else frozenset()
 
 
-def _get_member_role(cur: psycopg.Cursor[Any], project_id: str, user_id: str) -> str | None:
-    return top_role(_get_roles(cur, project_id, user_id))
-
-
 def _get_direct_role(cur: psycopg.Cursor[Any], project_id: str, user_id: str) -> str | None:
     cur.execute(
         "SELECT role FROM members WHERE project_id = %s AND user_id = %s",

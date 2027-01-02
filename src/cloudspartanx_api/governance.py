@@ -15,7 +15,6 @@ from cloudspartanx.clock import utc_now
 
 ENVIRONMENTS: Final = ("development", "test", "staging", "production")  # strictest last
 DAYS: Final = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-SMALL_KINDS: Final = ("description", "tags")
 EMERGENCY_REVIEW: Final = timedelta(hours=24)
 _CLOCK: Final = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
 

@@ -20,9 +20,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
 MAX_SUPPRESSION_DAYS: Final = 180
-VALID_STATES: Final[frozenset[str]] = frozenset(
-    {"open", "fixed", "reopened", "suppressed", "closed", "acknowledged", "in_repair"}
-)
 
 
 def finding_fingerprint(resource_key: str, rule: str, cause: str) -> str:

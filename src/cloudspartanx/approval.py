@@ -8,9 +8,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
 
-APPROVAL_STATES: Final[frozenset[str]] = frozenset(
-    {"waiting", "approved", "rejected", "expired", "replaced"}
-)
 DEFAULT_APPROVAL_DAYS: Final = 7
 _SKIP_DIRS: Final[frozenset[str]] = frozenset({".git", ".terraform", ".venv", "__pycache__"})
 

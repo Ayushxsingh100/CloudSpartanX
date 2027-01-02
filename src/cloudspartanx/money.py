@@ -66,7 +66,6 @@ _RDS_UP: Final = frozenset(
 _Q2: Final = Decimal("0.01")
 _Q4: Final = Decimal("0.0001")
 _SAFE_EC2_ID_RE: Final = re.compile(r"^i-[0-9a-f]{8,17}$")
-_SAFE_ASG_NAME_RE: Final = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _HOURS_PER_DAY: Final = Decimal("24")
 
 

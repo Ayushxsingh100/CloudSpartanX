@@ -16,7 +16,6 @@ from jwt import PyJWKClient
 
 from cloudspartanx_api.config import TOKEN_MAX_DAYS, TOKEN_PREFIX, Settings
 
-ROLE_RANK: Final[dict[str, int]] = {"viewer": 1, "approver": 2, "owner": 3}
 # Who may do what. The same table is in the database (csx_right_roles), and a test compares them.
 # The first three roles keep exactly the rights they had.
 _ALL: Final = ("owner", "approver", "viewer", "analyst", "engineer", "auditor", "automation")
@@ -79,12 +78,6 @@ def clamp_token_expiry(days: int) -> datetime:
     if days < 1 or days > TOKEN_MAX_DAYS:
         raise ValueError(f"token expiry must be between 1 and {TOKEN_MAX_DAYS} days")
     return datetime.now(UTC) + timedelta(days=days)
-
-
-def role_allows(role: str | None, required: str) -> bool:
-    if role is None:
-        return False
-    return ROLE_RANK.get(role, 0) >= ROLE_RANK.get(required, 999)
 
 
 def can_perform(
