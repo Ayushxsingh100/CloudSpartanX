@@ -1164,7 +1164,33 @@ def _cmd_eval_report(args: argparse.Namespace) -> int:
         return 3
 
 
+def _cmd_eval_sheet(args: argparse.Namespace) -> int:
+    from cloudspartanx.eval_all import load_result
+    from cloudspartanx.eval_report import count_sheet, sheet
+
+    try:
+        if len(args.what) != 2:
+            raise ValueError("use: eval sheet RESULT.json --out SHEET.md, or eval count SHEET.md")
+        if args.what[0] == "count":
+            print(count_sheet(Path(args.what[1]).read_text(encoding="utf-8-sig")))
+            return 0
+        out = Path(args.out or "explanations-to-read.md")
+        text = sheet(load_result(Path(args.what[1])))
+        if out.exists():
+            raise ValueError(
+                f"{out} is already there. It may hold your answers: give another --out"
+            )
+        out.write_text(text, encoding="utf-8", newline="\n")
+        print(f"Sheet written: {out}")
+        return 0
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+
 def _cmd_eval(args: argparse.Namespace) -> int:
+    if args.what[:1] in (["sheet"], ["count"]):
+        return _cmd_eval_sheet(args)
     if args.what[:1] == ["report"]:
         return _cmd_eval_report(args)
     if args.what == ["all"]:

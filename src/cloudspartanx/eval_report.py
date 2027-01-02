@@ -108,3 +108,49 @@ def report(
         )
     lines.append("The program switches nothing on by itself.")
     return "\n".join(lines) + "\n"
+
+
+SHEET_SIZE: Final = 30
+_READ: Final = "Read by hand (yes or no):"
+_REMARK: Final = "Remark:"
+
+
+def sheet(doc: Mapping[str, Any]) -> str:
+    """Thirty explanations for a person to read, each with a place for yes or no and a remark."""
+    mine = [(q, a) for q, a in doc["answers"].items() if a["set"] == "explain"][:SHEET_SIZE]
+    if len(mine) < SHEET_SIZE:
+        raise ValueError(f"only {len(mine)} of {SHEET_SIZE} explanations are answered yet")
+    lines = [
+        f"# Read these explanations: {doc['model']}",
+        "",
+        "For each one write yes or no after the colon: is every statement right and useful?",
+        "A remark is free. Then run: cloudspartanx eval count <this file>",
+    ]
+    for number, (qid, answer) in enumerate(mine, 1):
+        finding = answer["asked"]["facts"]["finding"]
+        lines += ["", f"## Explanation {number}: {qid}", ""]
+        lines += [f"- {name}: {_quote(value)}" for name, value in finding.items()]
+        lines.append("")
+        if answer.get("shown"):
+            lines.append(f"The model wrote: {_quote(answer['shown'], 2000)}")
+        else:
+            said = answer["raw"][-1] if answer.get("raw") else ""
+            lines.append(f"The checks threw the text away: {answer.get('why_not_shown', '')}")
+            lines.append(f"The model wrote: {_quote(said, 2000)}")
+        lines += ["", _READ + " ", _REMARK + " "]
+    return "\n".join(lines) + "\n"
+
+
+def count_sheet(text: str) -> str:
+    """How many a person answered with yes and with no, and how many have a remark."""
+    lines = text.splitlines()
+    read = [line[len(_READ) :].strip().lower() for line in lines if line.startswith(_READ)]
+    remarks = [line[len(_REMARK) :].strip() for line in lines if line.startswith(_REMARK)]
+    if len(read) != SHEET_SIZE or len(remarks) != SHEET_SIZE:
+        raise ValueError(f"the sheet does not have its {SHEET_SIZE} places any more")
+    if strange := sorted(set(read) - {"yes", "no", ""}):
+        raise ValueError(f"write yes or no, not: {', '.join(strange)[:100]}")
+    return (
+        f"{read.count('yes')} yes, {read.count('no')} no, {read.count('')} not read yet, "
+        f"{sum(bool(r) for r in remarks)} with a remark"
+    )
